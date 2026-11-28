@@ -51,10 +51,10 @@ Or download the notarized DMG from [Releases](https://github.com/chillvanix/Lant
 
 ## Quick start
 
-**1. Add the package** to your app target and pick the **Lantern** product (plus **LanternAlamofire** if you use Alamofire):
+**1. Add the package** to your app target and pick the **Lantern** product. It has no dependencies:
 
 ```swift
-.package(url: "https://github.com/chillvanix/Lantern", from: "0.2.4")
+.package(url: "https://github.com/chillvanix/Lantern", from: "0.3.0")
 ```
 
 **2. Start it** in debug builds, as early as possible:
@@ -81,15 +81,42 @@ No device at hand? Click **Explore the Demo App** in the Mac app: it runs an in-
 
 ### Alamofire
 
-Alamofire never uses `URLSession.shared`, so add the `LanternAlamofire` product and give your `Session` a monitor:
+Alamofire never uses `URLSession.shared`. Lantern doesn't depend on Alamofire, so it can't ship an `EventMonitor` itself; instead, add this file to your app (it's also in the demo, where CI compiles it):
+
+```swift
+#if DEBUG
+import Alamofire
+import Foundation
+import Lantern
+
+/// Shows an Alamofire `Session`'s traffic in Lantern: `Session(eventMonitors: [LanternMonitor()])`.
+/// Alamofire still performs every request itself, so pinning, authentication and retries
+/// behave exactly as without Lantern.
+final class LanternMonitor: EventMonitor {
+    let queue = DispatchQueue(label: "lantern.monitor", qos: .utility)
+
+    func request(_ request: Request, didCreateTask task: URLSessionTask) {
+        // Upload bodies aren't part of the task's URLRequest.
+        let upload = (request as? UploadRequest)?.uploadable
+        Lantern.track(task, body: { if case .data(let data)? = upload { data } else { nil } }())
+    }
+
+    func request(_ request: Request, didCompleteTask task: URLSessionTask, with error: AFError?) {
+        Lantern.track(task, finishedWith: (request as? DataRequest)?.data, error: error)
+    }
+}
+#endif
+```
 
 ```swift
 #if DEBUG
 let session = Session(eventMonitors: [LanternMonitor()])
+#else
+let session = Session()
 #endif
 ```
 
-The monitor only observes: your `Session` still performs every request, so `ServerTrustManager` pinning and upload progress work as usual, and retries appear as separate rows. Any other stack can report requests the same way with `Lantern.recordRequest(_:)` / `recordResponse(_:…)`.
+The monitor only observes: your `Session` still performs every request, so `ServerTrustManager` pinning, authentication and upload progress work as usual, and retries appear as separate rows. Moya uses Alamofire, so the same monitor works there. Any other stack built on `URLSession` tasks reports them the same way with `Lantern.track(_:)`; one that isn't uses `Lantern.recordRequest(_:)` / `recordResponse(_:…)`.
 
 ### Configuration
 
@@ -146,7 +173,6 @@ The repository is a Swift package plus two apps:
 |---|---|
 | `Sources/LanternKit` | Wire protocol and transport, shared by both sides: `Envelope`, typed `Channel`s, `PlistValue`, `WireConnection` / `WireListener` on Network.framework, a usbmuxd client. Internal: the SDK depends on it, and the Mac app compiles the same sources as its own framework target, so both sides always speak the same protocol. |
 | `Sources/Lantern` | The SDK: runtime, plugins, `URLProtocol` interception, log capture. |
-| `Sources/LanternAlamofire` | `LanternMonitor`, an Alamofire `EventMonitor` that records a `Session`'s traffic. |
 | `Apps/Mac` | The Mac app (SwiftUI, Observation). |
 | `Apps/Demo` | *Brew*, a small iOS app that exercises every inspector. |
 
@@ -173,7 +199,7 @@ The repository is a Swift package plus two apps:
 | | |
 |---|---|
 | Platforms | iOS 18+, iPadOS, Mac Catalyst, macOS 15+, tvOS 18+, visionOS 2+. Devices over USB: iPhone and iPad. |
-| Networking | `URLSession.shared` automatically; your own sessions via `Lantern.instrument(_:)`; Alamofire / Moya via `LanternMonitor`; any other stack via `Lantern.recordRequest`. GraphQL rows show the operation name. KMP apps using Ktor's Darwin engine: turn on `interceptsAllSessions`. |
+| Networking | `URLSession.shared` automatically; your own sessions via `Lantern.instrument(_:)`; Alamofire / Moya via a ten-line `LanternMonitor`; other `URLSession`-based stacks via `Lantern.track(_:)`; anything else via `Lantern.recordRequest`. GraphQL rows show the operation name. KMP apps using Ktor's Darwin engine: turn on `interceptsAllSessions`. |
 | Logging | `os.Logger`, `OSLog`, `NSLog`, `print`, swift-log, CocoaLumberjack's `os_log` logger, Kermit. |
 | Storage | `UserDefaults` / `@AppStorage` (incl. App Groups), files of any kind. Databases are shown as files. |
 | Not in Xcode Previews or test hosts | `Lantern.start()` does nothing there (set `runsInTests` to override), so previews never show up as phantom apps. |
@@ -181,8 +207,8 @@ The repository is a Swift package plus two apps:
 ### Known limitations
 
 - ⚠️ Requests captured through `URLProtocol` are re-issued on `URLSession.shared`, so the original session's delegate never sees authentication challenges. **Certificate pinning implemented in a session delegate is bypassed for intercepted requests** — that's why `interceptsAllSessions` is off by default. (Pulse and Netfox have the same trade-off.)
-- For the same reason, a custom session you instrument runs with `URLSession.shared`'s settings: its own cookie storage, `URLCache` and configuration timeouts don't apply (a request's own `timeoutInterval` and cache policy do). Redirects, 307 re-sends and URL protocols the app registered itself behave as without Lantern. For sessions where any of this matters, prefer `LanternMonitor` (Alamofire) or `Lantern.recordRequest`.
-- **Upload progress** isn't reported for requests intercepted through `URLProtocol` (the system has no API for it), so progress bars on uploads stay still. Alamofire through `LanternMonitor` is unaffected; for other sessions with upload progress UI, leave them un-instrumented or report with `recordRequest`.
+- For the same reason, a custom session you instrument runs with `URLSession.shared`'s settings: its own cookie storage, `URLCache` and configuration timeouts don't apply (a request's own `timeoutInterval` and cache policy do). Redirects, 307 re-sends and URL protocols the app registered itself behave as without Lantern. For sessions where any of this matters, prefer `LanternMonitor` (Alamofire) or `Lantern.track(_:)`.
+- **Upload progress** isn't reported for requests intercepted through `URLProtocol` (the system has no API for it), so progress bars on uploads stay still. Alamofire through `LanternMonitor` is unaffected; for other sessions with upload progress UI, leave them un-instrumented and report them with `Lantern.track(_:)`.
 - Streaming responses are delivered intact but recorded when complete.
 - WebSockets, background `URLSession`s and non-`URLSession` stacks (gRPC, Flutter's `dart:io`) aren't intercepted; report them with `Lantern.recordRequest` if needed.
 - `os_log` messages at `.debug` level may be missing: the system doesn't persist them, and Lantern reads the persisted log.

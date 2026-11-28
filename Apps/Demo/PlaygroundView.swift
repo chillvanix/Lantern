@@ -5,7 +5,6 @@
 
 import Alamofire
 import Lantern
-import LanternAlamofire
 import OSLog
 import SwiftUI
 

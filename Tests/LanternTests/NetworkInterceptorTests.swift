@@ -5,6 +5,7 @@
 
 import Foundation
 import Network
+import os
 import Testing
 @testable import Lantern
 @testable import LanternKit
@@ -95,6 +96,48 @@ struct NetworkInterceptorTests {
         #expect(recorded.responseBody?.data.count == 1024)
         #expect(recorded.responseBody?.totalSize == payload.count)
         #expect(recorded.responseBody?.isTruncated == true)
+    }
+
+    /// The path a library like Alamofire takes: its own session, reported task by task.
+    @Test func tracksTasksOfASessionLanternDoesNotIntercept() async throws {
+        let server = try TinyHTTPServer()
+        let port = try await server.start()
+        defer { server.stop() }
+        NetworkRecorder.shared.configure(isEnabled: true, maximumBodySize: 1024, redactedHeaders: SharedNetworkState.redactedHeaders)
+
+        // Earlier tests may have instrumented every configuration; this one must stay plain.
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = configuration.protocolClasses?.filter { $0 != LanternURLProtocol.self }
+        let session = URLSession(configuration: configuration)
+
+        let url = URL(string: "http://127.0.0.1:\(port.rawValue)/tracked?id=\(UUID().uuidString)")!
+        var request = URLRequest(url: url)
+        request.httpMethod = "PUT"
+        request.setValue("Bearer secret", forHTTPHeaderField: "Authorization")
+        let upload = Data(#"{"size":"large"}"#.utf8)
+
+        let data: Data = try await withCheckedThrowingContinuation { continuation in
+            let box = OSAllocatedUnfairLock<URLSessionTask?>(initialState: nil)
+            let task = session.uploadTask(with: request, from: upload) { data, _, error in
+                if let task = box.withLock({ $0 }) { Lantern.track(task, finishedWith: data, error: error) }
+                if let error { continuation.resume(throwing: error) } else { continuation.resume(returning: data ?? Data()) }
+            }
+            box.withLock { $0 = task }
+            Lantern.track(task, body: upload)
+            task.resume()
+        }
+        #expect(String(decoding: data, as: UTF8.self).contains("hello"))
+
+        let rows = NetworkRecorder.shared.transactions.history().filter { $0.url == url.absoluteString }
+        #expect(rows.count == 1) // observed, not intercepted as well
+        let recorded = try #require(rows.first)
+        #expect(recorded.method == "PUT")
+        #expect(recorded.state == .completed)
+        #expect(recorded.statusCode == 201)
+        #expect(recorded.requestBody.map { String(decoding: $0.data, as: UTF8.self) } == #"{"size":"large"}"#)
+        #expect(recorded.responseBody.map { String(decoding: $0.data, as: UTF8.self) }?.contains("hello") == true)
+        #expect(recorded.requestHeaders[name: "Authorization"] == NetworkRecorder.redactedPlaceholder)
+        #expect(recorded.responseHeaders[name: "Set-Cookie"] == NetworkRecorder.redactedPlaceholder)
     }
 
     @Test func recordsNothingWhenLanternIsOff() {

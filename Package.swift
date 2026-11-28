@@ -15,24 +15,17 @@ let package = Package(
         .visionOS(.v2),
     ],
     products: [
-        // Embed in the app you want to inspect (debug builds only).
+        // Embed in the app you want to inspect (debug builds only). No dependencies: Alamofire
+        // and other stacks plug in with a few lines on the app's side (see the README).
         .library(name: "Lantern", targets: ["Lantern"]),
-        // Records Alamofire traffic through an EventMonitor. Optional: only apps that link
-        // this product build Alamofire; `Lantern` itself has no dependencies.
-        .library(name: "LanternAlamofire", targets: ["LanternAlamofire"]),
-    ],
-    dependencies: [
-        .package(url: "https://github.com/Alamofire/Alamofire.git", from: "5.10.0"),
     ],
     targets: [
         // Wire protocol and transport. Not a product: the SDK depends on it here, and the Mac
         // app compiles the same sources as its own framework target (Apps/project.yml).
         .target(name: "LanternKit"),
         .target(name: "Lantern", dependencies: ["LanternKit"]),
-        .target(name: "LanternAlamofire", dependencies: ["Lantern", .product(name: "Alamofire", package: "Alamofire")]),
         .testTarget(name: "LanternKitTests", dependencies: ["LanternKit"]),
         .testTarget(name: "LanternTests", dependencies: ["Lantern", "LanternKit"]),
-        .testTarget(name: "LanternAlamofireTests", dependencies: ["LanternAlamofire", "Lantern", "LanternKit"]),
     ],
     swiftLanguageModes: [.v6]
 )

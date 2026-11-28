@@ -12,6 +12,6 @@ import Testing
 @Suite(.serialized)
 enum SharedNetworkState {
     /// Every test that configures the recorder uses the same set, so a configuration made
-    /// by a suite running in parallel (Alamofire's) never changes what another one sees.
+    /// by a test running alongside never changes what another one sees.
     static let redactedHeaders: Set<String> = ["Authorization", "Set-Cookie"]
 }

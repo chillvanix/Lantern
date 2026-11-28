@@ -22,6 +22,10 @@ settings:
 packages:
   Lantern:
     path: ..
+  # Only the demo uses Alamofire, to show (and keep compiling) the README's LanternMonitor.
+  Alamofire:
+    url: https://github.com/Alamofire/Alamofire.git
+    from: 5.10.0
 
 targets:
   LanternMac:
@@ -51,7 +55,7 @@ targets:
         COMBINE_HIDPI_IMAGES: YES
 
   # The wire protocol, compiled from the package's sources rather than taken as a package
-  # product: app developers adding Lantern then see only Lantern and LanternAlamofire, while
+  # product: app developers adding Lantern then see only the Lantern product, while
   # the Mac app and the SDK still build from the same protocol code.
   LanternKit:
     type: framework.static
@@ -77,8 +81,7 @@ targets:
     dependencies:
       - package: Lantern
         product: Lantern
-      - package: Lantern
-        product: LanternAlamofire
+      - package: Alamofire
     info:
       path: Demo/Info.plist
       properties:
