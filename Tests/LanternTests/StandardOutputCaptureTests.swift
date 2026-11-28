@@ -44,6 +44,10 @@ struct StandardOutputCaptureTests {
     @Test(arguments: [
         ("2026-11-28 15:21:00.123 Brew[1234:5678] hello", true),
         ("2026-11-28 15:21:00.123456+0200 Brew[1234:0x1a2b] [Menu] loaded", true),
+        // Xcode 15+ structured-console channel, as seen from a device:
+        (#"OSLOG-EEA759EF-8C12-45DC-9447-B97A110453AB 7 80 L 0 {t:1795893089.543187,subsystem:"com.apple.coreanimation"}    cannot add handler"#, true),
+        ("OSLOG-EEA759EF-8C12-45DC-9447-B97A110453AB 7 80 L 1a {t:1795893118.212682}    cannot add handler to 0 from 0 - dropping", true),
+        ("OSLOG-not-a-uuid hello", false),
         ("Order placed: 2 items", false),
         ("2026-11-28 is a Saturday", false),
     ])

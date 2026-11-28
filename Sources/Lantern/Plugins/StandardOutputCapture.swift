@@ -104,10 +104,14 @@ enum StandardOutputCapture {
         ))
     }
 
-    /// Under Xcode, `os_log`/`NSLog` messages are also echoed to stderr
-    /// ("2026-11-28 15:21:00.123 Brew[123:456] …"). Those come in through `OSLogStore`
-    /// already, so skip the echo.
+    /// Under Xcode, `os_log`/`NSLog` messages are also echoed to stderr. Those come in
+    /// through `OSLogStore` already (with levels, and without Apple's own noise), so skip
+    /// the echo. Two formats:
+    /// - classic: "2026-11-28 15:21:00.123 Brew[123:456] …"
+    /// - Xcode 15+, the channel its structured console reads:
+    ///   "OSLOG-<UUID> 7 80 L 0 {t:…,subsystem:"com.apple.…",…}    …"
     static func isUnifiedLogEcho(_ line: String) -> Bool {
-        line.range(of: #"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+([+-]\d{4})? \S+\[\d+:[0-9a-fx]+\] "#, options: .regularExpression) != nil
+        line.range(of: #"^OSLOG-[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12} "#, options: .regularExpression) != nil
+            || line.range(of: #"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+([+-]\d{4})? \S+\[\d+:[0-9a-fx]+\] "#, options: .regularExpression) != nil
     }
 }
