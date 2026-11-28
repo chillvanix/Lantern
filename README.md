@@ -51,10 +51,10 @@ Or download the notarized DMG from [Releases](https://github.com/chillvanix/Lant
 
 ## Quick start
 
-**1. Add the package** to your app target:
+**1. Add the package** to your app target and pick the **Lantern** product (plus **LanternAlamofire** if you use Alamofire):
 
 ```swift
-.package(url: "https://github.com/chillvanix/Lantern", from: "0.1.0")
+.package(url: "https://github.com/chillvanix/Lantern", from: "0.2.1")
 ```
 
 **2. Start it** in debug builds, as early as possible:
@@ -140,12 +140,13 @@ flowchart LR
     L <-- "loopback TCP via Simulator or usbmuxd<br/>length-prefixed frames: plugin id + JSON" --> S
 ```
 
-The repository is a Swift package with two libraries and two apps:
+The repository is a Swift package plus two apps:
 
 | Path | What |
 |---|---|
-| `Sources/LanternKit` | Wire protocol and transport, shared by both sides: `Envelope`, typed `Channel`s, `PlistValue`, `WireConnection` / `WireListener` on Network.framework, a usbmuxd client. |
+| `Sources/LanternKit` | Wire protocol and transport, shared by both sides: `Envelope`, typed `Channel`s, `PlistValue`, `WireConnection` / `WireListener` on Network.framework, a usbmuxd client. Internal: the SDK depends on it, and the Mac app compiles the same sources as its own framework target, so both sides always speak the same protocol. |
 | `Sources/Lantern` | The SDK: runtime, plugins, `URLProtocol` interception, log capture. |
+| `Sources/LanternAlamofire` | `LanternMonitor`, an Alamofire `EventMonitor` that records a `Session`'s traffic. |
 | `Apps/Mac` | The Mac app (SwiftUI, Observation). |
 | `Apps/Demo` | *Brew*, a small iOS app that exercises every inspector. |
 

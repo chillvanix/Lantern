@@ -29,8 +29,8 @@ targets:
     platform: macOS
     sources: [Mac]
     dependencies:
-      - package: Lantern
-        product: LanternKit
+      - target: LanternKit
+        embed: false # static: linked into the app binary, nothing to copy
     info:
       path: Mac/Info.plist
       properties:
@@ -49,6 +49,24 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         ENABLE_HARDENED_RUNTIME: YES
         COMBINE_HIDPI_IMAGES: YES
+
+  # The wire protocol, compiled from the package's sources rather than taken as a package
+  # product: app developers adding Lantern then see only Lantern and LanternAlamofire, while
+  # the Mac app and the SDK still build from the same protocol code.
+  LanternKit:
+    type: framework.static
+    platform: macOS
+    sources:
+      - path: ../Sources/LanternKit
+        group: Packages
+    settings:
+      base:
+        PRODUCT_NAME: LanternKit
+        PRODUCT_BUNDLE_IDENTIFIER: dev.lantern.kit
+        # Same rules as the package target: Swift 6, nothing implicitly on the main actor.
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+        SWIFT_APPROACHABLE_CONCURRENCY: NO
+        SKIP_INSTALL: YES
 
   LanternDemo:
     type: application

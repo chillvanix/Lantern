@@ -20,13 +20,13 @@ let package = Package(
         // Records Alamofire traffic through an EventMonitor. Optional: only apps that link
         // this product build Alamofire; `Lantern` itself has no dependencies.
         .library(name: "LanternAlamofire", targets: ["LanternAlamofire"]),
-        // Wire protocol and transport, shared with the Lantern Mac app.
-        .library(name: "LanternKit", targets: ["LanternKit"]),
     ],
     dependencies: [
         .package(url: "https://github.com/Alamofire/Alamofire.git", from: "5.10.0"),
     ],
     targets: [
+        // Wire protocol and transport. Not a product: the SDK depends on it here, and the Mac
+        // app compiles the same sources as its own framework target (Apps/project.yml).
         .target(name: "LanternKit"),
         .target(name: "Lantern", dependencies: ["LanternKit"]),
         .target(name: "LanternAlamofire", dependencies: ["Lantern", .product(name: "Alamofire", package: "Alamofire")]),
