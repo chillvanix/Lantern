@@ -47,7 +47,8 @@ struct LanternMonitorTests {
         let server = try JSONServer()
         let port = try await server.start()
         defer { server.stop() }
-        NetworkRecorder.shared.configure(isEnabled: true, maximumBodySize: 1024, redactedHeaders: ["Authorization"])
+        // Same settings as LanternTests' SharedNetworkState: those suites may be running in parallel.
+        NetworkRecorder.shared.configure(isEnabled: true, maximumBodySize: 1024, redactedHeaders: ["Authorization", "Set-Cookie"])
 
         let session = Session(configuration: .ephemeral, eventMonitors: [LanternMonitor()])
         let url = "http://127.0.0.1:\(port)/v2/orders"
@@ -67,11 +68,5 @@ struct LanternMonitorTests {
         #expect(recorded.requestBody.map { String(decoding: $0.data, as: UTF8.self) } == #"{"drink":"Flat White"}"#)
         #expect(recorded.responseBody.map { String(decoding: $0.data, as: UTF8.self) }?.contains("ord_51k2m") == true)
         #expect(recorded.requestHeaders[name: "Authorization"] == NetworkRecorder.redactedPlaceholder)
-    }
-
-    @Test func recordsNothingWhenLanternIsOff() async throws {
-        NetworkRecorder.shared.configure(isEnabled: false)
-        defer { NetworkRecorder.shared.configure(isEnabled: true) }
-        #expect(Lantern.recordRequest(URLRequest(url: URL(string: "https://example.com")!)) == nil)
     }
 }

@@ -99,10 +99,11 @@ private final class AppStub: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
+extension SharedNetworkState {
 @Suite("URLProtocol behaviour", .serialized, .timeLimit(.minutes(2)))
 struct URLProtocolBehaviourTests {
     init() {
-        NetworkInterceptor.install(allSessions: true, maximumBodySize: 1024, redactedHeaders: [])
+        NetworkInterceptor.install(allSessions: true, maximumBodySize: 1024, redactedHeaders: SharedNetworkState.redactedHeaders)
     }
 
     @Test func theAppsDelegateDecidesAboutRedirects() async throws {
@@ -153,7 +154,8 @@ struct URLProtocolBehaviourTests {
 
     @Test func urlProtocolsTheAppRegisteredStillAnswer() async throws {
         URLProtocol.registerClass(AppStub.self)
-        NetworkInterceptor.install(allSessions: true, maximumBodySize: 1024, redactedHeaders: []) // Lantern registered last, so asked first
+        // Lantern registered last, so asked first.
+        NetworkInterceptor.install(allSessions: true, maximumBodySize: 1024, redactedHeaders: SharedNetworkState.redactedHeaders)
         defer { URLProtocol.unregisterClass(AppStub.self) }
 
         let url = URL(string: "https://stubbed.lantern.test/profile")!
@@ -162,4 +164,5 @@ struct URLProtocolBehaviourTests {
         #expect(String(decoding: data, as: UTF8.self) == "from the app's stub")
         #expect(NetworkRecorder.shared.transactions.history().contains { $0.url == url.absoluteString && $0.state == .completed })
     }
+}
 }

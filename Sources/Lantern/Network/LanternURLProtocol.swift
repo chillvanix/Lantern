@@ -34,6 +34,9 @@ final class LanternURLProtocol: URLProtocol, @unchecked Sendable {
         }
     }
 
+    /// How long a handed-over redirect has to be followed before the 3xx goes to the app.
+    static let redirectDecisionGrace: TimeInterval = 0.25
+
     private var clientRunLoop: CFRunLoop?
     private var runLoopModes: [CFString] = []
     private var transactionID: UUID?
@@ -43,6 +46,8 @@ final class LanternURLProtocol: URLProtocol, @unchecked Sendable {
     private var receivedBytes = 0
     private var mimeType: String?
     private var isStopped = false
+    /// Calls to the client made after a redirect was handed over; see `willRedirect`.
+    private var heldAfterRedirect: [(LanternURLProtocol) -> Void]?
     /// Set once before the task starts, read by the session when it needs the body again.
     private(set) var bodySource: BodySource?
 
@@ -150,8 +155,7 @@ final class LanternURLProtocol: URLProtocol, @unchecked Sendable {
     private func didReceive(_ response: URLResponse) {
         mimeType = response.mimeType
         if let transactionID { NetworkRecorder.shared.receive(transactionID, response: response) }
-        guard !isStopped else { return }
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        toClient { $0.client?.urlProtocol($0, didReceive: response, cacheStoragePolicy: .notAllowed) }
     }
 
     private func didLoad(_ data: Data) {
@@ -160,18 +164,19 @@ final class LanternURLProtocol: URLProtocol, @unchecked Sendable {
             captured.append(data.prefix(captureLimit - captured.count))
         }
         receivedBytes += data.count
-        guard !isStopped else { return }
-        client?.urlProtocol(self, didLoad: data)
+        toClient { $0.client?.urlProtocol($0, didLoad: data) }
     }
 
     /// Hands the redirect to the URL loading system instead of following it here, so the
     /// app's own redirect handling (a delegate stopping at a 302, an OAuth `myapp://`
     /// callback) works as without Lantern.
     ///
-    /// This load then simply carries on with the 3xx response. If the system follows the
-    /// redirect it stops this instance (later callbacks are dropped) and the follow-up
-    /// request comes back through `canInit` as its own row; if the app's delegate refused,
-    /// the 3xx is exactly what the app should get.
+    /// The system answers only by what it does next. If it follows the redirect it stops
+    /// this instance and the follow-up request comes back through `canInit` as its own row.
+    /// If the app's delegate refused, nothing happens: the 3xx is what the app should get.
+    /// So the rest of this load (the 3xx response) is held for a grace period first —
+    /// handing it over at once races the system's decision, and a followed redirect would
+    /// sometimes end with the bare 3xx. Stopping takes 2 ms at most under load.
     private func willRedirect(_ response: HTTPURLResponse, to request: URLRequest) {
         guard !isStopped, let copy = (request as NSURLRequest).mutableCopy() as? NSMutableURLRequest else { return }
         URLProtocol.removeProperty(forKey: Self.handledKey, in: copy)
@@ -184,7 +189,11 @@ final class LanternURLProtocol: URLProtocol, @unchecked Sendable {
             case .file(let file): copy.httpBody = (try? Data(contentsOf: file)) ?? Data()
             }
         }
+        heldAfterRedirect = []
         client?.urlProtocol(self, wasRedirectedTo: copy as URLRequest, redirectResponse: response)
+        DispatchQueue.global().asyncAfter(deadline: .now() + Self.redirectDecisionGrace) { [self] in
+            onClientThread { $0.releaseHeldCalls() }
+        }
     }
 
     private func didComplete(_ error: (any Error)?) {
@@ -192,12 +201,31 @@ final class LanternURLProtocol: URLProtocol, @unchecked Sendable {
         if let transactionID {
             NetworkRecorder.shared.finish(transactionID, bodyPrefix: captured, bodySize: receivedBytes, mimeType: mimeType, error: error)
         }
-        guard !isStopped else { return }
-        if let error {
-            client?.urlProtocol(self, didFailWithError: error)
-        } else {
-            client?.urlProtocolDidFinishLoading(self)
+        toClient { protocolInstance in
+            if let error {
+                protocolInstance.client?.urlProtocol(protocolInstance, didFailWithError: error)
+            } else {
+                protocolInstance.client?.urlProtocolDidFinishLoading(protocolInstance)
+            }
         }
+    }
+
+    private func toClient(_ call: @escaping (LanternURLProtocol) -> Void) {
+        guard !isStopped else { return }
+        if heldAfterRedirect != nil {
+            heldAfterRedirect?.append(call)
+        } else {
+            call(self)
+        }
+    }
+
+    /// No one stopped this load within the grace period, so the redirect was refused:
+    /// the app gets the 3xx after all.
+    private func releaseHeldCalls() {
+        guard let held = heldAfterRedirect else { return }
+        heldAfterRedirect = nil
+        guard !isStopped else { return }
+        held.forEach { $0(self) }
     }
 }
 

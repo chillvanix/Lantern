@@ -46,13 +46,14 @@ private final class TinyHTTPServer: @unchecked Sendable {
     func stop() { listener.cancel() }
 }
 
+extension SharedNetworkState {
 @Suite("Network interception", .serialized)
 struct NetworkInterceptorTests {
     @Test func recordsRequestsFromCustomSessions() async throws {
         let server = try TinyHTTPServer()
         let port = try await server.start()
         defer { server.stop() }
-        NetworkInterceptor.install(allSessions: true, maximumBodySize: 1024, redactedHeaders: ["Authorization", "Set-Cookie"])
+        NetworkInterceptor.install(allSessions: true, maximumBodySize: 1024, redactedHeaders: SharedNetworkState.redactedHeaders)
 
         // A session the app builds itself — only reachable through the swizzled getter.
         let session = URLSession(configuration: .ephemeral)
@@ -84,7 +85,7 @@ struct NetworkInterceptorTests {
         let server = try TinyHTTPServer(body: payload)
         let port = try await server.start()
         defer { server.stop() }
-        NetworkInterceptor.install(allSessions: true, maximumBodySize: 1024, redactedHeaders: [])
+        NetworkInterceptor.install(allSessions: true, maximumBodySize: 1024, redactedHeaders: SharedNetworkState.redactedHeaders)
 
         let url = URL(string: "http://127.0.0.1:\(port.rawValue)/big")!
         let (data, _) = try await URLSession(configuration: .default).data(from: url)
@@ -95,6 +96,13 @@ struct NetworkInterceptorTests {
         #expect(recorded.responseBody?.totalSize == payload.count)
         #expect(recorded.responseBody?.isTruncated == true)
     }
+
+    @Test func recordsNothingWhenLanternIsOff() {
+        NetworkRecorder.shared.configure(isEnabled: false)
+        defer { NetworkRecorder.shared.configure(isEnabled: true) }
+        #expect(Lantern.recordRequest(URLRequest(url: URL(string: "https://example.com")!)) == nil)
+    }
+}
 }
 
 @Suite("Upload bodies")
