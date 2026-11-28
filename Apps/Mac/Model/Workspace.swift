@@ -1,0 +1,155 @@
+//
+//  Lantern — https://github.com/chillvanix/Lantern
+//  Copyright © 2026 Ivan Basai. Licensed under the MIT License.
+//
+
+import Foundation
+import LanternKit
+import Network
+import Observation
+
+/// All sessions the Mac app knows about, and the discovery that finds them:
+///
+/// - **This Mac** — probes the loopback port range every couple of seconds (Simulator
+///   apps share the Mac's loopback; so do Mac apps using the SDK).
+/// - **USB** — asks usbmuxd for cabled devices and probes the same ports through it.
+@MainActor @Observable
+final class Workspace {
+    private(set) var sessions: [Session] = []
+    var selection: Session.ID?
+    private(set) var usbDeviceCount = 0
+
+    /// Apps found but speaking another protocol version. Their ports aren't re-probed
+    /// until they stop listening (the app quit or was updated and relaunched).
+    private(set) var incompatibleApps: [Link.Route: Incompatibility] = [:]
+
+    @ObservationIgnored private var links: [Link.Route: Link] = [:]
+    @ObservationIgnored private var scanTask: Task<Void, Never>?
+    private let recentLimit = 12
+    private let scanInterval: Duration = .seconds(1.5)
+
+    var selectedSession: Session? { sessions.first { $0.id == selection } }
+    var liveSessions: [Session] { sessions.filter { !$0.status.isDisconnected } }
+    var recentSessions: [Session] { sessions.filter(\.status.isDisconnected) }
+
+    func start() {
+        if ProcessInfo.processInfo.arguments.contains("-demo") {
+            openDemo()
+        }
+        guard scanTask == nil else { return }
+        scanTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.scan()
+                try? await Task.sleep(for: self?.scanInterval ?? .seconds(2))
+            }
+        }
+    }
+
+    func openDemo() {
+        if let existing = sessions.first(where: \.isDemo) {
+            selection = existing.id
+            return
+        }
+        let session = Session(demo: DemoDevice())
+        sessions.insert(session, at: 0)
+        selection = session.id
+    }
+
+    func remove(_ ids: Set<Session.ID>) {
+        for session in sessions where ids.contains(session.id) {
+            session.disconnect()
+        }
+        sessions.removeAll { ids.contains($0.id) }
+        if let selection, ids.contains(selection) {
+            self.selection = sessions.first?.id
+        }
+    }
+
+    func removeDisconnected() {
+        remove(Set(recentSessions.map(\.id)))
+    }
+
+    // MARK: - Loopback and USB
+
+    private func scan() async {
+        // Probe quietly first; only open a real connection where something listens.
+        let unlinked = LanternService.localPorts.filter { links[.simulator(port: $0)] == nil }
+        let listening = await Task.detached { unlinked.filter(LoopbackProbe.isListening) }.value
+        forgetIncompatible { route in
+            if case .simulator(let port) = route { !listening.contains(port) } else { false }
+        }
+        for port in listening where incompatibleApps[.simulator(port: port)] == nil {
+            guard let nwPort = NWEndpoint.Port(rawValue: port) else { continue }
+            open(.simulator(port: port)) { WireConnection(to: .hostPort(host: .ipv4(.loopback), port: nwPort)) }
+        }
+
+        let devices = await Task.detached { ((try? USBMux.listDevices()) ?? []).filter(\.isUSB) }.value
+        usbDeviceCount = devices.count
+        for device in devices {
+            let unlinked = LanternService.localPorts.filter { links[.usb(deviceID: device.id, port: $0)] == nil }
+            let listening = await Task.detached {
+                unlinked.filter { USBMux.isListening(deviceID: device.id, port: $0) }
+            }.value
+            forgetIncompatible { route in
+                if case .usb(device.id, let port) = route { !listening.contains(port) } else { false }
+            }
+            for port in listening where incompatibleApps[.usb(deviceID: device.id, port: port)] == nil {
+                open(.usb(deviceID: device.id, port: port)) { USBMux.connection(toDevice: device.id, port: port) }
+            }
+        }
+    }
+
+    private func open(_ route: Link.Route, _ makeConnection: () -> WireConnection) {
+        guard links[route] == nil else { return }
+        let link = Link(route: route, connection: makeConnection())
+        links[route] = link
+        link.onHello = { [weak self] link, info in self?.adopt(link, info: info) }
+        link.onClose = { [weak self] link, reason in self?.linkDidClose(link, reason: reason) }
+        link.onIncompatible = { [weak self] link, incompatibility in
+            self?.incompatibleApps[link.route] = incompatibility
+        }
+        link.start()
+    }
+
+    private func adopt(_ link: Link, info: AppInfo) -> Session? {
+        if let existing = sessions.first(where: { $0.id == info.sessionID }) {
+            // Already linked (a duplicate probe raced the first one): keep the first.
+            guard !existing.hasLiveLink else { return nil }
+            existing.attach(link)
+            return existing
+        }
+        let session = Session(info: info)
+        session.attach(link)
+        sessions.insert(session, at: 0)
+        followRelaunch(of: session)
+        trimRecent()
+        return session
+    }
+
+    private func forgetIncompatible(where isGone: (Link.Route) -> Bool) {
+        for route in incompatibleApps.keys where isGone(route) {
+            incompatibleApps[route] = nil
+        }
+    }
+
+    /// The next scan finds the app again if it's still there.
+    private func linkDidClose(_ link: Link, reason: String?) {
+        guard links[link.route] === link else { return }
+        links[link.route] = nil
+    }
+
+    /// When the selected app is relaunched from Xcode, jump to its new session.
+    private func followRelaunch(of session: Session) {
+        let previous = sessions.first { candidate in
+            candidate.id != session.id && candidate.bundleID == session.bundleID && candidate.deviceName == session.deviceName
+        }
+        if selection == nil || (previous != nil && previous?.id == selection) {
+            selection = session.id
+        }
+    }
+
+    private func trimRecent() {
+        let stale = recentSessions.dropFirst(recentLimit).map(\.id)
+        if !stale.isEmpty { remove(Set(stale)) }
+    }
+}

@@ -1,0 +1,52 @@
+excluded:
+  # Demo content: long JSON literals.
+  - Apps/Mac/Model/DemoDevice.swift
+
+included:
+  - Sources
+  - Tests
+  - Apps/Mac
+  - Apps/Demo
+
+disabled_rules:
+  - trailing_comma
+  - todo
+  # Lossy UTF-8 decoding is intentional when showing arbitrary bodies and files.
+  - optional_data_string_conversion
+
+opt_in_rules:
+  - file_header
+  - empty_count
+  - first_where
+  - contains_over_first_not_nil
+  - sorted_first_last
+  - closure_spacing
+
+line_length:
+  warning: 160
+  ignores_comments: true
+  ignores_urls: true
+
+identifier_name:
+  excluded: [id, i, x, y, io]
+
+type_body_length:
+  warning: 400
+file_length:
+  warning: 600
+function_body_length:
+  warning: 80
+nesting:
+  type_level: 2
+large_tuple:
+  warning: 6
+cyclomatic_complexity:
+  warning: 15
+
+file_header:
+  # Licence header on every file (any year), so a copied file keeps its licence.
+  required_pattern: |
+    \/\/
+    \/\/  Lantern — https:\/\/github\.com\/chillvanix\/Lantern
+    \/\/  Copyright © \d{4} Ivan Basai\. Licensed under the MIT License\.
+    \/\/

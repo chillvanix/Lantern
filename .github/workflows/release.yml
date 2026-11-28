@@ -1,0 +1,85 @@
+name: Release
+
+# Push a tag like v0.2.0 to publish a release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ github.ref_name }}
+      # Job-level, so step `if:` conditions can read them (a step's own env isn't visible
+      # to its `if`).
+      HAS_CERT: ${{ secrets.DEVELOPER_ID_P12 != '' }}
+      HAS_TAP: ${{ secrets.TAP_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Select newest Xcode
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+
+      - name: Tools
+        run: brew install xcodegen xcbeautify
+
+      - name: Import Developer ID certificate
+        if: ${{ env.HAS_CERT == 'true' }}
+        env:
+          P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 16)"
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+
+      - name: Build, sign, notarize, package
+        env:
+          NOTARY_KEY: ${{ secrets.NOTARY_API_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          if [[ "$HAS_CERT" == "true" ]]; then
+            export SIGN=1 NOTARY_KEY_PATH="$RUNNER_TEMP/AuthKey.p8"
+            echo "$NOTARY_KEY" > "$NOTARY_KEY_PATH"
+          else
+            echo "::warning::No signing secrets — publishing an unsigned build."
+          fi
+          Scripts/release.sh "${VERSION#v}"
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$VERSION" build/release/Lantern-*.dmg build/release/Lantern-*.dmg.sha256 \
+            --title "Lantern ${VERSION#v}" --generate-notes
+
+      - name: Update Homebrew tap
+        if: ${{ env.HAS_TAP == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.TAP_TOKEN }}
+        run: |
+          V="${VERSION#v}"
+          SHA="$(cat build/release/Lantern-$V.dmg.sha256)"
+          gh repo clone chillvanix/homebrew-tap tap
+          mkdir -p tap/Casks
+          sed -e "s/VERSION/$V/" -e "s/SHA256/$SHA/" Packaging/homebrew/lantern.rb > tap/Casks/lantern.rb
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/lantern.rb
+          git commit -m "lantern $V"
+          git push

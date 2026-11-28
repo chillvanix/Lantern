@@ -1,0 +1,96 @@
+name: Lantern
+options:
+  bundleIdPrefix: dev.lantern
+  createIntermediateGroups: true
+  deploymentTarget:
+    macOS: "15.0"
+    iOS: "18.0"
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    SWIFT_APPROACHABLE_CONCURRENCY: YES
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    # Team IDs are public (they're embedded in every signature).
+    DEVELOPMENT_TEAM: N7AGGR3TBG
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    DEAD_CODE_STRIPPING: YES
+
+packages:
+  Lantern:
+    path: ..
+
+targets:
+  LanternMac:
+    type: application
+    platform: macOS
+    sources: [Mac]
+    dependencies:
+      - package: Lantern
+        product: LanternKit
+    info:
+      path: Mac/Info.plist
+      properties:
+        CFBundleName: Lantern
+        CFBundleDisplayName: Lantern
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.developer-tools
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        NSHumanReadableCopyright: © 2026 Ivan Basai. MIT License.
+    settings:
+      base:
+        PRODUCT_NAME: Lantern
+        PRODUCT_BUNDLE_IDENTIFIER: dev.lantern.mac
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        ENABLE_HARDENED_RUNTIME: YES
+        COMBINE_HIDPI_IMAGES: YES
+
+  LanternDemo:
+    type: application
+    platform: iOS
+    sources: [Demo]
+    dependencies:
+      - package: Lantern
+        product: Lantern
+      - package: Lantern
+        product: LanternAlamofire
+    info:
+      path: Demo/Info.plist
+      properties:
+        CFBundleDisplayName: Brew
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations~ipad:
+          [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown,
+           UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        # No local-network keys: Lantern listens on loopback only (Simulator + USB).
+    settings:
+      base:
+        PRODUCT_NAME: Brew
+        PRODUCT_BUNDLE_IDENTIFIER: dev.lantern.demo
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+
+schemes:
+  LanternMac:
+    build:
+      targets:
+        LanternMac: all
+    run:
+      config: Debug
+  LanternDemo:
+    build:
+      targets:
+        LanternDemo: all
+    run:
+      config: Debug

@@ -1,0 +1,251 @@
+//
+//  Lantern — https://github.com/chillvanix/Lantern
+//  Copyright © 2026 Ivan Basai. Licensed under the MIT License.
+//
+
+import Foundation
+import LanternKit
+import Observation
+
+enum Tool: String, CaseIterable, Identifiable {
+    case overview, defaults, network, logs, files, push
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .overview: "Overview"
+        case .defaults: "Defaults"
+        case .network: "Network"
+        case .logs: "Logs"
+        case .files: "Files"
+        case .push: "Push"
+        }
+    }
+
+    var plugin: PluginID? {
+        switch self {
+        case .overview: nil
+        case .defaults: .defaults
+        case .network: .network
+        case .logs: .logs
+        case .files: .files
+        case .push: .push
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .overview: "square.grid.2x2"
+        case .defaults: "slider.horizontal.3"
+        case .network: "network"
+        case .logs: "text.alignleft"
+        case .files: "folder"
+        case .push: "bell.badge"
+        }
+    }
+}
+
+/// One running instance of an inspected app. Survives disconnects, so its logs and
+/// requests stay readable after the app crashes or is relaunched.
+@MainActor @Observable
+final class Session: Identifiable {
+    enum Status: Equatable {
+        case connecting
+        case connected
+        case disconnected(reason: String?)
+
+        var isDisconnected: Bool { if case .disconnected = self { true } else { false } }
+    }
+
+    let id: UUID
+    private(set) var info: AppInfo?
+    private(set) var status: Status = .connecting
+    private(set) var route: Link.Route?
+    private(set) var connectedSince: Date?
+    let isDemo: Bool
+    var tool: Tool = .overview
+
+    let defaults = DefaultsStore()
+    let network = NetworkStore()
+    let logs = LogStore()
+    let files = FileStore()
+    let push = PushStore()
+
+    @ObservationIgnored private var link: Link?
+    @ObservationIgnored private var demoDevice: DemoDevice?
+
+    init(info: AppInfo) {
+        self.id = info.sessionID
+        self.info = info
+        self.isDemo = false
+        push.restoreDraft(for: info.bundleID)
+    }
+
+    /// A session backed by an in-memory fake device, for trying Lantern without an app.
+    init(demo device: DemoDevice) {
+        self.id = device.info.sessionID
+        self.isDemo = true
+        self.demoDevice = device
+        device.attach(to: self)
+    }
+
+    // MARK: - Display
+
+    var appName: String { info?.appName ?? "Unknown App" }
+    var bundleID: String { info?.bundleID ?? "" }
+    var deviceName: String { info?.deviceName ?? "Unknown Device" }
+    var systemDescription: String { info.map { "\($0.systemName) \($0.systemVersion)" } ?? "" }
+    var hasLiveLink: Bool { link != nil }
+
+    // MARK: - Connection
+
+    func attach(_ link: Link) {
+        self.link?.cancel()
+        self.link = link
+        route = link.route
+        status = .connected
+        connectedSince = .now
+    }
+
+    func linkDidClose(_ link: Link, reason: String?) {
+        guard link === self.link else { return }
+        self.link = nil
+        status = .disconnected(reason: reason)
+    }
+
+    func disconnect() {
+        link?.cancel()
+    }
+
+    func send<C: Channel>(_ channel: C.Type, _ message: C.HostMessage) {
+        guard let envelope = try? Envelope(channel, host: message) else { return }
+        // The app drops the connection on host messages over its limit; don't send one.
+        guard envelope.body.count < WireFrame.maximumHostMessageLength - 1_024 else {
+            files.actionError = "That change is too large to send to the app (limit \(Format.bytes(WireFrame.maximumHostMessageLength)))."
+            return
+        }
+        if let demoDevice {
+            demoDevice.receive(envelope)
+        } else {
+            link?.send(envelope)
+        }
+    }
+
+    /// Routes a device message to the store that owns its plugin.
+    func receive(_ envelope: Envelope) {
+        do {
+            switch envelope.plugin {
+            case .app:
+                if case .hello(let info) = try envelope.deviceMessage(of: AppChannel.self), info.sessionID == id {
+                    self.info = info
+                    // Reattached while looking at another suite: the app only pushes `.standard`.
+                    if let suite = defaults.suite { send(DefaultsChannel.self, .fetch(suite: suite)) }
+                    if isDemo {
+                        status = .connected
+                        connectedSince = .now
+                    }
+                }
+            case .defaults: defaults.apply(try envelope.deviceMessage(of: DefaultsChannel.self))
+            case .network: network.apply(try envelope.deviceMessage(of: NetworkChannel.self))
+            case .logs: logs.apply(try envelope.deviceMessage(of: LogsChannel.self))
+            case .files:
+                let message = try envelope.deviceMessage(of: FilesChannel.self)
+                if case .chunk(let chunk) = message {
+                    if let next = files.receive(chunk) { send(FilesChannel.self, .readChunk(path: chunk.path, offset: next)) }
+                } else {
+                    files.apply(message)
+                }
+            case .push: push.apply(try envelope.deviceMessage(of: PushChannel.self))
+            default: break // A plugin this version of the app doesn't know about.
+            }
+        } catch {
+            print("Lantern: could not decode \(envelope.plugin.rawValue) message: \(error)")
+        }
+    }
+}
+
+// MARK: - Intents
+
+extension Session {
+    func selectSuite(_ suite: String?) {
+        defaults.select(suite: suite)
+        send(DefaultsChannel.self, .fetch(suite: suite))
+    }
+
+    func setDefault(_ key: String, to value: PlistValue) {
+        send(DefaultsChannel.self, .set(key: key, value: value, suite: defaults.suite))
+    }
+
+    func removeDefault(_ key: String) {
+        send(DefaultsChannel.self, .remove(key: key, suite: defaults.suite))
+    }
+
+    func openDirectory(_ path: String) {
+        files.beginLoading(path)
+        send(FilesChannel.self, .list(path: path))
+    }
+
+    func previewFile(_ path: String) {
+        files.beginPreview(path)
+        send(FilesChannel.self, .read(path: path))
+    }
+
+    /// Saves a file of any size, in chunks.
+    func downloadFile(_ path: String, to destination: URL) {
+        guard files.beginDownload(path, to: destination) else {
+            files.actionError = files.download == nil ? "Couldn't create \(destination.lastPathComponent)." : "Another download is in progress."
+            return
+        }
+        send(FilesChannel.self, .readChunk(path: path, offset: 0))
+    }
+
+    /// Whether the app enabled the plugin behind a tool (old SDKs report what they have).
+    func supports(_ tool: Tool) -> Bool {
+        guard let plugin = tool.plugin, let info else { return true }
+        return info.plugins.contains(plugin)
+    }
+
+    func deleteFile(_ path: String) {
+        send(FilesChannel.self, .delete(path: path))
+    }
+
+    /// Whether pushes can be sent: Simulators only, for now. Works while the app isn't
+    /// running too (that's how to test a cold start from a notification tap).
+    var canSendPush: Bool { isDemo || info?.simulatorUDID != nil }
+
+    func sendPush(_ text: String) {
+        let id = push.record(text)
+        if let demoDevice {
+            demoDevice.simulatePush(text)
+            push.finish(id, with: .delivered)
+            return
+        }
+        guard let info, let udid = info.simulatorUDID else {
+            push.finish(id, with: .failed("Only Simulator apps can receive pushes from Lantern for now."))
+            return
+        }
+        switch SimulatorPush.validate(text) {
+        case .failure(let failure):
+            push.finish(id, with: .failed(failure.message))
+        case .success(let payload):
+            Task {
+                do {
+                    try await SimulatorPush.send(payload, bundleID: info.bundleID, simulatorUDID: udid)
+                    push.finish(id, with: .delivered)
+                    // Give Notification Center a moment, then ask the app what arrived.
+                    try? await Task.sleep(for: .seconds(1))
+                    send(PushChannel.self, .refresh)
+                } catch {
+                    push.finish(id, with: .failed(error.localizedDescription))
+                }
+            }
+        }
+    }
+
+    func refreshPushStatus() { send(PushChannel.self, .refresh) }
+    func clearDeliveredNotifications() { send(PushChannel.self, .clearDelivered) }
+
+    func clearNetwork() { send(NetworkChannel.self, .clear) }
+    func clearLogs() { send(LogsChannel.self, .clear) }
+}

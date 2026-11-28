@@ -1,0 +1,399 @@
+//
+//  Lantern — https://github.com/chillvanix/Lantern
+//  Copyright © 2026 Ivan Basai. Licensed under the MIT License.
+//
+
+import AppKit
+import LanternKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct NetworkView: View {
+    enum Filter: String, CaseIterable, Identifiable {
+        case all = "All", failed = "Failed", pending = "Pending"
+        var id: Self { self }
+    }
+
+    let session: Session
+
+    @State private var query = ""
+    @State private var filter = Filter.all
+    @State private var method: String?
+    @State private var selection: HTTPTransaction.ID?
+    @State private var sortOrder = [KeyPathComparator(\HTTPTransaction.startDate, order: .reverse)]
+    #if DEBUG
+    @Environment(\.snapshotSelectsFirstRow) private var snapshotSelectsFirstRow
+    #endif
+
+    private var store: NetworkStore { session.network }
+
+    private var rows: [HTTPTransaction] {
+        store.transactions
+            .filter { transaction in
+                switch filter {
+                case .all: true
+                case .failed: transaction.isFailure
+                case .pending: transaction.state == .pending
+                }
+            }
+            .filter { method == nil || $0.method == method }
+            .filter {
+                query.isEmpty || $0.url.localizedCaseInsensitiveContains(query)
+                    || ($0.graphQLOperation?.localizedCaseInsensitiveContains(query) ?? false)
+            }
+            .sorted(using: sortOrder)
+    }
+
+    /// Longest finished request, for scaling the timing bars (capped so one 30 s timeout
+    /// doesn't flatten everything else).
+    private var slowest: TimeInterval {
+        min(store.transactions.compactMap(\.duration).max() ?? 1, 5)
+    }
+
+    private var methods: [String] { Array(Set(store.transactions.map(\.method))).sorted() }
+    private var selected: HTTPTransaction? { store.transactions.first { $0.id == selection } }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            filterBar
+            Table(rows, selection: $selection, sortOrder: $sortOrder) {
+                TableColumn("Status", value: \.sortStatus) { StatusBadge(transaction: $0) }
+                    .width(min: 40, ideal: 58, max: 70)
+                TableColumn("Method", value: \.method) { MethodBadge(method: $0.method) }
+                    .width(min: 48, ideal: 64, max: 80)
+                TableColumn("URL", value: \.url) { transaction in
+                    // The host stays whole; the path gives way when space is short.
+                    HStack(spacing: 0) {
+                        Text(transaction.host)
+                            .foregroundStyle(.secondary)
+                            .layoutPriority(1)
+                        Text(transaction.pathAndQuery)
+                            .truncationMode(.middle)
+                        if let operation = transaction.graphQLOperation {
+                            Badge(text: operation, color: .pink)
+                                .padding(.leading, 6)
+                                .layoutPriority(2)
+                        }
+                    }
+                    .font(.system(.body, design: .monospaced))
+                    .lineLimit(1)
+                }
+                .width(min: 100, ideal: 520)
+                TableColumn("Duration", value: \.sortDuration) { transaction in
+                    DurationCell(duration: transaction.duration, slowest: slowest)
+                }
+                .width(min: 64, ideal: 96, max: 160)
+                TableColumn("Size", value: \.responseSize) { transaction in
+                    Text(transaction.responseBody == nil ? "—" : Format.compactBytes(transaction.responseSize))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+                .width(min: 48, ideal: 64, max: 90)
+                TableColumn("Time", value: \.startDate) { transaction in
+                    Text(Format.time(transaction.startDate))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .help(Format.clock(transaction.startDate))
+                }
+                .width(min: 60, ideal: 72, max: 100)
+            }
+            .contextMenu(forSelectionType: HTTPTransaction.ID.self) { ids in
+                if let transaction = store.transactions.first(where: { ids.contains($0.id) }) {
+                    Button("Copy URL") { Pasteboard.copy(transaction.url) }
+                    Button("Copy as cURL") { Pasteboard.copy(transaction.curlCommand) }
+                    if let body = transaction.responseBody, let text = String(data: body.data, encoding: .utf8) {
+                        Button("Copy Response Body") { Pasteboard.copy(text) }
+                    }
+                }
+            }
+            .overlay { emptyState }
+        }
+        .searchable(text: $query, placement: .toolbar, prompt: "Filter URLs")
+        #if DEBUG
+        .task { if snapshotSelectsFirstRow { selection = rows.first { $0.method == "POST" }?.id ?? rows.first?.id } }
+        #endif
+        .toolbar {
+            ToolbarItem {
+                Button(role: .destructive) { session.clearNetwork() } label: {
+                    Label("Clear", systemImage: "trash")
+                }
+                .help("Clear recorded requests (⌘K)")
+                .disabled(store.transactions.isEmpty)
+            }
+        }
+        .inspector(isPresented: Binding(get: { selection != nil }, set: { if !$0 { selection = nil } })) {
+            Group {
+                if let selected {
+                    TransactionDetailView(transaction: selected)
+                } else {
+                    ContentUnavailableView("Request Cleared", systemImage: "network.slash")
+                }
+            }
+            // Flexible in both directions: an inspector whose height depends on its width
+            // makes AppKit re-run constraint passes during live resize until it throws.
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .inspectorColumnWidth(min: 300, ideal: 440, max: 640)
+        }
+    }
+
+    private var filterBar: some View {
+        HStack(spacing: 12) {
+            Picker("Filter", selection: $filter) {
+                ForEach(Filter.allCases) { filter in
+                    Text(label(for: filter)).tag(filter)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+
+            Menu {
+                Picker("Method", selection: $method) {
+                    Text("Any Method").tag(String?.none)
+                    Divider()
+                    ForEach(methods, id: \.self) { Text($0).tag(Optional($0)) }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                Text(method ?? "Any Method")
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+
+            Spacer()
+            Text("\(rows.count) requests · \(Format.bytes(store.totalBytes)) received")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+        }
+        .filterBar()
+    }
+
+    private func label(for filter: Filter) -> String {
+        switch filter {
+        case .all: "All"
+        case .failed: store.failedCount > 0 ? "Failed (\(store.failedCount))" : "Failed"
+        case .pending: store.pendingCount > 0 ? "Pending (\(store.pendingCount))" : "Pending"
+        }
+    }
+
+    @ViewBuilder private var emptyState: some View {
+        if store.transactions.isEmpty {
+            ContentUnavailableView {
+                Label("No Requests Yet", systemImage: "network")
+            } description: {
+                Text("HTTP(S) requests made through URLSession appear here as they happen.")
+            }
+        } else if rows.isEmpty {
+            ContentUnavailableView.search(text: query)
+        }
+    }
+}
+
+// MARK: - Detail
+
+struct TransactionDetailView: View {
+    enum Tab: String, CaseIterable, Identifiable {
+        case response = "Response", request = "Request", headers = "Headers", curl = "cURL"
+        var id: Self { self }
+    }
+
+    let transaction: HTTPTransaction
+    @State private var tab = Tab.response
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            summary
+            Picker("Section", selection: $tab) {
+                ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 12)
+            Divider()
+            switch tab {
+            case .response:
+                BodyView(content: transaction.responseBody, placeholder: transaction.state == .pending ? "Waiting for response…" : "No response body")
+            case .request:
+                BodyView(content: transaction.requestBody, placeholder: "No request body")
+            case .headers:
+                HeadersView(transaction: transaction)
+            case .curl:
+                VStack(spacing: 0) {
+                    HStack {
+                        Text("Paste into Terminal to replay this request.").font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        CopyButton(text: { transaction.curlCommand })
+                    }
+                    .controlSize(.small)
+                    .padding(10)
+                    Divider()
+                    CodeBlock(plain: transaction.curlCommand)
+                }
+            }
+        }
+    }
+
+    private var summary: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                MethodBadge(method: transaction.method)
+                if let operation = transaction.graphQLOperation {
+                    Badge(text: "GraphQL · \(operation)", color: .pink)
+                }
+                Text(transaction.statusText)
+                    .font(.headline)
+                    .foregroundStyle(transaction.statusColor)
+                Spacer()
+                if let duration = transaction.duration {
+                    Label(Format.duration(duration), systemImage: "stopwatch")
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Text(transaction.url)
+                .font(.system(.callout, design: .monospaced))
+                .textSelection(.enabled)
+                .lineLimit(5)
+            HStack(spacing: 14) {
+                Label(transaction.startDate.formatted(date: .omitted, time: .standard), systemImage: "clock")
+                if let body = transaction.responseBody {
+                    Label(Format.bytes(body.totalSize), systemImage: "arrow.down.circle")
+                }
+                if let body = transaction.requestBody {
+                    Label(Format.bytes(body.totalSize), systemImage: "arrow.up.circle")
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            if let error = transaction.errorDescription {
+                Label(error, systemImage: "exclamationmark.octagon.fill")
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+        }
+        .padding(16)
+    }
+}
+
+private struct BodyView: View {
+    let content: HTTPBody?
+    let placeholder: String
+
+    var body: some View {
+        if let content {
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    if let type = content.contentType {
+                        Text(type)
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    Text(Format.bytes(content.totalSize)).font(.caption).foregroundStyle(.secondary)
+                    if content.isTruncated {
+                        Label("Truncated", systemImage: "scissors").font(.caption).foregroundStyle(.orange)
+                    }
+                    Spacer()
+                    if let text = String(data: content.data, encoding: .utf8) {
+                        CopyButton(text: { text })
+                    }
+                    Button { save(content) } label: { Label("Save…", systemImage: "square.and.arrow.down") }
+                }
+                .controlSize(.small)
+                .padding(10)
+                Divider()
+                DataPreview(data: content.data, contentType: content.contentType)
+            }
+        } else {
+            ContentUnavailableView(placeholder, systemImage: "doc")
+        }
+    }
+
+    private func save(_ content: HTTPBody) {
+        let panel = NSSavePanel()
+        // "text/html; charset=utf-8" → "html"
+        let mimeType = content.contentType?.split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces) }
+        let ext = mimeType.flatMap { UTType(mimeType: $0)?.preferredFilenameExtension } ?? "bin"
+        panel.nameFieldStringValue = "body.\(ext)"
+        if panel.runModal() == .OK, let url = panel.url {
+            try? content.data.write(to: url)
+        }
+    }
+}
+
+private struct HeadersView: View {
+    let transaction: HTTPTransaction
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                section("Response Headers", transaction.responseHeaders)
+                section("Request Headers", transaction.requestHeaders)
+            }
+            .padding(16)
+        }
+    }
+
+    private func section(_ title: String, _ headers: [HTTPHeader]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(title).font(.headline)
+                Text("\(headers.count)").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                CopyButton(text: { headers.map { "\($0.name): \($0.value)" }.joined(separator: "\n") })
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+            }
+            if headers.isEmpty {
+                Text("None").foregroundStyle(.secondary).font(.callout)
+            } else {
+                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 6) {
+                    ForEach(headers, id: \.self) { header in
+                        GridRow {
+                            Text(header.name)
+                                .foregroundStyle(.secondary)
+                                .gridColumnAlignment(.trailing)
+                            Text(header.value)
+                                .textSelection(.enabled)
+                        }
+                        .font(.system(size: 12, design: .monospaced))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Duration text over a thin bar scaled to the slowest request — slow calls stand out at a glance.
+private struct DurationCell: View {
+    let duration: TimeInterval?
+    let slowest: TimeInterval
+
+    var body: some View {
+        if let duration {
+            let fraction = min(max(duration / max(slowest, 0.001), 0.04), 1)
+            let color: Color = duration > 1 ? .orange : duration > 0.4 ? .yellow : .green
+            VStack(alignment: .leading, spacing: 3) {
+                Text(Format.duration(duration))
+                    .monospacedDigit()
+                    .foregroundStyle(duration > 1 ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.primary.opacity(0.08))
+                        Capsule().fill(color.gradient).frame(width: max(proxy.size.width * fraction, 3))
+                    }
+                }
+                .frame(height: 3)
+            }
+        } else {
+            Text("—").foregroundStyle(.secondary)
+        }
+    }
+}

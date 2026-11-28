@@ -1,0 +1,309 @@
+//
+//  Lantern — https://github.com/chillvanix/Lantern
+//  Copyright © 2026 Ivan Basai. Licensed under the MIT License.
+//
+
+import Foundation
+import os
+
+/// Sits in front of every intercepted HTTP(S) request: records it, then performs it on
+/// `URLSession.shared` and forwards the bytes back to the original client.
+///
+/// Threading: the URL loading system calls `startLoading`/`stopLoading` on a client
+/// thread with a running run loop, and expects every `client` callback on that same
+/// thread. Delegate callbacks arrive on the session's queue, so each one is hopped back
+/// with `CFRunLoopPerformBlock`, and a long body read happens on a background queue and
+/// hops back the same way. As a result *all* mutable state below is touched on the client
+/// thread only — that is what makes `@unchecked Sendable` honest here.
+final class LanternURLProtocol: URLProtocol, @unchecked Sendable {
+    /// Marks requests we re-issue ourselves, so they aren't intercepted twice.
+    private static let handledKey = "dev.lantern.handled"
+    /// Request bodies larger than this are spooled to a temporary file instead of memory.
+    private static let inMemoryBodyLimit = 8 * 1024 * 1024
+
+    /// Where the body comes from when the session asks for it again (a 307, an auth retry).
+    enum BodySource {
+        case data(Data)
+        case file(URL)
+
+        var freshStream: InputStream? {
+            switch self {
+            case .data(let data): InputStream(data: data)
+            case .file(let url): InputStream(url: url)
+            }
+        }
+    }
+
+    private var clientRunLoop: CFRunLoop?
+    private var runLoopModes: [CFString] = []
+    private var transactionID: UUID?
+    private var dataTask: URLSessionDataTask?
+    private var captureLimit = 0
+    private var captured = Data()
+    private var receivedBytes = 0
+    private var mimeType: String?
+    private var isStopped = false
+    /// Set once before the task starts, read by the session when it needs the body again.
+    private(set) var bodySource: BodySource?
+
+    override static func canInit(with request: URLRequest) -> Bool {
+        guard
+            NetworkRecorder.shared.isEnabled,
+            let scheme = request.url?.scheme?.lowercased(),
+            scheme == "http" || scheme == "https"
+        else { return false }
+        return property(forKey: handledKey, in: request) == nil
+    }
+
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
+
+    override func startLoading() {
+        let runLoop = CFRunLoopGetCurrent()
+        clientRunLoop = runLoop
+        runLoopModes = [CFRunLoopMode.defaultMode.rawValue]
+        if let mode = CFRunLoopCopyCurrentMode(runLoop), mode != CFRunLoopMode.defaultMode {
+            runLoopModes.append(mode.rawValue)
+        }
+        captureLimit = NetworkRecorder.shared.maximumBodySize
+
+        guard let mutable = (request as NSURLRequest).mutableCopy() as? NSMutableURLRequest else {
+            client?.urlProtocol(self, didFailWithError: URLError(.unknown))
+            return
+        }
+        URLProtocol.setProperty(true, forKey: Self.handledKey, in: mutable)
+        let base = mutable as URLRequest
+
+        if let body = base.httpBody {
+            bodySource = .data(body)
+            begin(base, bodyPrefix: body.prefix(captureLimit), bodySize: body.count)
+        } else if let stream = request.httpBodyStream {
+            // Bodies usually reach URLProtocol as a stream (the copy's stream is unreadable, so
+            // drain the original). That can take a while for a big upload, and the protocol
+            // thread is shared by every intercepted request — so read on a background queue.
+            let input = Unchecked(stream)
+            let limits = (prefix: captureLimit, memory: Self.inMemoryBodyLimit)
+            DispatchQueue.global(qos: .userInitiated).async { [self] in
+                let drained = StreamDrain(input.value, prefixLimit: limits.prefix, inMemoryLimit: limits.memory)
+                onClientThread { $0.didDrainBody(drained, base: base) }
+            }
+        } else {
+            begin(base, bodyPrefix: nil, bodySize: 0)
+        }
+    }
+
+    override func stopLoading() {
+        isStopped = true
+        dataTask?.cancel()
+        dataTask = nil
+    }
+
+    private func didDrainBody(_ drained: StreamDrain, base: URLRequest) {
+        guard !isStopped else {
+            if let file = drained.file { try? FileManager.default.removeItem(at: file) }
+            return
+        }
+        var outgoing = base
+        if let file = drained.file {
+            bodySource = .file(file)
+            outgoing.httpBodyStream = InputStream(url: file)
+        } else {
+            bodySource = .data(drained.data)
+            // Setting httpBody replaces the stream; assigning `httpBodyStream = nil` afterwards would wipe the body.
+            outgoing.httpBody = drained.data
+        }
+        begin(outgoing, bodyPrefix: drained.prefix, bodySize: drained.size)
+    }
+
+    private func begin(_ outgoing: URLRequest, bodyPrefix: Data?, bodySize: Int) {
+        transactionID = NetworkRecorder.shared.begin(outgoing, bodyPrefix: bodyPrefix, bodySize: bodySize)
+        dataTask = ProxySession.shared.start(outgoing, for: self)
+    }
+
+    // MARK: - From ProxySession (any thread) → client thread
+
+    fileprivate func proxyDidReceive(_ response: URLResponse) {
+        onClientThread { $0.didReceive(response) }
+    }
+
+    fileprivate func proxyDidLoad(_ data: Data) {
+        onClientThread { $0.didLoad(data) }
+    }
+
+    fileprivate func proxyDidComplete(_ error: (any Error)?) {
+        onClientThread { $0.didComplete(error) }
+    }
+
+    fileprivate func proxyWillRedirect(_ response: HTTPURLResponse, to request: URLRequest) {
+        onClientThread { $0.willRedirect(response, to: request) }
+    }
+
+    private func onClientThread(_ work: @escaping @Sendable (LanternURLProtocol) -> Void) {
+        guard let clientRunLoop else { return }
+        CFRunLoopPerformBlock(clientRunLoop, runLoopModes as CFArray) { work(self) }
+        CFRunLoopWakeUp(clientRunLoop)
+    }
+
+    // MARK: - Client thread
+
+    private func didReceive(_ response: URLResponse) {
+        mimeType = response.mimeType
+        if let transactionID { NetworkRecorder.shared.receive(transactionID, response: response) }
+        guard !isStopped else { return }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    }
+
+    private func didLoad(_ data: Data) {
+        // Keep only what will be shown; count the rest.
+        if captured.count < captureLimit {
+            captured.append(data.prefix(captureLimit - captured.count))
+        }
+        receivedBytes += data.count
+        guard !isStopped else { return }
+        client?.urlProtocol(self, didLoad: data)
+    }
+
+    /// Hands the redirect to the URL loading system instead of following it here, so the
+    /// app's own redirect handling (a delegate stopping at a 302, an OAuth `myapp://`
+    /// callback) works as without Lantern.
+    ///
+    /// This load then simply carries on with the 3xx response. If the system follows the
+    /// redirect it stops this instance (later callbacks are dropped) and the follow-up
+    /// request comes back through `canInit` as its own row; if the app's delegate refused,
+    /// the 3xx is exactly what the app should get.
+    private func willRedirect(_ response: HTTPURLResponse, to request: URLRequest) {
+        guard !isStopped, let copy = (request as NSURLRequest).mutableCopy() as? NSMutableURLRequest else { return }
+        URLProtocol.removeProperty(forKey: Self.handledKey, in: copy)
+        // 307/308 resend the body, but the original stream has been read. Hand the new
+        // request a body it can actually send (a spooled upload is read back into memory
+        // for this one hop, since its file goes away with this instance).
+        if [307, 308].contains(response.statusCode), let bodySource {
+            switch bodySource {
+            case .data(let data): copy.httpBody = data
+            case .file(let file): copy.httpBody = (try? Data(contentsOf: file)) ?? Data()
+            }
+        }
+        client?.urlProtocol(self, wasRedirectedTo: copy as URLRequest, redirectResponse: response)
+    }
+
+    private func didComplete(_ error: (any Error)?) {
+        if case .file(let file) = bodySource { try? FileManager.default.removeItem(at: file) }
+        if let transactionID {
+            NetworkRecorder.shared.finish(transactionID, bodyPrefix: captured, bodySize: receivedBytes, mimeType: mimeType, error: error)
+        }
+        guard !isStopped else { return }
+        if let error {
+            client?.urlProtocol(self, didFailWithError: error)
+        } else {
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+}
+
+/// Performs intercepted requests on `URLSession.shared`, with a per-task delegate that
+/// routes callbacks back to the protocol instance owning each task.
+///
+/// The shared session (rather than a private one) means URL protocols the app registered
+/// itself — request stubs in tests, say — still see the request, and cookies and caching
+/// behave as for `URLSession.shared`.
+private final class ProxySession: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    static let shared = ProxySession()
+
+    private let owners = OSAllocatedUnfairLock(uncheckedState: [Int: LanternURLProtocol]())
+
+    func start(_ request: URLRequest, for owner: LanternURLProtocol) -> URLSessionDataTask {
+        let task = URLSession.shared.dataTask(with: request)
+        owners.withLockUnchecked { $0[task.taskIdentifier] = owner }
+        task.delegate = self
+        task.resume()
+        return task
+    }
+
+    private func owner(of task: URLSessionTask) -> LanternURLProtocol? {
+        owners.withLockUnchecked { $0[task.taskIdentifier] }
+    }
+
+    func urlSession(
+        _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+        completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
+    ) {
+        owner(of: dataTask)?.proxyDidReceive(response)
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        owner(of: dataTask)?.proxyDidLoad(data)
+    }
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        guard let owner = owner(of: task) else { return completionHandler(request) }
+        owner.proxyWillRedirect(response, to: request)
+        completionHandler(nil) // finish this task with the 3xx; the client re-issues
+    }
+
+    /// The session needs the body again (307/308, an authentication retry).
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, needNewBodyStream completionHandler: @escaping @Sendable (InputStream?) -> Void
+    ) {
+        completionHandler(owner(of: task)?.bodySource?.freshStream)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        let owner = owners.withLockUnchecked { $0.removeValue(forKey: task.taskIdentifier) }
+        owner?.proxyDidComplete(error)
+    }
+}
+
+/// Moves a non-Sendable value across one well-defined hand-off.
+private struct Unchecked<Value>: @unchecked Sendable {
+    let value: Value
+    init(_ value: Value) { self.value = value }
+}
+
+/// Reads a request body stream once: keeps a prefix for display, the whole body in memory
+/// when small, otherwise spills to a temporary file.
+struct StreamDrain {
+    private(set) var prefix = Data()
+    private(set) var data = Data()
+    private(set) var file: URL?
+    private(set) var size = 0
+
+    init(_ stream: InputStream, prefixLimit: Int, inMemoryLimit: Int) {
+        stream.open()
+        defer { stream.close() }
+        let chunkSize = 64 * 1024
+        let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: chunkSize)
+        defer { buffer.deallocate() }
+        var handle: FileHandle?
+        defer { try? handle?.close() }
+
+        // `hasBytesAvailable` can be false right after `open()`; read until EOF instead.
+        while true {
+            let count = stream.read(buffer, maxLength: chunkSize)
+            guard count > 0 else { break }
+            let chunk = Data(bytes: buffer, count: count)
+            size += count
+            if prefix.count < prefixLimit {
+                prefix.append(chunk.prefix(prefixLimit - prefix.count))
+            }
+            if handle == nil, data.count + count > inMemoryLimit {
+                let url = FileManager.default.temporaryDirectory.appending(path: "lantern-upload-\(UUID().uuidString)")
+                if FileManager.default.createFile(atPath: url.path, contents: data), let opened = try? FileHandle(forWritingTo: url) {
+                    _ = try? opened.seekToEnd()
+                    handle = opened
+                    file = url
+                    data = Data()
+                }
+            }
+            if let handle {
+                try? handle.write(contentsOf: chunk)
+            } else {
+                data.append(chunk)
+            }
+        }
+    }
+}

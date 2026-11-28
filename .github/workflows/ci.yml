@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+      - name: SwiftLint
+        run: |
+          brew install swiftlint
+          swiftlint lint --strict --reporter github-actions-logging
+
+  package:
+    name: Package tests
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+      - name: Select newest Xcode
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+      - name: swift test
+        run: swift test --parallel
+
+  apps:
+    name: Build apps
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+      - name: Select newest Xcode
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+      - name: Generate project
+        run: |
+          brew install xcodegen
+          cd Apps && xcodegen generate
+      - name: Build Mac app
+        run: |
+          set -o pipefail
+          xcodebuild build -project Apps/Lantern.xcodeproj -scheme LanternMac \
+            -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO | tail -5
+      - name: Build iOS demo
+        run: |
+          set -o pipefail
+          xcodebuild build -project Apps/Lantern.xcodeproj -scheme LanternDemo \
+            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO | tail -5

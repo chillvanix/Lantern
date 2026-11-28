@@ -1,0 +1,53 @@
+//
+//  Lantern — https://github.com/chillvanix/Lantern
+//  Copyright © 2026 Ivan Basai. Licensed under the MIT License.
+//
+
+import SwiftUI
+
+@main
+struct LanternApp: App {
+    @State private var workspace = Workspace()
+
+    init() {
+        #if DEBUG
+        Snapshot.renderIfRequested()
+        #endif
+    }
+
+    var body: some Scene {
+        Window("Lantern", id: "main") {
+            ContentView()
+                .environment(workspace)
+                .frame(minWidth: 1040, minHeight: 600)
+                .task { workspace.start() }
+        }
+        .defaultSize(width: 1320, height: 820)
+        .windowToolbarStyle(.unified)
+        .commands {
+            SidebarCommands()
+            InspectorCommands()
+            CommandGroup(after: .newItem) {
+                Button("Open Demo App") { workspace.openDemo() }
+                    .keyboardShortcut("d", modifiers: [.command, .shift])
+            }
+            CommandMenu("Session") {
+                ForEach(Tool.allCases) { tool in
+                    Button(tool.title) { workspace.selectedSession?.tool = tool }
+                        .keyboardShortcut(KeyEquivalent(Character(String(Tool.allCases.firstIndex(of: tool)! + 1))))
+                        .disabled(workspace.selectedSession == nil)
+                }
+                Divider()
+                Button("Clear Network Log") { workspace.selectedSession?.clearNetwork() }
+                    .keyboardShortcut("k", modifiers: [.command])
+                    .disabled(workspace.selectedSession == nil)
+                Button("Clear Console") { workspace.selectedSession?.clearLogs() }
+                    .keyboardShortcut("k", modifiers: [.command, .shift])
+                    .disabled(workspace.selectedSession == nil)
+                Divider()
+                Button("Remove Disconnected Sessions") { workspace.removeDisconnected() }
+                    .disabled(workspace.recentSessions.isEmpty)
+            }
+        }
+    }
+}
