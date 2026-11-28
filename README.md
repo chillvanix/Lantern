@@ -54,7 +54,7 @@ Or download the notarized DMG from [Releases](https://github.com/chillvanix/Lant
 **1. Add the package** to your app target and pick the **Lantern** product (plus **LanternAlamofire** if you use Alamofire):
 
 ```swift
-.package(url: "https://github.com/chillvanix/Lantern", from: "0.2.1")
+.package(url: "https://github.com/chillvanix/Lantern", from: "0.2.2")
 ```
 
 **2. Start it** in debug builds, as early as possible:
