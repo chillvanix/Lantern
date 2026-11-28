@@ -74,6 +74,7 @@ jobs:
         run: |
           V="${VERSION#v}"
           SHA="$(cat build/release/Lantern-$V.dmg.sha256)"
+          gh auth setup-git   # let plain `git push` use TAP_TOKEN too
           gh repo clone chillvanix/homebrew-tap tap
           mkdir -p tap/Casks
           sed -e "s/VERSION/$V/" -e "s/SHA256/$SHA/" Packaging/homebrew/lantern.rb > tap/Casks/lantern.rb
