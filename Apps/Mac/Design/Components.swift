@@ -41,6 +41,9 @@ struct StatusBadge: View {
             ProgressView().controlSize(.mini)
         case (.failed, _):
             Badge(text: "ERR", color: .red, monospaced: true)
+        case (_, let code?) where transaction.redirectedTo != nil:
+            Badge(text: "\(code) →", color: transaction.statusColor, monospaced: true)
+                .help("Redirected to \(transaction.redirectedTo ?? "")")
         case (_, let code?):
             Badge(text: String(code), color: transaction.statusColor, monospaced: true)
         default:

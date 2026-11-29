@@ -195,12 +195,16 @@ public struct HTTPTransaction: Codable, Sendable, Hashable, Identifiable {
     public var responseBody: HTTPBody?
     public var errorDescription: String?
     public var duration: TimeInterval?
+    /// Set on a 3xx the app's URL loading system followed: where the next hop went (that
+    /// hop is its own transaction). `nil` for a redirect the app refused, which ends here.
+    /// Optional, so hosts and apps one patch version apart still decode each other.
+    public var redirectedTo: String?
 
     public init(
         id: UUID = UUID(), startDate: Date = .now, url: String, method: String,
         requestHeaders: [HTTPHeader] = [], requestBody: HTTPBody? = nil, state: State = .pending,
         statusCode: Int? = nil, responseHeaders: [HTTPHeader] = [], responseBody: HTTPBody? = nil,
-        errorDescription: String? = nil, duration: TimeInterval? = nil
+        errorDescription: String? = nil, duration: TimeInterval? = nil, redirectedTo: String? = nil
     ) {
         self.id = id
         self.startDate = startDate
@@ -214,6 +218,7 @@ public struct HTTPTransaction: Codable, Sendable, Hashable, Identifiable {
         self.responseBody = responseBody
         self.errorDescription = errorDescription
         self.duration = duration
+        self.redirectedTo = redirectedTo
     }
 }
 

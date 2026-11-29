@@ -54,7 +54,7 @@ Or download the notarized DMG from [Releases](https://github.com/chillvanix/Lant
 **1. Add the package** to your app target and pick the **Lantern** product. It has no dependencies:
 
 ```swift
-.package(url: "https://github.com/chillvanix/Lantern", from: "0.3.0")
+.package(url: "https://github.com/chillvanix/Lantern", from: "0.3.1")
 ```
 
 **2. Start it** in debug builds, as early as possible:
@@ -210,6 +210,7 @@ The repository is a Swift package plus two apps:
 - For the same reason, a custom session you instrument runs with `URLSession.shared`'s settings: its own cookie storage, `URLCache` and configuration timeouts don't apply (a request's own `timeoutInterval` and cache policy do). Redirects, 307 re-sends and URL protocols the app registered itself behave as without Lantern. For sessions where any of this matters, prefer `LanternMonitor` (Alamofire) or `Lantern.track(_:)`.
 - **Upload progress** isn't reported for requests intercepted through `URLProtocol` (the system has no API for it), so progress bars on uploads stay still. Alamofire through `LanternMonitor` is unaffected; for other sessions with upload progress UI, leave them un-instrumented and report them with `Lantern.track(_:)`.
 - Streaming responses are delivered intact but recorded when complete.
+- Each redirect hop is its own row: a followed 3xx shows as `302 →` with where it went, the next hop follows it. Lantern learns that a redirect was followed only from the system stopping the hop, so if the app cancels a request in the quarter second right after a 3xx arrives, that hop shows as redirected rather than cancelled.
 - WebSockets, background `URLSession`s and non-`URLSession` stacks (gRPC, Flutter's `dart:io`) aren't intercepted; report them with `Lantern.recordRequest` if needed.
 - `os_log` messages at `.debug` level may be missing: the system doesn't persist them, and Lantern reads the persisted log.
 - iOS 18 / macOS 15 is the minimum. The transport runs each connection's actor directly on its Network.framework queue and enters it synchronously from callbacks (`assumeIsolated`); only from these releases can the Swift runtime verify that a dispatch queue is the actor's executor (SE-0424).

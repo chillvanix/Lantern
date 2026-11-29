@@ -47,7 +47,9 @@ final class LanternURLProtocol: URLProtocol, @unchecked Sendable {
     private var mimeType: String?
     private var isStopped = false
     /// Calls to the client made after a redirect was handed over; see `willRedirect`.
+    /// Non-nil exactly while the system's decision about that redirect is outstanding.
     private var heldAfterRedirect: [(LanternURLProtocol) -> Void]?
+    private var redirectTarget: URL?
     /// Set once before the task starts, read by the session when it needs the body again.
     private(set) var bodySource: BodySource?
 
@@ -99,6 +101,16 @@ final class LanternURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     override func stopLoading() {
+        if heldAfterRedirect != nil, let transactionID {
+            // Stopped while a handed-over redirect waits for its decision: the system is
+            // following it. Close the hop as a redirect now; cancelling the inner task below
+            // would otherwise end it as "cancelled", or not, depending on whether the 3xx
+            // body had finished arriving.
+            NetworkRecorder.shared.finishRedirect(
+                transactionID, to: redirectTarget, bodyPrefix: captured, bodySize: receivedBytes, mimeType: mimeType
+            )
+            self.transactionID = nil
+        }
         isStopped = true
         dataTask?.cancel()
         dataTask = nil
@@ -177,8 +189,19 @@ final class LanternURLProtocol: URLProtocol, @unchecked Sendable {
     /// So the rest of this load (the 3xx response) is held for a grace period first —
     /// handing it over at once races the system's decision, and a followed redirect would
     /// sometimes end with the bare 3xx. Stopping takes 2 ms at most under load.
+    ///
+    /// The same signal decides how the hop is recorded: stopped within the grace period →
+    /// a followed redirect (`redirectedTo` set, never an error); not stopped → the refused
+    /// 3xx, completed like any response. One case can't be told apart: the app cancelling
+    /// its task inside that same quarter second looks exactly like the system following the
+    /// redirect, so that hop shows as redirected rather than cancelled.
     private func willRedirect(_ response: HTTPURLResponse, to request: URLRequest) {
         guard !isStopped, let copy = (request as NSURLRequest).mutableCopy() as? NSMutableURLRequest else { return }
+        // Record the 3xx now: when the redirect is followed, this load is stopped before
+        // the session would report the response by itself.
+        mimeType = response.mimeType
+        if let transactionID { NetworkRecorder.shared.receive(transactionID, response: response) }
+        redirectTarget = request.url
         URLProtocol.removeProperty(forKey: Self.handledKey, in: copy)
         // 307/308 resend the body, but the original stream has been read. Hand the new
         // request a body it can actually send (a spooled upload is read back into memory

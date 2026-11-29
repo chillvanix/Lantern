@@ -84,6 +84,19 @@ final class NetworkRecorder: Sendable {
         }
     }
 
+    /// A 3xx the URL loading system followed. The hop ends here, successfully, with whatever
+    /// of the 3xx body had arrived; the next hop is recorded as its own transaction.
+    func finishRedirect(_ id: UUID, to url: URL?, bodyPrefix: Data, bodySize: Int, mimeType: String?) {
+        let body = bodySize == 0 ? nil : HTTPBody(data: bodyPrefix, totalSize: bodySize, contentType: mimeType)
+        transactions.update(id) { transaction in
+            transaction.duration = Date.now.timeIntervalSince(transaction.startDate)
+            transaction.responseBody = body ?? transaction.responseBody
+            transaction.state = .completed
+            transaction.errorDescription = nil
+            transaction.redirectedTo = url?.absoluteString
+        }
+    }
+
     func headers(_ fields: [AnyHashable: Any]) -> [HTTPHeader] {
         let redacted = settings.withLock { $0.redactedHeaders }
         return fields

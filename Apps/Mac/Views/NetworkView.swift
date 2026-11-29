@@ -257,6 +257,19 @@ struct TransactionDetailView: View {
                 .font(.system(.callout, design: .monospaced))
                 .textSelection(.enabled)
                 .lineLimit(5)
+            if let target = transaction.redirectedTo {
+                // The next hop is its own row; this one ended by being followed.
+                Label {
+                    Text(target)
+                        .font(.system(.callout, design: .monospaced))
+                        .textSelection(.enabled)
+                        .lineLimit(3)
+                } icon: {
+                    Image(systemName: "arrow.turn.down.right")
+                }
+                .foregroundStyle(.blue)
+                .help("The app followed this redirect; the next request is listed separately.")
+            }
             HStack(spacing: 14) {
                 Label(transaction.startDate.formatted(date: .omitted, time: .standard), systemImage: "clock")
                 if let body = transaction.responseBody {
