@@ -12,6 +12,13 @@ import AppKit
 #endif
 
 enum AppInfoProvider {
+    /// Defined only in Inject/'s build of these sources.
+    #if LANTERN_INJECTED
+    static let isInjected: Bool? = true
+    #else
+    static let isInjected: Bool? = nil
+    #endif
+
     @MainActor
     static func current(sessionID: UUID, plugins: [PluginID]) -> AppInfo {
         let bundle = Bundle.main
@@ -39,7 +46,8 @@ enum AppInfoProvider {
             icon: nil, // Encoded lazily on first connect — keeps it off the launch path.
             simulatorUDID: ProcessInfo.processInfo.environment["SIMULATOR_UDID"],
             locale: Locale.current.identifier,
-            timeZone: TimeZone.current.identifier
+            timeZone: TimeZone.current.identifier,
+            isInjected: isInjected
         )
     }
 }

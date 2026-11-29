@@ -9,6 +9,7 @@ struct ContentView: View {
     @Environment(Workspace.self) private var workspace
 
     var body: some View {
+        @Bindable var workspace = workspace
         NavigationSplitView {
             SidebarView()
                 .navigationSplitViewColumnWidth(min: 230, ideal: 270, max: 360)
@@ -19,6 +20,9 @@ struct ContentView: View {
             } else {
                 WelcomeView()
             }
+        }
+        .sheet(isPresented: $workspace.isShowingSimulatorApps) {
+            SimulatorAppsView()
         }
     }
 }

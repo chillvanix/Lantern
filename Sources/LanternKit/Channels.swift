@@ -91,13 +91,15 @@ public struct AppInfo: Codable, Sendable, Hashable {
     /// `Locale.current` / `TimeZone.current` identifiers — the usual suspects in date and currency bugs.
     public var locale: String?
     public var timeZone: String?
+    /// Inserted into an app built without the SDK (the Mac app's "Relaunch with Lantern").
+    public var isInjected: Bool?
 
     public init(
         sessionID: UUID, appName: String, bundleID: String, appVersion: String, buildNumber: String,
         deviceName: String, deviceModel: String, systemName: String, systemVersion: String,
         isSimulator: Bool, launchDate: Date, sandboxPath: String, sdkVersion: String,
         protocolVersion: Int, plugins: [PluginID], icon: Data?, simulatorUDID: String? = nil,
-        locale: String? = nil, timeZone: String? = nil
+        locale: String? = nil, timeZone: String? = nil, isInjected: Bool? = nil
     ) {
         self.sessionID = sessionID
         self.appName = appName
@@ -118,6 +120,7 @@ public struct AppInfo: Codable, Sendable, Hashable {
         self.simulatorUDID = simulatorUDID
         self.locale = locale
         self.timeZone = timeZone
+        self.isInjected = isInjected
     }
 }
 

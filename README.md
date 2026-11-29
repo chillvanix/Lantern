@@ -6,7 +6,8 @@
 
 <p align="center">
   <b>Look inside your running iOS app from your Mac.</b><br>
-  User defaults, network traffic, logs and the sandbox file system — live, editable, two lines of setup.
+  User defaults, network traffic, logs and the sandbox file system — live, editable.<br>
+  In the Simulator with zero code changes; on an iPhone with two lines of setup.
 </p>
 
 <p align="center">
@@ -20,8 +21,8 @@
 
 Lantern has two parts:
 
-- **The SDK** — a small Swift package you add to your app's debug builds. It listens on the device's loopback interface and answers questions about the app.
-- **The Mac app** — finds every app running the SDK in a Simulator or on a device connected by cable, and shows what's inside.
+- **The Mac app** — finds every inspectable app in a Simulator or on a device connected by cable, and shows what's inside. In a Simulator it can inspect **any app as it is**: pick it, and Lantern relaunches it with the inspector inside.
+- **The SDK** — a small Swift package for your app's debug builds, needed on a physical device. It listens on the device's loopback interface and answers questions about the app.
 
 <!-- Screenshots: run the Mac app with the `-demo` launch argument for the sample data. -->
 <p align="center">
@@ -51,10 +52,26 @@ Or download the notarized DMG from [Releases](https://github.com/chillvanix/Lant
 
 ## Quick start
 
+### Simulator: no code changes
+
+In the Mac app, click **Inspect a Simulator App…** (⇧⌘L), pick the app and **Relaunch with Lantern**. That's all: no package, no `start()`, nothing in your project changes. Any app you can run in an iOS Simulator works, debug or release build.
+
+Under the hood: Lantern ships the same SDK built as a Simulator library and relaunches the app with it inserted (`SIMCTL_CHILD_DYLD_INSERT_LIBRARIES=… xcrun simctl launch`). The library starts Lantern before the app's `main`, so the first request is already captured. If the app embeds the SDK itself, the inserted copy stays off and the app's own configuration wins.
+
+**Keep Xcode's debugger:** instead of relaunching, add the library to your scheme (Edit Scheme › Run › Arguments › Environment Variables). **Use from Xcode…** in the same sheet copies both lines:
+
+```
+DYLD_INSERT_LIBRARIES = /Applications/Lantern.app/Contents/Frameworks/libLanternInject.dylib
+```
+
+Every Run in a Simulator then has Lantern inside, debugger attached (Xcode appends its own libraries, such as the Main Thread Checker, to this variable). Keep it out of shared schemes, since the path is specific to your Mac. If the file isn't there, the app simply runs without it.
+
+### iPhone (and Simulator with the debugger): the SDK
+
 **1. Add the package** to your app target and pick the **Lantern** product. It has no dependencies:
 
 ```swift
-.package(url: "https://github.com/chillvanix/Lantern", from: "0.3.1")
+.package(url: "https://github.com/chillvanix/Lantern", from: "0.4.0")
 ```
 
 **2. Start it** in debug builds, as early as possible:
@@ -173,6 +190,7 @@ The repository is a Swift package plus two apps:
 |---|---|
 | `Sources/LanternKit` | Wire protocol and transport, shared by both sides: `Envelope`, typed `Channel`s, `PlistValue`, `WireConnection` / `WireListener` on Network.framework, a usbmuxd client. Internal: the SDK depends on it, and the Mac app compiles the same sources as its own framework target, so both sides always speak the same protocol. |
 | `Sources/Lantern` | The SDK: runtime, plugins, `URLProtocol` interception, log capture. |
+| `Inject` | `libLanternInject.dylib`: the SDK's sources (symlinked) built for the Simulator under other module names, plus a constructor that starts it. `Scripts/build-inject.sh` builds it; the Mac app embeds it in `Contents/Frameworks`. |
 | `Apps/Mac` | The Mac app (SwiftUI, Observation). |
 | `Apps/Demo` | *Brew*, a small iOS app that exercises every inspector. |
 
@@ -215,6 +233,7 @@ The repository is a Swift package plus two apps:
 - `os_log` messages at `.debug` level may be missing: the system doesn't persist them, and Lantern reads the persisted log.
 - iOS 18 / macOS 15 is the minimum. The transport runs each connection's actor directly on its Network.framework queue and enters it synchronously from callbacks (`assumeIsolated`); only from these releases can the Swift runtime verify that a dispatch queue is the actor's executor (SE-0424).
 - iOS suspends listeners in the background; Lantern re-advertises when the app comes back.
+- Inspecting without the SDK works in iOS Simulators only (a library can't be inserted into an app on a device). **Relaunch with Lantern** detaches the app from Xcode's debugger; the scheme variable doesn't. Apple's own apps are skipped.
 - Still wrap `import` and `start()` in `#if DEBUG`: the release guard is a safety net, not a reason to link the SDK into release builds.
 
 ## Development

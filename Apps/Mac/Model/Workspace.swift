@@ -23,7 +23,17 @@ final class Workspace {
     /// until they stop listening (the app quit or was updated and relaunched).
     private(set) var incompatibleApps: [Link.Route: Incompatibility] = [:]
 
+    /// Apps running in the hidden Simulator clones Xcode makes for parallel (UI) testing.
+    /// Each test launches and quits the app, which would flood the sidebar with sessions.
+    /// Like incompatible apps, their ports aren't re-probed while they keep listening.
+    private(set) var testRunRoutes: Set<Link.Route> = []
+
+    /// The "Inspect a Simulator App" sheet.
+    var isShowingSimulatorApps = false
+
     @ObservationIgnored private var links: [Link.Route: Link] = [:]
+    /// An app just relaunched with Lantern: its session is selected when it connects.
+    @ObservationIgnored private var expectedLaunch: (bundleID: String, udid: String, deadline: Date)?
     @ObservationIgnored private var scanTask: Task<Void, Never>?
     private let recentLimit = 12
     private let scanInterval: Duration = .seconds(1.5)
@@ -55,6 +65,12 @@ final class Workspace {
         selection = session.id
     }
 
+    /// Relaunches a Simulator app with libLanternInject.dylib and selects it once it connects.
+    func relaunchWithLantern(_ bundleID: String, on udid: String) async throws {
+        try await SimulatorLauncher.relaunchWithLantern(bundleID, on: udid)
+        expectedLaunch = (bundleID, udid, .now.addingTimeInterval(20))
+    }
+
     func remove(_ ids: Set<Session.ID>) {
         for session in sessions where ids.contains(session.id) {
             session.disconnect()
@@ -78,7 +94,7 @@ final class Workspace {
         forgetIncompatible { route in
             if case .simulator(let port) = route { !listening.contains(port) } else { false }
         }
-        for port in listening where incompatibleApps[.simulator(port: port)] == nil {
+        for port in listening where incompatibleApps[.simulator(port: port)] == nil && !testRunRoutes.contains(.simulator(port: port)) {
             guard let nwPort = NWEndpoint.Port(rawValue: port) else { continue }
             open(.simulator(port: port)) { WireConnection(to: .hostPort(host: .ipv4(.loopback), port: nwPort)) }
         }
@@ -112,6 +128,10 @@ final class Workspace {
     }
 
     private func adopt(_ link: Link, info: AppInfo) -> Session? {
+        if Self.isTestRun(info) {
+            testRunRoutes.insert(link.route)
+            return nil
+        }
         if let existing = sessions.first(where: { $0.id == info.sessionID }) {
             // Already linked (a duplicate probe raced the first one): keep the first.
             guard !existing.hasLiveLink else { return nil }
@@ -122,6 +142,11 @@ final class Workspace {
         session.attach(link)
         sessions.insert(session, at: 0)
         followRelaunch(of: session)
+        if let expected = expectedLaunch, expected.deadline > .now,
+           expected.bundleID == info.bundleID, expected.udid == info.simulatorUDID {
+            selection = session.id
+            expectedLaunch = nil
+        }
         trimRecent()
         return session
     }
@@ -130,6 +155,13 @@ final class Workspace {
         for route in incompatibleApps.keys where isGone(route) {
             incompatibleApps[route] = nil
         }
+        testRunRoutes = testRunRoutes.filter { !isGone($0) }
+    }
+
+    /// Xcode's test clones live in `~/Library/Developer/XCTestDevices/<udid>/` instead of
+    /// `CoreSimulator/Devices/`, and the app's sandbox sits inside its device's folder.
+    static func isTestRun(_ info: AppInfo) -> Bool {
+        info.isSimulator && info.sandboxPath.contains("/Library/Developer/XCTestDevices/")
     }
 
     /// The next scan finds the app again if it's still there.

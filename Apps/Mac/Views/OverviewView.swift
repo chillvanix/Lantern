@@ -285,7 +285,8 @@ private struct ConnectionCard: View {
         }
         if let info = session.info {
             let mismatch = info.protocolVersion == LanternService.protocolVersion ? "" : " (mismatch)"
-            rows.append(.init(label: "SDK", value: "Lantern \(info.sdkVersion) · protocol v\(info.protocolVersion)\(mismatch)"))
+            let injected = info.isInjected == true ? " (inserted at launch)" : ""
+            rows.append(.init(label: "SDK", value: "Lantern \(info.sdkVersion)\(injected) · protocol v\(info.protocolVersion)\(mismatch)"))
         }
         return rows
     }

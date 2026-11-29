@@ -7,7 +7,7 @@
 import AppKit
 import SwiftUI
 
-/// `Lantern -snapshot <tool|welcome|readme> <out.png> [dark|light] [select]` renders the whole
+/// `Lantern -snapshot <tool|welcome|readme|simulator> <out.png> [dark|light] [select]` renders the whole
 /// window for the demo session into a PNG, offscreen, and exits. `select` preselects the
 /// first row so inspectors show. Used to check layouts and to produce README images
 /// without touching the screen.
@@ -38,17 +38,21 @@ enum Snapshot {
         NSApplication.shared.appearance = NSAppearance(named: request.scheme == .dark ? .darkAqua : .aqua)
 
         let workspace = Workspace()
-        if request.target != "welcome" {
+        if request.target != "welcome" && request.target != "simulator" {
             workspace.openDemo()
             workspace.selectedSession?.tool = Tool(rawValue: request.target) ?? .overview
         }
         if request.target == "readme" { return renderReadmeImage(workspace, request) }
 
-        let root = ContentView()
-            .environment(workspace)
-            .environment(\.snapshotSelectsFirstRow, request.selectsFirstRow)
+        // `simulator`: the Inspect a Simulator App sheet on its own, listing real booted Simulators.
+        let isSheet = request.target == "simulator"
+        let root = Group {
+            if isSheet { SimulatorAppsView() } else { ContentView() }
+        }
+        .environment(workspace)
+        .environment(\.snapshotSelectsFirstRow, request.selectsFirstRow)
 
-        let size = NSSize(width: 1320, height: 820)
+        let size = isSheet ? NSSize(width: 600, height: 540) : NSSize(width: 1320, height: 820)
         let window = NSWindow(
             contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -60,7 +64,7 @@ enum Snapshot {
         window.setContentSize(size)
 
         // Let SwiftUI settle (demo data arrives after short delays), then capture.
-        let deadline = Date.now.addingTimeInterval(1.5)
+        let deadline = Date.now.addingTimeInterval(isSheet ? 4 : 1.5)
         while Date.now < deadline {
             RunLoop.main.run(until: Date.now.addingTimeInterval(0.05))
             window.displayIfNeeded()

@@ -1,0 +1,274 @@
+//
+//  Lantern — https://github.com/chillvanix/Lantern
+//  Copyright © 2026 Ivan Basai. Licensed under the MIT License.
+//
+
+import SwiftUI
+
+/// Lists the apps installed on booted Simulators and relaunches one with Lantern inserted:
+/// no SDK, no code changes.
+struct SimulatorAppsView: View {
+    @Environment(Workspace.self) private var workspace
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var devices: [SimulatorDevice] = []
+    @State private var deviceID: SimulatorDevice.ID?
+    @State private var apps: [SimulatorApp] = []
+    @State private var icons: [SimulatorApp.ID: NSImage] = [:]
+    @State private var isLoading = true
+    @State private var launching: SimulatorApp.ID?
+    @State private var error: String?
+    @State private var isShowingXcodeSetup = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+                .padding(20)
+            Divider()
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Divider()
+            footer
+                .padding(.horizontal, 20)
+                .padding(.vertical, 14)
+        }
+        .frame(width: 600, height: 540)
+        .task { await reload() }
+        .task(id: deviceID) { await loadApps() }
+    }
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: "iphone.badge.play")
+                .font(.system(size: 22, weight: .medium))
+                .foregroundStyle(Color.lantern)
+                .frame(width: 40, height: 40)
+                .background(Color.lantern.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Inspect a Simulator App").font(.title2.weight(.semibold))
+                Text("Relaunches the app with Lantern inside. No SDK, no code changes.")
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if devices.count > 1 {
+                Picker("Simulator", selection: $deviceID) {
+                    ForEach(devices) { device in
+                        Text("\(device.name) · \(device.system)").tag(Optional(device.id))
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+            } else if let device = devices.first {
+                Text("\(device.name) · \(device.system)")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if isLoading && devices.isEmpty {
+            ProgressView()
+        } else if devices.isEmpty {
+            ContentUnavailableView {
+                Label("No Simulator Running", systemImage: "iphone.slash")
+            } description: {
+                Text("Boot an iOS Simulator, then refresh.")
+            } actions: {
+                Button("Open Simulator") { SimulatorLauncher.openSimulatorApp() }
+                Button("Refresh") { Task { await reload() } }
+            }
+        } else if apps.isEmpty && !isLoading {
+            ContentUnavailableView(
+                "No Apps Installed",
+                systemImage: "square.dashed",
+                description: Text("Run an app on this Simulator from Xcode once, then come back.")
+            )
+        } else {
+            List(apps) { app in
+                row(app)
+            }
+            .listStyle(.inset)
+        }
+    }
+
+    private func row(_ app: SimulatorApp) -> some View {
+        HStack(spacing: 12) {
+            icon(for: app)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(app.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Text(app.bundleID).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if let session = liveSession(for: app) {
+                Badge(text: session.info?.isInjected == true ? "INSPECTING" : "SDK CONNECTED", color: .green)
+            }
+            if launching == app.id {
+                ProgressView().controlSize(.small).frame(width: 150)
+            } else {
+                Button("Relaunch with Lantern") { relaunch(app) }
+                    .controlSize(.small)
+                    .disabled(launching != nil)
+                    .frame(width: 150, alignment: .trailing)
+            }
+        }
+        .padding(.vertical, 3)
+    }
+
+    private func icon(for app: SimulatorApp) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 32 * 0.225, style: .continuous)
+        return Group {
+            if let image = icons[app.id] {
+                Image(nsImage: image).resizable().interpolation(.high)
+            } else {
+                let tint = Palette.color(for: app.bundleID)
+                ZStack {
+                    LinearGradient(colors: [tint.opacity(0.85), tint], startPoint: .top, endPoint: .bottom)
+                    Text(String(app.name.prefix(1)).uppercased())
+                        .font(.system(size: 16, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                }
+            }
+        }
+        .frame(width: 32, height: 32)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(.black.opacity(0.08), lineWidth: 0.5))
+    }
+
+    private var footer: some View {
+        HStack(alignment: .center, spacing: 12) {
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red)
+                    .font(.callout)
+                    .lineLimit(3)
+                    .textSelection(.enabled)
+            } else {
+                Text("Running from Xcode? Add Lantern to the scheme instead and keep the debugger. Apps that embed the SDK use their own.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            Button("Use from Xcode…") { isShowingXcodeSetup = true }
+                .disabled(SimulatorLauncher.libraryURL == nil)
+                .popover(isPresented: $isShowingXcodeSetup, arrowEdge: .top) {
+                    XcodeSchemeSetup(libraryPath: SimulatorLauncher.libraryURL?.path ?? "")
+                }
+            Button {
+                Task { await reload() }
+            } label: {
+                Image(systemName: "arrow.clockwise")
+            }
+            .help("Refresh")
+            Button("Done") { dismiss() }
+                .keyboardShortcut(.cancelAction)
+        }
+    }
+
+    // MARK: - Actions
+
+    private func liveSession(for app: SimulatorApp) -> Session? {
+        workspace.liveSessions.first { $0.bundleID == app.bundleID && $0.info?.simulatorUDID == deviceID }
+    }
+
+    private func reload() async {
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            devices = try await SimulatorLauncher.bootedDevices()
+            error = nil
+        } catch {
+            devices = []
+            self.error = error.localizedDescription
+        }
+        if deviceID == nil || !devices.contains(where: { $0.id == deviceID }) {
+            deviceID = devices.first?.id
+        } else {
+            await loadApps()
+        }
+    }
+
+    private func loadApps() async {
+        guard let deviceID else {
+            apps = []
+            return
+        }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            apps = try await SimulatorLauncher.installedApps(on: deviceID)
+        } catch {
+            apps = []
+            self.error = error.localizedDescription
+        }
+        let current = apps
+        let loaded = await Task.detached {
+            current.reduce(into: [SimulatorApp.ID: NSImage]()) { $0[$1.id] = SimulatorLauncher.icon(for: $1) }
+        }.value
+        icons = loaded
+    }
+
+    private func relaunch(_ app: SimulatorApp) {
+        guard let deviceID else { return }
+        launching = app.id
+        error = nil
+        Task {
+            defer { launching = nil }
+            do {
+                try await workspace.relaunchWithLantern(app.bundleID, on: deviceID)
+                dismiss()
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+}
+
+/// Inserting the library from the scheme: every Run from Xcode then has Lantern inside, and
+/// the debugger stays attached (Xcode appends its own libraries to this variable).
+private struct XcodeSchemeSetup: View {
+    let libraryPath: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Use from Xcode").font(.headline)
+            Text("Product › Scheme › Edit Scheme… › Run › Arguments › Environment Variables, then add:")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            field("Name", "DYLD_INSERT_LIBRARIES")
+            field("Value", libraryPath)
+            Text("""
+                Every Run in a Simulator then has Lantern inside, with the debugger attached. \
+                The path is specific to this Mac, so keep it out of shared schemes, or untick it there. \
+                If Lantern is moved or deleted, the app just runs without it.
+                """)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .frame(width: 460)
+    }
+
+    private func field(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(label)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 40, alignment: .leading)
+                .padding(.top, 2)
+            Text(value)
+                .font(.system(size: 11.5, design: .monospaced))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            CopyButton(text: { value })
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+        }
+        .padding(8)
+        .background(Color.well, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+}

@@ -53,6 +53,26 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         ENABLE_HARDENED_RUNTIME: YES
         COMBINE_HIDPI_IMAGES: YES
+        # The inject build below runs swift build on ../Inject and writes into its own scratch dir.
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+    postBuildScripts:
+      # libLanternInject.dylib, which "Relaunch with Lantern" inserts into Simulator apps.
+      # Signed here because Xcode only signs nested code it copied itself; archive export
+      # re-signs everything in Contents/Frameworks with the Developer ID identity.
+      - name: Build libLanternInject.dylib
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/libLanternInject.dylib
+        script: |
+          set -euo pipefail
+          # Debug: just this Mac's architecture, to keep incremental builds quick.
+          if [ "$CONFIGURATION" = "Debug" ]; then INJECT_ARCHS="$NATIVE_ARCH_ACTUAL"; else INJECT_ARCHS="arm64 x86_64"; fi
+          DEST="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH/libLanternInject.dylib"
+          "$SRCROOT/../Scripts/build-inject.sh" "$DEST" "$OBJROOT/LanternInject" $INJECT_ARCHS
+          IDENTITY="${EXPANDED_CODE_SIGN_IDENTITY:--}"
+          # Release: what notarization requires of every Mach-O (secure timestamp, hardened runtime).
+          if [ "$IDENTITY" != "-" ] && [ "$CONFIGURATION" = "Release" ]; then FLAGS="--timestamp --options runtime"; else FLAGS="--timestamp=none"; fi
+          codesign --force --sign "$IDENTITY" $FLAGS "$DEST"
 
   # The wire protocol, compiled from the package's sources rather than taken as a package
   # product: app developers adding Lantern then see only the Lantern product, while

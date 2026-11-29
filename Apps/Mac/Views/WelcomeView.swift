@@ -19,14 +19,42 @@ struct WelcomeView: View {
                 VStack(spacing: 8) {
                     Text("Waiting for apps")
                         .font(.system(size: 30, weight: .bold, design: .rounded))
-                    Text("Apps running the Lantern SDK in a Simulator or on a cabled device appear in the sidebar automatically.")
+                    Text("Any Simulator app can be inspected as it is. On a cabled iPhone, apps with the Lantern SDK appear automatically.")
                         .font(.title3)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: 480)
                 }
 
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "iphone.badge.play").foregroundStyle(Color.lantern)
+                        Text("In a Simulator: no code changes").font(.headline)
+                    }
+                    Text("Pick an installed app and Lantern relaunches it with the inspector inside. Nothing to add to the project.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button {
+                        workspace.isShowingSimulatorApps = true
+                    } label: {
+                        Label("Inspect a Simulator App…", systemImage: "play.fill")
+                            .padding(.horizontal, 6)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .keyboardShortcut(.defaultAction)
+                }
+                .padding(22)
+                .frame(maxWidth: 560, alignment: .leading)
+                .background(Color.cardBackground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.hairline.opacity(0.6), lineWidth: 0.5))
+
                 VStack(alignment: .leading, spacing: 18) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "cable.connector").foregroundStyle(Color.lantern)
+                        Text("On an iPhone: add the SDK").font(.headline)
+                    }
                     SetupStep(number: 1, title: "Add the package", detail: "File › Add Package Dependencies… then pick the **Lantern** library.",
                               code: "https://github.com/chillvanix/Lantern")
                     SetupStep(number: 2, title: "Start it in debug builds", detail: "Call it once, as early as possible.",
@@ -34,7 +62,7 @@ struct WelcomeView: View {
                     HStack(alignment: .top, spacing: 10) {
                         Image(systemName: "checkmark.shield.fill").foregroundStyle(.green)
                         Text("""
-                            That's all. Simulator apps appear here right away; devices appear when connected by cable. \
+                            That's all: the app appears here when the device is connected by cable (and in any Simulator, without relaunching). \
                             No Info.plist keys, no permission prompts — the app only listens on loopback, so nothing on your network can reach it.
                             """)
                             .font(.callout)
@@ -55,9 +83,8 @@ struct WelcomeView: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 2)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.bordered)
                 .controlSize(.large)
-                .keyboardShortcut(.defaultAction)
                 .padding(.bottom, 36)
             }
             .frame(maxWidth: .infinity)

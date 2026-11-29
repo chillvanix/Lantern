@@ -7,6 +7,8 @@ included:
   - Tests
   - Apps/Mac
   - Apps/Demo
+  # Only the injector's own code; its other sources are symlinks to Sources/.
+  - Inject/Sources/LanternInject
 
 disabled_rules:
   - trailing_comma

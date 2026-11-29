@@ -30,6 +30,13 @@ struct SidebarView: View {
         }
         .listStyle(.sidebar)
         .contextMenu(forSelectionType: Session.ID.self) { ids in
+            if ids.count == 1, let session = workspace.sessions.first(where: { ids.contains($0.id) }),
+               let udid = session.info?.simulatorUDID, SimulatorLauncher.libraryURL != nil {
+                Button("Relaunch with Lantern") {
+                    Task { try? await workspace.relaunchWithLantern(session.bundleID, on: udid) }
+                }
+                Divider()
+            }
             Button("Remove", role: .destructive) { workspace.remove(ids) }
                 .disabled(ids.isEmpty)
         }
@@ -46,6 +53,9 @@ struct SidebarView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
+                    Button("Inspect Simulator App…") { workspace.isShowingSimulatorApps = true }
+                        .controlSize(.small)
+                        .padding(.top, 4)
                 }
                 .padding()
             }
@@ -69,6 +79,9 @@ private struct SessionRow: View {
                         .lineLimit(1)
                     if session.isDemo {
                         Badge(text: "DEMO", color: .lantern)
+                    } else if session.info?.isInjected == true {
+                        Badge(text: "NO SDK", color: .teal)
+                            .help("Lantern was inserted at launch; the app itself has no SDK.")
                     }
                 }
                 HStack(spacing: 4) {
@@ -133,6 +146,13 @@ private struct DiscoveryFooter: View {
                 Text(sourcesText)
                     .lineLimit(1)
                 Spacer()
+                Button {
+                    workspace.isShowingSimulatorApps = true
+                } label: {
+                    Image(systemName: "iphone.badge.play")
+                }
+                .buttonStyle(.borderless)
+                .help("Inspect a Simulator app without the SDK (⇧⌘L)")
             }
         }
         .font(.caption)
@@ -144,6 +164,7 @@ private struct DiscoveryFooter: View {
     private var sourcesText: String {
         let usb = workspace.usbDeviceCount
         let devices = usb == 0 ? "no USB devices" : usb == 1 ? "1 USB device" : "\(usb) USB devices"
-        return "Simulator · \(devices)"
+        let tests = workspace.testRunRoutes.count
+        return "Simulator · \(devices)" + (tests == 0 ? "" : " · \(tests) test run\(tests == 1 ? "" : "s") hidden")
     }
 }
