@@ -22,9 +22,12 @@ clean() { env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$HOME" DEVELOPER_DIR="
 SDK="$(clean xcrun --sdk iphonesimulator --show-sdk-path)"
 SLICES=()
 for ARCH in "${ARCHS[@]}"; do
-  clean xcrun swift build --package-path "$ROOT/Inject" --scratch-path "$SCRATCH/$ARCH" -c release \
-    --triple "$ARCH-apple-ios18.0-simulator" --sdk "$SDK" >&2
-  SLICES+=("$(find "$SCRATCH/$ARCH" -path '*Release-iphonesimulator/libLanternInject.dylib' -print -quit)")
+  ARGS=(--package-path "$ROOT/Inject" --scratch-path "$SCRATCH/$ARCH" -c release --triple "$ARCH-apple-ios18.0-simulator" --sdk "$SDK")
+  clean xcrun swift build "${ARGS[@]}" >&2
+  # Where products land differs between SwiftPM versions (and build systems); ask it.
+  SLICE="$(clean xcrun swift build "${ARGS[@]}" --show-bin-path)/libLanternInject.dylib"
+  [ -f "$SLICE" ] || { echo "error: no libLanternInject.dylib at $SLICE" >&2; exit 1; }
+  SLICES+=("$SLICE")
 done
 
 # Replace, never overwrite in place: the kernel caches code signatures per file, and a
