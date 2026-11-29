@@ -61,17 +61,17 @@ Under the hood: Lantern ships the same SDK built as a Simulator library and rela
 **Keep Xcode's debugger:** instead of relaunching, add the library to your scheme (Edit Scheme › Run › Arguments › Environment Variables). **Use from Xcode…** in the same sheet copies both lines:
 
 ```
-DYLD_INSERT_LIBRARIES = /Applications/Lantern.app/Contents/Frameworks/libLanternInject.dylib
+DYLD_INSERT_LIBRARIES = ~/Library/Application Support/Lantern/libLanternInject.dylib   (spelled out with your home folder)
 ```
 
-Every Run in a Simulator then has Lantern inside, debugger attached (Xcode appends its own libraries, such as the Main Thread Checker, to this variable). Keep it out of shared schemes, since the path is specific to your Mac. If the file isn't there, the app simply runs without it.
+Every Run in a Simulator then has Lantern inside, debugger attached (Xcode appends its own libraries, such as the Main Thread Checker, to this variable). Lantern unpacks the library there at launch and keeps it in step with its own version. Keep it out of shared schemes, since the path is specific to your Mac. If the file isn't there, the app simply runs without it.
 
 ### iPhone (and Simulator with the debugger): the SDK
 
 **1. Add the package** to your app target and pick the **Lantern** product. It has no dependencies:
 
 ```swift
-.package(url: "https://github.com/chillvanix/Lantern", from: "0.4.0")
+.package(url: "https://github.com/chillvanix/Lantern", from: "0.4.1")
 ```
 
 **2. Start it** in debug builds, as early as possible:
@@ -190,7 +190,7 @@ The repository is a Swift package plus two apps:
 |---|---|
 | `Sources/LanternKit` | Wire protocol and transport, shared by both sides: `Envelope`, typed `Channel`s, `PlistValue`, `WireConnection` / `WireListener` on Network.framework, a usbmuxd client. Internal: the SDK depends on it, and the Mac app compiles the same sources as its own framework target, so both sides always speak the same protocol. |
 | `Sources/Lantern` | The SDK: runtime, plugins, `URLProtocol` interception, log capture. |
-| `Inject` | `libLanternInject.dylib`: the SDK's sources (symlinked) built for the Simulator under other module names, plus a constructor that starts it. `Scripts/build-inject.sh` builds it; the Mac app embeds it in `Contents/Frameworks`. |
+| `Inject` | `libLanternInject.dylib`: the SDK's sources (symlinked) built for the Simulator under other module names, plus a constructor that starts it. `Scripts/build-inject.sh` builds it; the Mac app carries it gzipped in `Resources` (an iOS binary as nested code fails Gatekeeper) and unpacks it to Application Support. |
 | `Apps/Mac` | The Mac app (SwiftUI, Observation). |
 | `Apps/Demo` | *Brew*, a small iOS app that exercises every inspector. |
 

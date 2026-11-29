@@ -4,6 +4,7 @@
 //
 
 import AppKit
+import CryptoKit
 import Foundation
 
 /// A booted iOS Simulator.
@@ -26,17 +27,57 @@ nonisolated struct SimulatorApp: Identifiable, Hashable, Sendable {
 /// "Relaunch with Lantern": starts an app built without the SDK with libLanternInject.dylib
 /// inserted, so it shows up in the sidebar like any SDK app.
 ///
-/// The Mac app's bundle carries the library (Scripts/build-inject.sh). A Simulator app runs
-/// as a Mac process, so it loads the library straight from there.
+/// The Mac app carries the library gzipped (Scripts/build-inject.sh, Apps/project.yml) and
+/// unpacks it to Application Support. A Simulator app runs as a Mac process, so it loads the
+/// library straight from there, and the path stays the same across updates of Lantern, which
+/// is what an Xcode scheme pointing at it needs.
 enum SimulatorLauncher {
-    struct Failure: LocalizedError {
+    nonisolated struct Failure: LocalizedError {
         let message: String
         var errorDescription: String? { message }
     }
 
+    /// `~/Library/Application Support/Lantern/libLanternInject.dylib`
+    nonisolated static let installedLibraryURL = URL.applicationSupportDirectory.appending(path: "Lantern/libLanternInject.dylib")
+
+    /// The installed library, if this build of Lantern carries one and it's unpacked.
     static var libraryURL: URL? {
-        let url = Bundle.main.privateFrameworksURL?.appending(path: "libLanternInject.dylib")
-        return url.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+        guard Bundle.main.url(forResource: "libLanternInject.dylib", withExtension: "gz") != nil else { return nil }
+        return FileManager.default.fileExists(atPath: installedLibraryURL.path) ? installedLibraryURL : nil
+    }
+
+    /// Unpacks the bundled library unless the same one is already installed. Replaces it with a
+    /// rename, never in place: the kernel caches code signatures per file, and Simulator apps
+    /// still running the old one would be killed ("Code Signature Invalid").
+    @discardableResult
+    nonisolated static func installLibrary() throws -> URL {
+        guard let archive = Bundle.main.url(forResource: "libLanternInject.dylib", withExtension: "gz") else {
+            throw Failure(message: "This build of Lantern doesn't include libLanternInject.dylib.")
+        }
+        let destination = installedLibraryURL
+        let marker = destination.appendingPathExtension("sha256")
+        let digest = SHA256.hash(data: try Data(contentsOf: archive)).map { String(format: "%02x", $0) }.joined()
+        let fileManager = FileManager.default
+        if fileManager.fileExists(atPath: destination.path), (try? String(contentsOf: marker, encoding: .utf8)) == digest {
+            return destination
+        }
+        try fileManager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let temporary = destination.deletingLastPathComponent().appending(path: ".libLanternInject-\(UUID().uuidString).dylib")
+        defer { try? fileManager.removeItem(at: temporary) }
+        guard fileManager.createFile(atPath: temporary.path, contents: nil), let output = try? FileHandle(forWritingTo: temporary) else {
+            throw Failure(message: "Couldn't write to \(destination.deletingLastPathComponent().path).")
+        }
+        let gunzip = Process()
+        gunzip.executableURL = URL(filePath: "/usr/bin/gunzip")
+        gunzip.arguments = ["-c", archive.path]
+        gunzip.standardOutput = output
+        try gunzip.run()
+        gunzip.waitUntilExit()
+        try output.close()
+        guard gunzip.terminationStatus == 0 else { throw Failure(message: "Couldn't unpack libLanternInject.dylib.") }
+        _ = try fileManager.replaceItemAt(destination, withItemAt: temporary)
+        try digest.write(to: marker, atomically: true, encoding: .utf8)
+        return destination
     }
 
     static func bootedDevices() async throws -> [SimulatorDevice] {
@@ -53,9 +94,7 @@ enum SimulatorLauncher {
 
     /// Quits the app if it's running and launches it again with Lantern inside.
     static func relaunchWithLantern(_ bundleID: String, on udid: String) async throws {
-        guard let library = libraryURL else {
-            throw Failure(message: "This build of Lantern doesn't include libLanternInject.dylib.")
-        }
+        let library = try await Task.detached { try installLibrary() }.value
         // Fails when the app isn't running, which is fine.
         _ = try? await Simctl.run(["terminate", udid, bundleID])
         // A per-launch DYLD_INSERT_LIBRARIES (simctl strips the prefix) replaces anything set

@@ -47,6 +47,8 @@ final class Workspace {
             openDemo()
         }
         guard scanTask == nil else { return }
+        // Keeps the library that Xcode schemes point at in step with this version of Lantern.
+        Task.detached { _ = try? SimulatorLauncher.installLibrary() }
         scanTask = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.scan()

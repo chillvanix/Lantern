@@ -57,22 +57,27 @@ targets:
         ENABLE_USER_SCRIPT_SANDBOXING: NO
     postBuildScripts:
       # libLanternInject.dylib, which "Relaunch with Lantern" inserts into Simulator apps.
-      # Signed here because Xcode only signs nested code it copied itself; archive export
-      # re-signs everything in Contents/Frameworks with the Developer ID identity.
-      - name: Build libLanternInject.dylib
+      # Shipped gzipped in Resources, as data: an iOS Simulator binary as nested code makes
+      # Gatekeeper reject the notarized app ("Unnotarized Developer ID"), even though the
+      # notary service accepts it. The Mac app unpacks it to Application Support at launch.
+      - name: Build libLanternInject.dylib.gz
         basedOnDependencyAnalysis: false
         outputFiles:
-          - $(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/libLanternInject.dylib
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/libLanternInject.dylib.gz
         script: |
           set -euo pipefail
           # Debug: just this Mac's architecture, to keep incremental builds quick.
           if [ "$CONFIGURATION" = "Debug" ]; then INJECT_ARCHS="$NATIVE_ARCH_ACTUAL"; else INJECT_ARCHS="arm64 x86_64"; fi
-          DEST="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH/libLanternInject.dylib"
-          "$SRCROOT/../Scripts/build-inject.sh" "$DEST" "$OBJROOT/LanternInject" $INJECT_ARCHS
+          LIB="$DERIVED_FILE_DIR/libLanternInject.dylib"
+          "$SRCROOT/../Scripts/build-inject.sh" "$LIB" "$OBJROOT/LanternInject" $INJECT_ARCHS
+          # The Simulator is happy with ad hoc, but the notary service unpacks the archive and
+          # wants Developer ID with a secure timestamp on what it finds (Release, signed builds).
           IDENTITY="${EXPANDED_CODE_SIGN_IDENTITY:--}"
-          # Release: what notarization requires of every Mach-O (secure timestamp, hardened runtime).
           if [ "$IDENTITY" != "-" ] && [ "$CONFIGURATION" = "Release" ]; then FLAGS="--timestamp --options runtime"; else FLAGS="--timestamp=none"; fi
-          codesign --force --sign "$IDENTITY" $FLAGS "$DEST"
+          codesign --force --sign "$IDENTITY" $FLAGS "$LIB"
+          DEST="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/libLanternInject.dylib.gz"
+          mkdir -p "$(dirname "$DEST")"
+          gzip -9 -n -c "$LIB" > "$DEST.tmp" && mv -f "$DEST.tmp" "$DEST"
 
   # The wire protocol, compiled from the package's sources rather than taken as a package
   # product: app developers adding Lantern then see only the Lantern product, while

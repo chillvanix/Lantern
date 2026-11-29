@@ -154,7 +154,7 @@ struct SimulatorAppsView: View {
             Button("Use from Xcode…") { isShowingXcodeSetup = true }
                 .disabled(SimulatorLauncher.libraryURL == nil)
                 .popover(isPresented: $isShowingXcodeSetup, arrowEdge: .top) {
-                    XcodeSchemeSetup(libraryPath: SimulatorLauncher.libraryURL?.path ?? "")
+                    XcodeSchemeSetup(libraryPath: SimulatorLauncher.installedLibraryURL.path)
                 }
             Button {
                 Task { await reload() }
@@ -242,8 +242,8 @@ private struct XcodeSchemeSetup: View {
             field("Value", libraryPath)
             Text("""
                 Every Run in a Simulator then has Lantern inside, with the debugger attached. \
-                The path is specific to this Mac, so keep it out of shared schemes, or untick it there. \
-                If Lantern is moved or deleted, the app just runs without it.
+                The path is specific to this Mac (Lantern keeps the library up to date there), so keep it \
+                out of shared schemes, or untick it there. If the file is missing, the app just runs without it.
                 """)
                 .font(.caption)
                 .foregroundStyle(.secondary)
