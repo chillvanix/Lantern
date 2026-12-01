@@ -40,13 +40,19 @@ jobs:
         run: |
           brew install xcodegen
           cd Apps && xcodegen generate
+      # Quiet on success; on failure, the compiler's errors (the last lines of the log only
+      # name the failed build commands).
       - name: Build Mac app
         run: |
-          set -o pipefail
           xcodebuild build -project Apps/Lantern.xcodeproj -scheme LanternMac \
-            -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO | tail -5
-      - name: Build iOS demo
+            -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO > build.log 2>&1 \
+            || { grep -E -A4 "error:" build.log | head -120; tail -20 build.log; exit 1; }
+          tail -3 build.log
+      - name: Build iOS demos
         run: |
-          set -o pipefail
-          xcodebuild build -project Apps/Lantern.xcodeproj -scheme LanternDemo \
-            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO | tail -5
+          for scheme in LanternDemo LanternDemoNoSDK; do
+            xcodebuild build -project Apps/Lantern.xcodeproj -scheme "$scheme" \
+              -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > build.log 2>&1 \
+              || { grep -E -A4 "error:" build.log | head -120; tail -20 build.log; exit 1; }
+            tail -3 build.log
+          done
