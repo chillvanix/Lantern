@@ -322,6 +322,8 @@ private struct NotificationRow: View {
 /// Plain-text code editor with every "smart" substitution off — curly quotes break JSON.
 struct CodeEditor: NSViewRepresentable {
     @Binding var text: String
+    /// Off for text that isn't JSON (HTTP headers), which the colouring would only garble.
+    var highlightsJSON = true
 
     func makeNSView(context: Context) -> NSScrollView {
         let scrollView = NSTextView.scrollableTextView()
@@ -340,25 +342,29 @@ struct CodeEditor: NSViewRepresentable {
         textView.backgroundColor = .textBackgroundColor
         textView.string = text
         textView.delegate = context.coordinator
-        JSONSyntax.highlight(textView.textStorage)
+        if highlightsJSON { JSONSyntax.highlight(textView.textStorage) }
         return scrollView
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         guard let textView = scrollView.documentView as? NSTextView, textView.string != text else { return }
         textView.string = text
-        JSONSyntax.highlight(textView.textStorage)
+        if highlightsJSON { JSONSyntax.highlight(textView.textStorage) }
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text, highlightsJSON: highlightsJSON) }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         let text: Binding<String>
-        init(text: Binding<String>) { self.text = text }
+        let highlightsJSON: Bool
+        init(text: Binding<String>, highlightsJSON: Bool) {
+            self.text = text
+            self.highlightsJSON = highlightsJSON
+        }
 
         func textDidChange(_ notification: Notification) {
             guard let textView = notification.object as? NSTextView else { return }
-            JSONSyntax.highlight(textView.textStorage)
+            if highlightsJSON { JSONSyntax.highlight(textView.textStorage) }
             text.wrappedValue = textView.string
         }
     }

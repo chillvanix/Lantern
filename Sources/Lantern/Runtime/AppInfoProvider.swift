@@ -47,7 +47,8 @@ enum AppInfoProvider {
             simulatorUDID: ProcessInfo.processInfo.environment["SIMULATOR_UDID"],
             locale: Locale.current.identifier,
             timeZone: TimeZone.current.identifier,
-            isInjected: isInjected
+            isInjected: isInjected,
+            capabilities: plugins.contains(.network) ? [AppCapability.responseMocks] : []
         )
     }
 }

@@ -4,10 +4,12 @@
 //
 
 import Foundation
+import LanternKit
 import os
 
 /// Sits in front of every intercepted HTTP(S) request: records it, then performs it on
-/// `URLSession.shared` and forwards the bytes back to the original client.
+/// `URLSession.shared` and forwards the bytes back to the original client — or, when a
+/// ``MockRule`` from the host matches, answers with that rule and never touches the network.
 ///
 /// Threading: the URL loading system calls `startLoading`/`stopLoading` on a client
 /// thread with a running run loop, and expects every `client` callback on that same
@@ -50,6 +52,8 @@ final class LanternURLProtocol: URLProtocol, @unchecked Sendable {
     /// Non-nil exactly while the system's decision about that redirect is outstanding.
     private var heldAfterRedirect: [(LanternURLProtocol) -> Void]?
     private var redirectTarget: URL?
+    /// A matched mock rule waiting out its delay.
+    private var pendingMock: MockRule?
     /// Set once before the task starts, read by the session when it needs the body again.
     private(set) var bodySource: BodySource?
 
@@ -74,6 +78,7 @@ final class LanternURLProtocol: URLProtocol, @unchecked Sendable {
             runLoopModes.append(mode.rawValue)
         }
         captureLimit = NetworkRecorder.shared.maximumBodySize
+        if let task { InterceptedTasks.insert(task) }
 
         guard let mutable = (request as NSURLRequest).mutableCopy() as? NSMutableURLRequest else {
             client?.urlProtocol(self, didFailWithError: URLError(.unknown))
@@ -111,6 +116,12 @@ final class LanternURLProtocol: URLProtocol, @unchecked Sendable {
             )
             self.transactionID = nil
         }
+        if pendingMock != nil, let transactionID {
+            // Cancelled while a mock waited out its delay: end the row like any cancelled request.
+            pendingMock = nil
+            NetworkRecorder.shared.finish(transactionID, bodyPrefix: Data(), bodySize: 0, mimeType: nil, error: URLError(.cancelled))
+            if case .file(let file) = bodySource { try? FileManager.default.removeItem(at: file) }
+        }
         isStopped = true
         dataTask?.cancel()
         dataTask = nil
@@ -134,8 +145,31 @@ final class LanternURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     private func begin(_ outgoing: URLRequest, bodyPrefix: Data?, bodySize: Int) {
+        if let rule = ResponseMocks.shared.match(outgoing), let url = outgoing.url {
+            transactionID = NetworkRecorder.shared.begin(outgoing, bodyPrefix: bodyPrefix, bodySize: bodySize, mockRuleID: rule.id)
+            pendingMock = rule
+            guard rule.delay > 0 else { return answer(with: rule, url: url) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + rule.delay) { [self] in
+                onClientThread { $0.answer(with: rule, url: url) }
+            }
+            return
+        }
         transactionID = NetworkRecorder.shared.begin(outgoing, bodyPrefix: bodyPrefix, bodySize: bodySize)
         dataTask = ProxySession.shared.start(outgoing, for: self)
+    }
+
+    /// Plays a mock rule back through the same path a real response takes, so the client
+    /// and the recorder can't tell the difference. A 3xx in a rule is delivered as is, not
+    /// followed: it's what the rule asked the app to get.
+    private func answer(with rule: MockRule, url: URL) {
+        guard !isStopped, pendingMock?.id == rule.id else { return }
+        pendingMock = nil
+        guard let response = ResponseMocks.response(for: rule, url: url) else {
+            return didComplete(URLError(.badServerResponse))
+        }
+        didReceive(response)
+        if !rule.body.isEmpty { didLoad(rule.body) }
+        didComplete(nil)
     }
 
     // MARK: - From ProxySession (any thread) → client thread

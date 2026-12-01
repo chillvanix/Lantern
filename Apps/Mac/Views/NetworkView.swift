@@ -16,6 +16,13 @@ struct NetworkView: View {
 
     let session: Session
 
+    /// The mocks sheet, optionally opening the editor on a draft right away.
+    private struct MocksSheet: Identifiable {
+        let id = UUID()
+        var draft: MockRule?
+    }
+
+    @State private var mocksSheet: MocksSheet?
     @State private var query = ""
     @State private var filter = Filter.all
     @State private var method: String?
@@ -50,6 +57,9 @@ struct NetworkView: View {
         min(store.transactions.compactMap(\.duration).max() ?? 1, 5)
     }
 
+    private var activeMocks: Int { session.mocks.count(where: \.isEnabled) }
+    private var mocksTitle: String { activeMocks == 0 ? "Mocks" : "Mocks (\(activeMocks))" }
+
     private var methods: [String] { Array(Set(store.transactions.map(\.method))).sorted() }
     private var selected: HTTPTransaction? { store.transactions.first { $0.id == selection } }
 
@@ -73,6 +83,12 @@ struct NetworkView: View {
                             Badge(text: operation, color: .pink)
                                 .padding(.leading, 6)
                                 .layoutPriority(2)
+                        }
+                        if transaction.mockRuleID != nil {
+                            Badge(text: "MOCK", color: .purple)
+                                .padding(.leading, 6)
+                                .layoutPriority(2)
+                                .help("Answered by a mock rule; the network wasn't asked.")
                         }
                     }
                     .font(.system(.body, design: .monospaced))
@@ -104,6 +120,17 @@ struct NetworkView: View {
                     if let body = transaction.responseBody, let text = String(data: body.data, encoding: .utf8) {
                         Button("Copy Response Body") { Pasteboard.copy(text) }
                     }
+                    Divider()
+                    // Only the captured prefix of a truncated body was recorded; a mock of it would
+                    // hand the app a cut-off response.
+                    let isTruncated = transaction.responseBody?.isTruncated == true
+                    Button(isTruncated ? "Mock This Response… (body too large to copy)" : "Mock This Response…") {
+                        mocksSheet = MocksSheet(draft: MockRule(recreating: transaction))
+                    }
+                    .disabled(!session.supportsMocks || isTruncated)
+                    if let id = transaction.mockRuleID, session.mocks.contains(where: { $0.id == id }) {
+                        Button("Show Mock Rule") { mocksSheet = MocksSheet() }
+                    }
                 }
             }
             .overlay { emptyState }
@@ -112,7 +139,19 @@ struct NetworkView: View {
         #if DEBUG
         .task { if snapshotSelectsFirstRow { selection = rows.first { $0.method == "POST" }?.id ?? rows.first?.id } }
         #endif
+        .sheet(item: $mocksSheet) { sheet in
+            MocksView(session: session, initialDraft: sheet.draft)
+        }
         .toolbar {
+            ToolbarItem {
+                Button { mocksSheet = MocksSheet() } label: {
+                    Label(mocksTitle, systemImage: activeMocks > 0 ? "theatermasks.fill" : "theatermasks")
+                }
+                .foregroundStyle(activeMocks > 0 ? AnyShapeStyle(.purple) : AnyShapeStyle(.primary))
+                .help(activeMocks > 0
+                      ? "\(activeMocks) response mock\(activeMocks == 1 ? "" : "s") active"
+                      : "Response mocks: answer matching requests with your own response")
+            }
             ToolbarItem {
                 Button(role: .destructive) { session.clearNetwork() } label: {
                     Label("Clear", systemImage: "trash")
@@ -124,7 +163,10 @@ struct NetworkView: View {
         .inspector(isPresented: Binding(get: { selection != nil }, set: { if !$0 { selection = nil } })) {
             Group {
                 if let selected {
-                    TransactionDetailView(transaction: selected)
+                    TransactionDetailView(
+                        transaction: selected,
+                        mockTitle: selected.mockRuleID.map { id in session.mocks.first { $0.id == id }?.title ?? "a rule since deleted" }
+                    )
                 } else {
                     ContentUnavailableView("Request Cleared", systemImage: "network.slash")
                 }
@@ -199,6 +241,8 @@ struct TransactionDetailView: View {
     }
 
     let transaction: HTTPTransaction
+    /// The mock rule that answered, by name.
+    var mockTitle: String?
     @State private var tab = Tab.response
 
     var body: some View {
@@ -257,6 +301,13 @@ struct TransactionDetailView: View {
                 .font(.system(.callout, design: .monospaced))
                 .textSelection(.enabled)
                 .lineLimit(5)
+            if let mockTitle {
+                Label("Answered by mock: \(mockTitle)", systemImage: "theatermasks.fill")
+                    .font(.callout)
+                    .foregroundStyle(.purple)
+                    .lineLimit(2)
+                    .help("This response came from a mock rule; the request never reached the network.")
+            }
             if let target = transaction.redirectedTo {
                 // The next hop is its own row; this one ended by being followed.
                 Label {

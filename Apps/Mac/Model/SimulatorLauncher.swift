@@ -40,6 +40,13 @@ enum SimulatorLauncher {
     /// `~/Library/Application Support/Lantern/libLanternInject.dylib`
     nonisolated static let installedLibraryURL = URL.applicationSupportDirectory.appending(path: "Lantern/libLanternInject.dylib")
 
+    /// The "Capture all sessions" switch in the sheet; on unless turned off.
+    static let interceptsAllSessionsKey = "inject.interceptsAllSessions"
+
+    static var interceptsAllSessions: Bool {
+        UserDefaults.standard.object(forKey: interceptsAllSessionsKey) as? Bool ?? true
+    }
+
     /// The installed library, if this build of Lantern carries one and it's unpacked.
     static var libraryURL: URL? {
         guard Bundle.main.url(forResource: "libLanternInject.dylib", withExtension: "gz") != nil else { return nil }
@@ -93,7 +100,11 @@ enum SimulatorLauncher {
     }
 
     /// Quits the app if it's running and launches it again with Lantern inside.
-    static func relaunchWithLantern(_ bundleID: String, on udid: String) async throws {
+    ///
+    /// - Parameter interceptsAllSessions: Instrument every session the app creates (its own,
+    ///   Alamofire's, Moya's), not only `URLSession.shared`. Needed for mocks to reach them;
+    ///   bypasses certificate pinning done in a session delegate.
+    static func relaunchWithLantern(_ bundleID: String, on udid: String, interceptsAllSessions: Bool) async throws {
         let library = try await Task.detached { try installLibrary() }.value
         // Fails when the app isn't running, which is fine.
         _ = try? await Simctl.run(["terminate", udid, bundleID])
@@ -101,7 +112,10 @@ enum SimulatorLauncher {
         // for the whole Simulator, which is why this works where `launchctl setenv` doesn't.
         let result = try await Simctl.run(
             ["launch", udid, bundleID],
-            environment: ["SIMCTL_CHILD_DYLD_INSERT_LIBRARIES": library.path]
+            environment: [
+                "SIMCTL_CHILD_DYLD_INSERT_LIBRARIES": library.path,
+                "SIMCTL_CHILD_LANTERN_INTERCEPT_ALL_SESSIONS": interceptsAllSessions ? "1" : "0",
+            ]
         )
         guard result.status == 0 else { throw Failure(message: explain(result.output, status: result.status)) }
     }

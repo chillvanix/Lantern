@@ -43,8 +43,16 @@ extension Lantern {
 
     // MARK: - URLSession tasks
 
+    private enum Tracked {
+        /// Listed as soon as it was created.
+        case recorded(RecordedRequest)
+        /// With every session intercepted, the task most likely goes through Lantern's own
+        /// protocol and shows up there; it's listed when it finishes only if it didn't.
+        case deferred(URLRequest, body: Data?, startDate: Date)
+    }
+
     /// Tasks started with track(_:body:), until they finish.
-    private static let trackedTasks = OSAllocatedUnfairLock(initialState: [ObjectIdentifier: RecordedRequest]())
+    private static let trackedTasks = OSAllocatedUnfairLock(initialState: [ObjectIdentifier: Tracked]())
 
     /// Starts recording a `URLSessionTask` that a networking library performs with its own
     /// session — nothing is re-routed, so pinning, authentication and progress behave as
@@ -54,9 +62,20 @@ extension Lantern {
     ///
     /// - Parameter body: The request body when it isn't in the task's request — upload
     ///   tasks carry theirs separately.
+    ///
+    /// With ``Configuration/interceptsAllSessions`` the library's session is normally
+    /// recorded (and can be mocked) through `URLProtocol` already. Tasks that went that way
+    /// aren't listed a second time; the rest (a session created before `start()`, a
+    /// background session) appear once they finish.
     public static func track(_ task: URLSessionTask, body: Data? = nil) {
-        guard let request = task.originalRequest ?? task.currentRequest,
-              let entry = recordRequest(request, body: body) else { return }
+        guard NetworkRecorder.shared.isEnabled, let request = task.originalRequest ?? task.currentRequest else { return }
+        let entry: Tracked
+        if NetworkInterceptor.coversAllSessions {
+            entry = .deferred(request, body: body, startDate: .now)
+        } else {
+            guard let recorded = recordRequest(request, body: body) else { return }
+            entry = .recorded(recorded)
+        }
         trackedTasks.withLock { $0[ObjectIdentifier(task)] = entry }
     }
 
@@ -65,6 +84,27 @@ extension Lantern {
     /// - Parameter body: The response body your library received, if it keeps one.
     public static func track(_ task: URLSessionTask, finishedWith body: Data?, error: (any Error)?) {
         guard let entry = trackedTasks.withLock({ $0.removeValue(forKey: ObjectIdentifier(task)) }) else { return }
-        recordResponse(entry, response: task.response, body: body, error: error)
+        switch entry {
+        case .recorded(let recorded):
+            recordResponse(recorded, response: task.response, body: body, error: error)
+        case .deferred(let request, let requestBody, let startDate):
+            guard !InterceptedTasks.contains(task), let recorded = recordRequest(request, body: requestBody) else { return }
+            NetworkRecorder.shared.transactions.update(recorded.id) { $0.startDate = startDate }
+            recordResponse(recorded, response: task.response, body: body, error: error)
+        }
+    }
+}
+
+/// Tasks whose requests ``LanternURLProtocol`` handled, held weakly: how track(_:finishedWith:error:)
+/// tells a library's task it already listed from one it didn't.
+enum InterceptedTasks {
+    private static let tasks = OSAllocatedUnfairLock(uncheckedState: NSHashTable<URLSessionTask>.weakObjects())
+
+    static func insert(_ task: URLSessionTask) {
+        tasks.withLockUnchecked { $0.add(task) }
+    }
+
+    static func contains(_ task: URLSessionTask) -> Bool {
+        tasks.withLockUnchecked { $0.contains(task) }
     }
 }

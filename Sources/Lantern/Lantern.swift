@@ -38,8 +38,9 @@ public enum Lantern {
         public var capturesSystemLog: Bool
         /// Include `com.apple.*` subsystems in captured system logs (noisy).
         public var includesAppleSubsystems: Bool
-        /// Record every `URLSession`, not only `URLSession.shared`, by instrumenting
-        /// `URLSessionConfiguration.default` and `.ephemeral`.
+        /// Record every `URLSession`, not only `URLSession.shared`, by instrumenting each
+        /// session the app creates (`URLSession(configuration:…)`, Alamofire, Moya…).
+        /// Needed for response mocks to reach those sessions. Background sessions are left alone.
         ///
         /// - Important: intercepted requests are performed by Lantern's own session, so the
         ///   original session's delegate never sees authentication challenges. **Certificate

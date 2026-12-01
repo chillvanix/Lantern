@@ -22,10 +22,14 @@ settings:
 packages:
   Lantern:
     path: ..
-  # Only the demo uses Alamofire, to show (and keep compiling) the README's LanternMonitor.
+  # Only the demo uses Alamofire and Moya: the README's LanternMonitor stays compiled, and
+  # the mock playground shows each stack being mocked.
   Alamofire:
     url: https://github.com/Alamofire/Alamofire.git
     from: 5.10.0
+  Moya:
+    url: https://github.com/Moya/Moya.git
+    from: 15.0.3
 
 targets:
   LanternMac:
@@ -107,6 +111,8 @@ targets:
       - package: Lantern
         product: Lantern
       - package: Alamofire
+      - package: Moya
+        product: Moya
     info:
       path: Demo/Info.plist
       properties:
@@ -129,6 +135,36 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
 
+  # The same demo without the Lantern package, for "Relaunch with Lantern" (no SDK).
+  LanternDemoNoSDK:
+    type: application
+    platform: iOS
+    sources:
+      - path: Demo
+        excludes: [Info.plist]
+    dependencies:
+      - package: Alamofire
+      - package: Moya
+        product: Moya
+    info:
+      path: DemoNoSDK/Info.plist
+      properties:
+        CFBundleDisplayName: Brew NoSDK
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+    settings:
+      base:
+        PRODUCT_NAME: BrewNoSDK
+        PRODUCT_BUNDLE_IDENTIFIER: dev.lantern.demo.nosdk
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) NO_LANTERN
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+
 schemes:
   LanternMac:
     build:
@@ -140,5 +176,11 @@ schemes:
     build:
       targets:
         LanternDemo: all
+    run:
+      config: Debug
+  LanternDemoNoSDK:
+    build:
+      targets:
+        LanternDemoNoSDK: all
     run:
       config: Debug

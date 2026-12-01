@@ -4,7 +4,9 @@
 //
 
 import Alamofire
+#if !NO_LANTERN
 import Lantern
+#endif
 import OSLog
 import SwiftUI
 
@@ -44,6 +46,8 @@ struct PlaygroundView: View {
                     Text("Watch the Defaults tab update live on your Mac.")
                 }
 
+                NetworkStacksSection()
+
                 Section {
                     action("Load menu", "list.bullet.rectangle") { try await api.menu() }
                     action("Place order (POST)", "bag") { try await api.placeOrder(milk: milk) }
@@ -61,7 +65,7 @@ struct PlaygroundView: View {
                 } header: {
                     Label("Alamofire", systemImage: "flame")
                 } footer: {
-                    Text("Recorded by LanternMonitor — Alamofire's own session does the work, so pinning and progress are untouched.")
+                    Text("Recorded through interceptsAllSessions, so these can be mocked too. Without it, LanternMonitor would observe them instead.")
                 }
 
                 Section {
@@ -185,7 +189,7 @@ struct DemoAPI {
     /// A session the app builds itself: instrumented explicitly, so only this one is recorded.
     private let session: URLSession = {
         let configuration = URLSessionConfiguration.default
-        #if DEBUG
+        #if DEBUG && !NO_LANTERN
         Lantern.instrument(configuration)
         #endif
         return URLSession(configuration: configuration)
@@ -239,7 +243,7 @@ struct DemoAPI {
 /// The same kind of calls through Alamofire, observed by LanternMonitor.
 enum AlamofireAPI {
     static let session: Session = {
-        #if DEBUG
+        #if DEBUG && !NO_LANTERN
         Session(eventMonitors: [LanternMonitor()])
         #else
         Session()

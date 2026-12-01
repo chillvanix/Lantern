@@ -6,7 +6,7 @@
 // The README's Alamofire snippet, verbatim: copy this file into your app. It lives here so
 // CI compiles it against Alamofire and Lantern and the snippet can't go stale.
 
-#if DEBUG
+#if DEBUG && !NO_LANTERN
 import Alamofire
 import Foundation
 import Lantern

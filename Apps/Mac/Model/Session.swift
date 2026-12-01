@@ -71,6 +71,10 @@ final class Session: Identifiable {
     let logs = LogStore()
     let files = FileStore()
     let push = PushStore()
+    /// Shared by every session (set by the workspace); rules are kept per bundle ID.
+    @ObservationIgnored var mockStore: MockStore?
+    /// The app couldn't be sent its mock rules (they're over the message size limit).
+    private(set) var mocksError: String?
 
     @ObservationIgnored private var link: Link?
     @ObservationIgnored private var demoDevice: DemoDevice?
@@ -83,9 +87,10 @@ final class Session: Identifiable {
     }
 
     /// A session backed by an in-memory fake device, for trying Lantern without an app.
-    init(demo device: DemoDevice) {
+    init(demo device: DemoDevice, mockStore: MockStore? = nil) {
         self.id = device.info.sessionID
         self.isDemo = true
+        self.mockStore = mockStore
         self.demoDevice = device
         device.attach(to: self)
     }
@@ -106,6 +111,7 @@ final class Session: Identifiable {
         route = link.route
         status = .connected
         connectedSince = .now
+        pushMocks()
     }
 
     func linkDidClose(_ link: Link, reason: String?) {
@@ -125,6 +131,10 @@ final class Session: Identifiable {
             files.actionError = "That change is too large to send to the app (limit \(Format.bytes(WireFrame.maximumHostMessageLength)))."
             return
         }
+        deliver(envelope)
+    }
+
+    private func deliver(_ envelope: Envelope) {
         if let demoDevice {
             demoDevice.receive(envelope)
         } else {
@@ -144,6 +154,8 @@ final class Session: Identifiable {
                     if isDemo {
                         status = .connected
                         connectedSince = .now
+                        // `attach(_:)` sends real apps their rules; the demo only now has `info`.
+                        pushMocks()
                     }
                 }
             case .defaults: defaults.apply(try envelope.deviceMessage(of: DefaultsChannel.self))
@@ -247,5 +259,27 @@ extension Session {
     func clearDeliveredNotifications() { send(PushChannel.self, .clearDelivered) }
 
     func clearNetwork() { send(NetworkChannel.self, .clear) }
+
+    // MARK: Response mocks
+
+    /// The app's SDK can answer requests with mock rules (0.5 and later).
+    var supportsMocks: Bool { info?.capabilities?.contains(AppCapability.responseMocks) == true }
+
+    var mocks: [MockRule] { mockStore?.rules(for: bundleID) ?? [] }
+
+    /// Sends this app's rules; the app replaces whatever it had.
+    func pushMocks() {
+        guard supportsMocks, isDemo || hasLiveLink else { return }
+        let message = NetworkChannel.HostMessage.setMocks(mocks)
+        guard let envelope = try? Envelope(NetworkChannel.self, host: message) else { return }
+        guard envelope.body.count < WireFrame.maximumHostMessageLength - 1_024 else {
+            mocksError = "These rules add up to \(Format.bytes(envelope.body.count)) with their bodies, over the "
+                + "\(Format.bytes(WireFrame.maximumHostMessageLength)) the app accepts at once. "
+                + "The app keeps the rules it had; shorten or remove a large body."
+            return
+        }
+        mocksError = nil
+        deliver(envelope)
+    }
     func clearLogs() { send(LogsChannel.self, .clear) }
 }

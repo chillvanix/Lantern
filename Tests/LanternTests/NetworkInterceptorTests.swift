@@ -103,12 +103,10 @@ struct NetworkInterceptorTests {
         let server = try TinyHTTPServer()
         let port = try await server.start()
         defer { server.stop() }
-        NetworkRecorder.shared.configure(isEnabled: true, maximumBodySize: 1024, redactedHeaders: SharedNetworkState.redactedHeaders)
-
-        // Earlier tests may have instrumented every configuration; this one must stay plain.
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = configuration.protocolClasses?.filter { $0 != LanternURLProtocol.self }
-        let session = URLSession(configuration: configuration)
+        // Without interceptsAllSessions: the library's session stays plain, and track reports it.
+        NetworkInterceptor.install(allSessions: false, maximumBodySize: 1024, redactedHeaders: SharedNetworkState.redactedHeaders)
+        let session = URLSession(configuration: .ephemeral)
+        #expect(session.configuration.protocolClasses?.contains { $0 == LanternURLProtocol.self } != true)
 
         let url = URL(string: "http://127.0.0.1:\(port.rawValue)/tracked?id=\(UUID().uuidString)")!
         var request = URLRequest(url: url)
@@ -138,6 +136,63 @@ struct NetworkInterceptorTests {
         #expect(recorded.responseBody.map { String(decoding: $0.data, as: UTF8.self) }?.contains("hello") == true)
         #expect(recorded.requestHeaders[name: "Authorization"] == NetworkRecorder.redactedPlaceholder)
         #expect(recorded.responseHeaders[name: "Set-Cookie"] == NetworkRecorder.redactedPlaceholder)
+    }
+
+    /// A library that sets its own protocol list (stubs, say) after taking `.default`, and
+    /// Alamofire-style `URLSession(configuration:delegate:delegateQueue:)`, are still reached.
+    @Test func reachesSessionsWhoseConfigurationWasRebuilt() async throws {
+        let server = try TinyHTTPServer()
+        let port = try await server.start()
+        defer { server.stop() }
+        NetworkInterceptor.install(allSessions: true, maximumBodySize: 1024, redactedHeaders: SharedNetworkState.redactedHeaders)
+
+        let configuration = URLSessionConfiguration.default
+        configuration.protocolClasses = []
+        let session = URLSession(configuration: configuration, delegate: nil, delegateQueue: nil)
+        #expect(configuration.protocolClasses?.isEmpty == true) // the app's object is left alone
+
+        let url = URL(string: "http://127.0.0.1:\(port.rawValue)/rebuilt?id=\(UUID().uuidString)")!
+        _ = try await session.data(from: url)
+        #expect(NetworkRecorder.shared.transactions.history().contains { $0.url == url.absoluteString })
+    }
+
+    /// With every session intercepted, a monitor's `track` would list each request twice.
+    @Test func trackSkipsTasksLanternAlreadyIntercepted() async throws {
+        let server = try TinyHTTPServer()
+        let port = try await server.start()
+        defer { server.stop() }
+        NetworkInterceptor.install(allSessions: true, maximumBodySize: 1024, redactedHeaders: SharedNetworkState.redactedHeaders)
+
+        let session = URLSession(configuration: .ephemeral)
+        let url = URL(string: "http://127.0.0.1:\(port.rawValue)/once?id=\(UUID().uuidString)")!
+        try await runTracked(session.dataTask(with: url) { _, _, _ in }, in: session)
+        #expect(NetworkRecorder.shared.transactions.history().filter { $0.url == url.absoluteString }.count == 1)
+    }
+
+    /// …but a session Lantern never instrumented (created before `start()`, say) is still listed through `track`.
+    @Test func trackStillListsTasksOfSessionsLanternMissed() async throws {
+        let server = try TinyHTTPServer()
+        let port = try await server.start()
+        defer { server.stop() }
+        NetworkInterceptor.install(allSessions: false, maximumBodySize: 1024, redactedHeaders: SharedNetworkState.redactedHeaders)
+        let early = URLSession(configuration: .ephemeral)
+        NetworkInterceptor.install(allSessions: true, maximumBodySize: 1024, redactedHeaders: SharedNetworkState.redactedHeaders)
+
+        let url = URL(string: "http://127.0.0.1:\(port.rawValue)/missed?id=\(UUID().uuidString)")!
+        let before = Date.now
+        try await runTracked(early.dataTask(with: url) { _, _, _ in }, in: early)
+        let rows = NetworkRecorder.shared.transactions.history().filter { $0.url == url.absoluteString }
+        #expect(rows.count == 1)
+        #expect(rows.first?.statusCode == 201)
+        #expect((rows.first?.startDate ?? .distantPast) >= before.addingTimeInterval(-0.01))
+    }
+
+    /// What an Alamofire monitor does: track on creation, resume, track on completion.
+    private func runTracked(_ task: URLSessionDataTask, in session: URLSession) async throws {
+        Lantern.track(task)
+        task.resume()
+        while task.state != .completed { try await Task.sleep(for: .milliseconds(20)) }
+        Lantern.track(task, finishedWith: Data(), error: task.error)
     }
 
     @Test func recordsNothingWhenLanternIsOff() {

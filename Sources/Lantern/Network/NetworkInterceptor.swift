@@ -10,18 +10,28 @@ import os
 /// Installs ``LanternURLProtocol`` into the URL loading system.
 ///
 /// `URLProtocol.registerClass` only reaches `URLSession.shared`. Sessions the app creates
-/// itself copy `protocolClasses` from their configuration, so with `allSessions` the
-/// `URLSessionConfiguration.default` and `.ephemeral` getters are wrapped to prepend
-/// the protocol — the same approach Pulse and Netfox take. It is opt-in because the
-/// re-issued requests bypass the original sessions' delegates (and so their pinning).
+/// itself take `protocolClasses` from their configuration, so with `allSessions` the
+/// `URLSession(configuration:…)` factories are wrapped to hand the new session a copy of its
+/// configuration with the protocol prepended. Wrapping session creation rather than the
+/// `URLSessionConfiguration.default` getter also catches configurations the app reassigned
+/// `protocolClasses` on, or built some other way; Alamofire and Moya sessions included.
+/// It is opt-in because the re-issued requests bypass the original sessions' delegates
+/// (and so their pinning).
 enum NetworkInterceptor {
-    private static let swizzled = OSAllocatedUnfairLock(initialState: false)
+    private static let state = OSAllocatedUnfairLock(initialState: (swizzled: false, allSessions: false))
+
+    /// Whether every session created from now on is instrumented. ``Lantern/track(_:body:)``
+    /// stands down then, or each request would be listed twice.
+    static var coversAllSessions: Bool { state.withLock { $0.allSessions } }
 
     static func install(allSessions: Bool, maximumBodySize: Int, redactedHeaders: Set<String>) {
         NetworkRecorder.shared.configure(isEnabled: true, maximumBodySize: maximumBodySize, redactedHeaders: redactedHeaders)
         URLProtocol.registerClass(LanternURLProtocol.self)
+        // The wrappers stay once installed (swizzling can't be undone safely); this flag
+        // decides whether they instrument anything.
+        state.withLock { $0.allSessions = allSessions }
         if allSessions {
-            swizzleConfigurationGetters()
+            wrapSessionFactories()
         }
     }
 
@@ -33,29 +43,57 @@ enum NetworkInterceptor {
     static func instrument(_ configuration: URLSessionConfiguration) {
         var classes = configuration.protocolClasses ?? []
         guard !classes.contains(where: { $0 == LanternURLProtocol.self }) else { return }
-        classes.insert(LanternURLProtocol.self, at: 0)
+        // Ahead of Apple's built-in protocols, but behind the app's own (stubs set on the
+        // configuration): Lantern re-issues on `URLSession.shared`, which doesn't carry a
+        // configuration's protocol list, so going first would send stubbed requests to the network.
+        let index = classes.firstIndex(where: isSystemProtocol) ?? classes.endIndex
+        classes.insert(LanternURLProtocol.self, at: index)
         configuration.protocolClasses = classes
     }
 
-    private static func swizzleConfigurationGetters() {
-        let alreadyDone = swizzled.withLock { done in
-            defer { done = true }
-            return done
-        }
-        guard !alreadyDone else { return }
-        for name in ["defaultSessionConfiguration", "ephemeralSessionConfiguration"] {
-            wrapClassGetter(NSSelectorFromString(name))
-        }
+    private static func isSystemProtocol(_ protocolClass: AnyClass) -> Bool {
+        Bundle(for: protocolClass).bundleIdentifier?.hasPrefix("com.apple.") == true
     }
 
-    private static func wrapClassGetter(_ selector: Selector) {
-        guard let method = class_getClassMethod(URLSessionConfiguration.self, selector) else { return }
-        typealias Getter = @convention(c) (AnyClass, Selector) -> URLSessionConfiguration
-        let original = unsafeBitCast(method_getImplementation(method), to: Getter.self)
-        let wrapper: @convention(block) (AnyClass) -> URLSessionConfiguration = { cls in
-            let configuration = original(cls, selector)
-            instrument(configuration)
-            return configuration
+    /// The configuration a new session gets: an instrumented copy, so the app's own object
+    /// stays as it left it. Background sessions run in another process, which never loads
+    /// URL protocols; they keep theirs.
+    static func instrumentedCopy(of configuration: URLSessionConfiguration?) -> URLSessionConfiguration? {
+        guard coversAllSessions, let configuration, configuration.identifier == nil,
+              let copy = configuration.copy() as? URLSessionConfiguration else { return configuration }
+        instrument(copy)
+        return copy
+    }
+
+    private static func wrapSessionFactories() {
+        let alreadyDone = state.withLock { state in
+            defer { state.swizzled = true }
+            return state.swizzled
+        }
+        guard !alreadyDone else { return }
+        // Swift's `URLSession(configuration:)` and `URLSession(configuration:delegate:delegateQueue:)`
+        // are these class factory methods.
+        wrapFactory(NSSelectorFromString("sessionWithConfiguration:"))
+        wrapFactory3(NSSelectorFromString("sessionWithConfiguration:delegate:delegateQueue:"))
+    }
+
+    private static func wrapFactory(_ selector: Selector) {
+        guard let method = class_getClassMethod(URLSession.self, selector) else { return }
+        typealias Factory = @convention(c) (AnyClass, Selector, URLSessionConfiguration?) -> URLSession
+        let original = unsafeBitCast(method_getImplementation(method), to: Factory.self)
+        let wrapper: @convention(block) (AnyClass, URLSessionConfiguration?) -> URLSession = { cls, configuration in
+            original(cls, selector, instrumentedCopy(of: configuration))
+        }
+        method_setImplementation(method, imp_implementationWithBlock(wrapper))
+    }
+
+    private static func wrapFactory3(_ selector: Selector) {
+        guard let method = class_getClassMethod(URLSession.self, selector) else { return }
+        typealias Factory = @convention(c) (AnyClass, Selector, URLSessionConfiguration?, AnyObject?, OperationQueue?) -> URLSession
+        let original = unsafeBitCast(method_getImplementation(method), to: Factory.self)
+        typealias Block = @convention(block) (AnyClass, URLSessionConfiguration?, AnyObject?, OperationQueue?) -> URLSession
+        let wrapper: Block = { cls, configuration, delegate, queue in
+            original(cls, selector, instrumentedCopy(of: configuration), delegate, queue)
         }
         method_setImplementation(method, imp_implementationWithBlock(wrapper))
     }

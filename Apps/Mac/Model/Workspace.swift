@@ -31,6 +31,9 @@ final class Workspace {
     /// The "Inspect a Simulator App" sheet.
     var isShowingSimulatorApps = false
 
+    /// Response mock rules for every app, pushed to its live sessions when they change.
+    let mocks: MockStore
+
     @ObservationIgnored private var links: [Link.Route: Link] = [:]
     /// An app just relaunched with Lantern: its session is selected when it connects.
     @ObservationIgnored private var expectedLaunch: (bundleID: String, udid: String, deadline: Date)?
@@ -41,6 +44,15 @@ final class Workspace {
     var selectedSession: Session? { sessions.first { $0.id == selection } }
     var liveSessions: [Session] { sessions.filter { !$0.status.isDisconnected } }
     var recentSessions: [Session] { sessions.filter(\.status.isDisconnected) }
+
+    init(mocks: MockStore = MockStore()) {
+        self.mocks = mocks
+        mocks.onChange = { [weak self] bundleID in
+            for session in self?.sessions ?? [] where session.bundleID == bundleID {
+                session.pushMocks()
+            }
+        }
+    }
 
     func start() {
         if ProcessInfo.processInfo.arguments.contains("-demo") {
@@ -62,14 +74,14 @@ final class Workspace {
             selection = existing.id
             return
         }
-        let session = Session(demo: DemoDevice())
+        let session = Session(demo: DemoDevice(), mockStore: mocks)
         sessions.insert(session, at: 0)
         selection = session.id
     }
 
     /// Relaunches a Simulator app with libLanternInject.dylib and selects it once it connects.
     func relaunchWithLantern(_ bundleID: String, on udid: String) async throws {
-        try await SimulatorLauncher.relaunchWithLantern(bundleID, on: udid)
+        try await SimulatorLauncher.relaunchWithLantern(bundleID, on: udid, interceptsAllSessions: SimulatorLauncher.interceptsAllSessions)
         expectedLaunch = (bundleID, udid, .now.addingTimeInterval(20))
     }
 
@@ -141,6 +153,7 @@ final class Workspace {
             return existing
         }
         let session = Session(info: info)
+        session.mockStore = mocks
         session.attach(link)
         sessions.insert(session, at: 0)
         followRelaunch(of: session)
