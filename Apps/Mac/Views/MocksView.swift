@@ -72,9 +72,7 @@ struct MocksView: View {
         } else {
             List(selection: $selection) {
                 ForEach(rules) { rule in
-                    MockRuleRow(rule: rule) { isOn in
-                        store?.setEnabled(isOn, rule: rule.id, for: session.bundleID)
-                    }
+                    MockRuleRow(rule: rule, store: store, bundleID: session.bundleID)
                     .tag(rule.id)
                 }
                 .onMove { source, destination in
@@ -140,11 +138,17 @@ struct MocksView: View {
 
 private struct MockRuleRow: View {
     let rule: MockRule
-    let setEnabled: @MainActor @Sendable (Bool) -> Void
+    let store: MockStore?
+    let bundleID: String
 
     var body: some View {
         HStack(spacing: 10) {
-            Toggle("Enabled", isOn: Binding(get: { rule.isEnabled }, set: setEnabled))
+            // Not a stored closure handed to `Binding(set:)`: Swift 6.3's compiler (Xcode 26)
+            // crashes emitting the @isolated(any) thunk for one.
+            Toggle("Enabled", isOn: Binding(
+                get: { rule.isEnabled },
+                set: { [store, bundleID, id = rule.id] isOn in store?.setEnabled(isOn, rule: id, for: bundleID) }
+            ))
                 .labelsHidden()
                 .toggleStyle(.checkbox)
             MethodBadge(method: rule.method ?? "ANY")
