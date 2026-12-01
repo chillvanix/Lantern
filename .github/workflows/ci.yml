@@ -1,7 +1,10 @@
 name: CI
 
+# Branches are checked through their pull request; pushing to one with a PR open would
+# otherwise run everything twice, and macOS runners are scarce (jobs queue, then get cancelled).
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
