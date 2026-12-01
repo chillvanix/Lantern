@@ -49,13 +49,13 @@ jobs:
         run: |
           xcodebuild build -project Apps/Lantern.xcodeproj -scheme LanternMac \
             -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO > build.log 2>&1 \
-            || { grep -E -A4 "error:" build.log | head -120; tail -20 build.log; exit 1; }
+            || { xcodebuild -version; grep -E -A6 "error|Stack dump|Please submit|nonzero exit|Abort trap|Segmentation fault|Illegal instruction|Assertion" build.log | grep -v "^ *export " | head -200; exit 1; }
           tail -3 build.log
       - name: Build iOS demos
         run: |
           for scheme in LanternDemo LanternDemoNoSDK; do
             xcodebuild build -project Apps/Lantern.xcodeproj -scheme "$scheme" \
               -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > build.log 2>&1 \
-              || { grep -E -A4 "error:" build.log | head -120; tail -20 build.log; exit 1; }
+              || { xcodebuild -version; grep -E -A6 "error|Stack dump|Please submit|nonzero exit|Abort trap|Segmentation fault|Illegal instruction|Assertion" build.log | grep -v "^ *export " | head -200; exit 1; }
             tail -3 build.log
           done
