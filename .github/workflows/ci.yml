@@ -13,32 +13,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # On Linux: it needs no Xcode, and macOS runners are the scarce ones. Same SwiftLint
+  # version as the one used locally, so CI can't disagree with it.
   lint:
-    runs-on: macos-26
+    runs-on: ubuntu-latest
+    container: ghcr.io/realm/swiftlint:0.65.1
     steps:
       - uses: actions/checkout@v7
       - name: SwiftLint
-        run: |
-          brew install swiftlint
-          swiftlint lint --strict --reporter github-actions-logging
+        run: swiftlint lint --strict --reporter github-actions-logging
 
-  package:
-    name: Package tests
+  # One macOS job for tests and builds: separate ones would each wait for a macOS runner,
+  # and a job that never gets one is cancelled after 15 minutes.
+  macos:
+    name: Tests and apps
     runs-on: macos-26
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - name: Select newest Xcode
         run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
       - name: swift test
         run: swift test --parallel
-
-  apps:
-    name: Build apps
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@v7
-      - name: Select newest Xcode
-        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
       - name: Generate project
         run: |
           brew install xcodegen
