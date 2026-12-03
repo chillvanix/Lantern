@@ -10,13 +10,25 @@ import Testing
 
 @Suite("stdout capture", .serialized)
 struct StandardOutputCaptureTests {
+    /// Tests in other suites print in parallel and land in the capture too; keep room for them.
+    static let capacity = 10_000
+
+    /// Until the reader thread has turned the line into an entry; a busy CI machine can
+    /// take well over a fixed few hundred milliseconds.
+    static func waitFor(_ marker: String, in buffer: ChangeBuffer<LogEntry>) async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !buffer.history().contains(where: { $0.message == marker }), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
     @Test func printLandsInTheConsoleAndStillReachesStdout() async throws {
-        let buffer = ChangeBuffer<LogEntry>(capacity: 100)
+        let buffer = ChangeBuffer<LogEntry>(capacity: Self.capacity)
         StandardOutputCapture.start(into: buffer)
         let marker = "lantern-print-\(UUID().uuidString.prefix(6))"
         print("first line")
         print(marker)
-        try await Task.sleep(for: .milliseconds(300))
+        try await Self.waitFor(marker, in: buffer)
         StandardOutputCapture.stop()
 
         let lines = buffer.history().filter { $0.origin == .standardOutput }.map(\.message)
@@ -32,11 +44,11 @@ struct StandardOutputCaptureTests {
         StandardOutputCapture.stop()
         try await Task.sleep(for: .milliseconds(100))
 
-        let second = ChangeBuffer<LogEntry>(capacity: 100)
+        let second = ChangeBuffer<LogEntry>(capacity: Self.capacity)
         StandardOutputCapture.start(into: second)
         let marker = "lantern-again-\(UUID().uuidString.prefix(6))"
         print(marker)
-        try await Task.sleep(for: .milliseconds(300))
+        try await Self.waitFor(marker, in: second)
         StandardOutputCapture.stop()
         #expect(second.history().contains { $0.message == marker })
     }
