@@ -10,6 +10,10 @@ actor NetworkPlugin: DevicePlugin {
     nonisolated let id = PluginID.network
 
     private var hub: Hub?
+    /// Each host's rules, in the order the hosts connected. The app uses them all, so one
+    /// host connecting with no rules doesn't wipe another's.
+    private var mocksByPeer: [PeerID: [MockRule]] = [:]
+    private var mockPeers: [PeerID] = []
     private var streamTask: Task<Void, Never>?
 
     func activate(_ hub: Hub) {
@@ -26,6 +30,9 @@ actor NetworkPlugin: DevicePlugin {
     func deactivate() {
         streamTask?.cancel()
         hub = nil
+        mocksByPeer = [:]
+        mockPeers = []
+        ResponseMocks.shared.removeAll()
     }
 
     /// History goes out as `.history(first chunk)` + `.update(rest…)`. One message could
@@ -47,8 +54,27 @@ actor NetworkPlugin: DevicePlugin {
     }
 
     func receive(_ envelope: Envelope, from peer: PeerID) async {
-        guard case .clear = try? envelope.hostMessage(of: NetworkChannel.self) else { return }
-        NetworkRecorder.shared.transactions.removeAll()
-        await hub?.send(NetworkChannel.self, .cleared)
+        switch try? envelope.hostMessage(of: NetworkChannel.self) {
+        case .clear:
+            NetworkRecorder.shared.transactions.removeAll()
+            await hub?.send(NetworkChannel.self, .cleared)
+        case .setMocks(let rules):
+            if mocksByPeer.updateValue(rules, forKey: peer) == nil { mockPeers.append(peer) }
+            applyMocks()
+        case nil:
+            break
+        }
+    }
+
+    /// Mocks belong to the host that set them: when it goes, so do they, and the app talks
+    /// to the real network again rather than to rules no one can see.
+    func peerDidDisconnect(_ peer: PeerID, isLast: Bool) async {
+        mocksByPeer[peer] = nil
+        mockPeers.removeAll { $0 == peer }
+        applyMocks()
+    }
+
+    private func applyMocks() {
+        ResponseMocks.shared.replace(with: mockPeers.flatMap { mocksByPeer[$0] ?? [] })
     }
 }

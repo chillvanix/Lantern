@@ -20,6 +20,7 @@ final class DemoDevice {
     private var files: [String: DemoFile]
     private var tick = 0
     private var delivered: [DeliveredNotification] = []
+    private var mocks: [MockRule] = []
 
     init() {
         let launch = Date.now.addingTimeInterval(-372)
@@ -30,7 +31,8 @@ final class DemoDevice {
             sandboxPath: "~/Library/Developer/CoreSimulator/Devices/5A1B…/data/Containers/Data/Application/9E2C…",
             sdkVersion: LanternService.sdkVersion, protocolVersion: LanternService.protocolVersion,
             plugins: [.defaults, .network, .logs, .files, .push], icon: DemoArt.appIcon(),
-            simulatorUDID: "5A1B77C2-9E2C-4F3A-8B1D-2C6E0F4A9D31", locale: "en_US", timeZone: "America/Los_Angeles"
+            simulatorUDID: "5A1B77C2-9E2C-4F3A-8B1D-2C6E0F4A9D31", locale: "en_US", timeZone: "America/Los_Angeles",
+            capabilities: [AppCapability.responseMocks]
         )
         defaults = DemoContent.defaults(launch: launch)
         transactions = DemoContent.transactions(launch: launch)
@@ -66,8 +68,15 @@ final class DemoDevice {
             if case .fetch = message { return }
             reply(DefaultsChannel.self, .snapshot(snapshot(suite: nil)), after: .milliseconds(120))
         case .network:
-            transactions = []
-            reply(NetworkChannel.self, .cleared)
+            switch try? envelope.hostMessage(of: NetworkChannel.self) {
+            case .clear:
+                transactions = []
+                reply(NetworkChannel.self, .cleared)
+            case .setMocks(let rules):
+                mocks = rules
+            case nil:
+                break
+            }
         case .logs:
             logs = []
             reply(LogsChannel.self, .cleared)
@@ -139,10 +148,20 @@ final class DemoDevice {
         Task {
             try? await Task.sleep(for: .milliseconds(Int.random(in: 180...900)))
             request.state = .completed
-            request.statusCode = 200
             request.duration = Date.now.timeIntervalSince(request.startDate)
-            request.responseHeaders = [HTTPHeader(name: "Content-Type", value: "application/json")]
-            request.responseBody = .json(#"{"ok":true,"position":{"lat":50.4501,"lng":30.5234},"etaMinutes":\#(9 - tick % 7)}"#)
+            if let rule = mocks.firstMatch(method: request.method, url: request.url) {
+                // As the SDK would: the rule answers instead of the courier service.
+                request.mockRuleID = rule.id
+                request.statusCode = rule.statusCode
+                request.responseHeaders = rule.headers
+                request.responseBody = rule.body.isEmpty ? nil : HTTPBody(
+                    data: rule.body, totalSize: rule.body.count, contentType: rule.headers[name: "Content-Type"]
+                )
+            } else {
+                request.statusCode = 200
+                request.responseHeaders = [HTTPHeader(name: "Content-Type", value: "application/json")]
+                request.responseBody = .json(#"{"ok":true,"position":{"lat":50.4501,"lng":30.5234},"etaMinutes":\#(9 - tick % 7)}"#)
+            }
             transactions.append(request)
             reply(NetworkChannel.self, .update([request]))
         }

@@ -3,7 +3,9 @@
 //  Copyright © 2026 Ivan Basai. Licensed under the MIT License.
 //
 
+#if !NO_LANTERN
 import Lantern
+#endif
 import SwiftUI
 import UserNotifications
 
@@ -14,10 +16,13 @@ struct BrewApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     init() {
+        #if DEBUG && !NO_LANTERN
+        // Every session the app creates is recorded and can be mocked: URLSession.shared,
+        // DemoAPI's own, Alamofire's and Moya's. (LanternMonitor stands down while this is
+        // on; without it, Alamofire would be observed through the monitor instead.)
+        Lantern.start(.init(interceptsAllSessions: true))
+        #endif
         #if DEBUG
-        // URLSession.shared is recorded automatically; DemoAPI instruments its own session,
-        // and the Alamofire session reports through LanternMonitor.
-        Lantern.start()
         Lantern.log("Brew launched", level: .notice, category: "App")
         print("Brew: print() works too — stdout is mirrored into Lantern")
         NSLog("Brew: NSLog has no subsystem, but it comes from the app, so it's kept")

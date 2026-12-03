@@ -21,6 +21,7 @@ struct TransactionCodingTests {
         let decoded = try WireCoding.decoder.decode(HTTPTransaction.self, from: Data(olderTransaction.utf8))
         #expect(decoded.statusCode == 302)
         #expect(decoded.redirectedTo == nil)
+        #expect(decoded.mockRuleID == nil)
     }
 
     @Test func anOlderHostReadsANewerSDK() throws {

@@ -93,13 +93,15 @@ public struct AppInfo: Codable, Sendable, Hashable {
     public var timeZone: String?
     /// Inserted into an app built without the SDK (the Mac app's "Relaunch with Lantern").
     public var isInjected: Bool?
+    /// See ``AppCapability``. `nil` from SDKs before 0.5.
+    public var capabilities: [String]?
 
     public init(
         sessionID: UUID, appName: String, bundleID: String, appVersion: String, buildNumber: String,
         deviceName: String, deviceModel: String, systemName: String, systemVersion: String,
         isSimulator: Bool, launchDate: Date, sandboxPath: String, sdkVersion: String,
         protocolVersion: Int, plugins: [PluginID], icon: Data?, simulatorUDID: String? = nil,
-        locale: String? = nil, timeZone: String? = nil, isInjected: Bool? = nil
+        locale: String? = nil, timeZone: String? = nil, isInjected: Bool? = nil, capabilities: [String]? = nil
     ) {
         self.sessionID = sessionID
         self.appName = appName
@@ -121,6 +123,7 @@ public struct AppInfo: Codable, Sendable, Hashable {
         self.locale = locale
         self.timeZone = timeZone
         self.isInjected = isInjected
+        self.capabilities = capabilities
     }
 }
 
@@ -172,6 +175,10 @@ public enum NetworkChannel: Channel {
 
     public enum HostMessage: Codable, Sendable {
         case clear
+        /// Replaces this host's mock rules. Sent on connect and whenever the host's rules
+        /// change; the app drops them when that host disconnects. Older SDKs ignore it (they
+        /// don't list ``AppCapability/responseMocks``).
+        case setMocks([MockRule])
     }
 
     public enum DeviceMessage: Codable, Sendable {
@@ -202,12 +209,15 @@ public struct HTTPTransaction: Codable, Sendable, Hashable, Identifiable {
     /// hop is its own transaction). `nil` for a redirect the app refused, which ends here.
     /// Optional, so hosts and apps one patch version apart still decode each other.
     public var redirectedTo: String?
+    /// The ``MockRule`` that answered this request instead of the network.
+    public var mockRuleID: UUID?
 
     public init(
         id: UUID = UUID(), startDate: Date = .now, url: String, method: String,
         requestHeaders: [HTTPHeader] = [], requestBody: HTTPBody? = nil, state: State = .pending,
         statusCode: Int? = nil, responseHeaders: [HTTPHeader] = [], responseBody: HTTPBody? = nil,
-        errorDescription: String? = nil, duration: TimeInterval? = nil, redirectedTo: String? = nil
+        errorDescription: String? = nil, duration: TimeInterval? = nil, redirectedTo: String? = nil,
+        mockRuleID: UUID? = nil
     ) {
         self.id = id
         self.startDate = startDate
@@ -222,12 +232,16 @@ public struct HTTPTransaction: Codable, Sendable, Hashable, Identifiable {
         self.errorDescription = errorDescription
         self.duration = duration
         self.redirectedTo = redirectedTo
+        self.mockRuleID = mockRuleID
     }
 }
 
 public struct HTTPHeader: Codable, Sendable, Hashable {
     public var name: String
     public var value: String
+
+    /// What the SDK records in place of a redacted header's value.
+    public static let redactedValue = "<redacted by Lantern>"
 
     public init(name: String, value: String) {
         self.name = name

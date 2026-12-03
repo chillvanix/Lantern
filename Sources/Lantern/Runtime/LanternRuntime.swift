@@ -17,7 +17,13 @@ protocol DevicePlugin: Sendable {
     /// A host finished the handshake; send it the current state.
     func peerDidConnect(_ peer: PeerID) async
     func receive(_ envelope: Envelope, from peer: PeerID) async
+    /// A host that completed the handshake went away; `isLast` when none are left.
+    func peerDidDisconnect(_ peer: PeerID, isLast: Bool) async
     func deactivate() async
+}
+
+extension DevicePlugin {
+    func peerDidDisconnect(_ peer: PeerID, isLast: Bool) async {}
 }
 
 /// What a plugin is allowed to do with the runtime: send messages and ask whether anyone listens.
@@ -185,6 +191,11 @@ actor LanternRuntime {
             syncing[connection.id] = nil
             if peers.removeValue(forKey: connection.id) != nil {
                 Log.runtime.notice("Lantern: \(self.hostNames[connection.id] ?? "host", privacy: .public) disconnected")
+                for plugin in plugins.values {
+                    // Re-read after every await: a host may have connected (and sent its
+                    // mocks) meanwhile, and must not lose them to a stale "last one gone".
+                    await plugin.peerDidDisconnect(connection.id, isLast: peers.isEmpty)
+                }
             }
             hostNames[connection.id] = nil
         }

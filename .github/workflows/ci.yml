@@ -1,7 +1,10 @@
 name: CI
 
+# Branches are checked through their pull request; pushing to one with a PR open would
+# otherwise run everything twice, and macOS runners are scarce (jobs queue, then get cancelled).
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -10,43 +13,45 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # On Linux: it needs no Xcode, and macOS runners are the scarce ones. Same SwiftLint
+  # version as the one used locally, so CI can't disagree with it.
   lint:
-    runs-on: macos-26
+    runs-on: ubuntu-latest
+    container: ghcr.io/realm/swiftlint:0.65.1
     steps:
       - uses: actions/checkout@v7
       - name: SwiftLint
-        run: |
-          brew install swiftlint
-          swiftlint lint --strict --reporter github-actions-logging
+        run: swiftlint lint --strict --reporter github-actions-logging
 
-  package:
-    name: Package tests
+  # One macOS job for tests and builds: separate ones would each wait for a macOS runner,
+  # and a job that never gets one is cancelled after 15 minutes.
+  macos:
+    name: Tests and apps
     runs-on: macos-26
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - name: Select newest Xcode
         run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
       - name: swift test
         run: swift test --parallel
-
-  apps:
-    name: Build apps
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@v7
-      - name: Select newest Xcode
-        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
       - name: Generate project
         run: |
           brew install xcodegen
           cd Apps && xcodegen generate
+      # Quiet on success; on failure, the compiler's errors (the last lines of the log only
+      # name the failed build commands).
       - name: Build Mac app
         run: |
-          set -o pipefail
           xcodebuild build -project Apps/Lantern.xcodeproj -scheme LanternMac \
-            -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO | tail -5
-      - name: Build iOS demo
+            -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO > build.log 2>&1 \
+            || { xcodebuild -version; grep -E -A6 "error|Stack dump|Please submit|nonzero exit|Abort trap|Segmentation fault|Illegal instruction|Assertion" build.log | grep -v "^ *export " | head -200; exit 1; }
+          tail -3 build.log
+      - name: Build iOS demos
         run: |
-          set -o pipefail
-          xcodebuild build -project Apps/Lantern.xcodeproj -scheme LanternDemo \
-            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO | tail -5
+          for scheme in LanternDemo LanternDemoNoSDK; do
+            xcodebuild build -project Apps/Lantern.xcodeproj -scheme "$scheme" \
+              -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > build.log 2>&1 \
+              || { xcodebuild -version; grep -E -A6 "error|Stack dump|Please submit|nonzero exit|Abort trap|Segmentation fault|Illegal instruction|Assertion" build.log | grep -v "^ *export " | head -200; exit 1; }
+            tail -3 build.log
+          done

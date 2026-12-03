@@ -11,7 +11,7 @@ import os
 /// Called synchronously from `URLProtocol` callbacks on arbitrary threads.
 final class NetworkRecorder: Sendable {
     static let shared = NetworkRecorder()
-    static let redactedPlaceholder = "<redacted by Lantern>"
+    static let redactedPlaceholder = HTTPHeader.redactedValue
 
     private struct Settings {
         var isEnabled = false
@@ -40,14 +40,16 @@ final class NetworkRecorder: Sendable {
     /// - Parameters:
     ///   - bodyPrefix: at most `maximumBodySize` bytes of the request body.
     ///   - bodySize: the full body size.
-    func begin(_ request: URLRequest, bodyPrefix: Data?, bodySize: Int) -> UUID {
+    ///   - mockRuleID: the rule answering instead of the network, if any.
+    func begin(_ request: URLRequest, bodyPrefix: Data?, bodySize: Int, mockRuleID: UUID? = nil) -> UUID {
         let transaction = HTTPTransaction(
             url: request.url?.absoluteString ?? "",
             method: request.httpMethod ?? "GET",
             requestHeaders: headers(request.allHTTPHeaderFields ?? [:]),
             requestBody: bodyPrefix.map {
                 HTTPBody(data: $0, totalSize: bodySize, contentType: request.value(forHTTPHeaderField: "Content-Type"))
-            }
+            },
+            mockRuleID: mockRuleID
         )
         transactions.upsert(transaction)
         return transaction.id

@@ -19,6 +19,7 @@ struct SimulatorAppsView: View {
     @State private var launching: SimulatorApp.ID?
     @State private var error: String?
     @State private var isShowingXcodeSetup = false
+    @AppStorage(SimulatorLauncher.interceptsAllSessionsKey) private var interceptsAllSessions = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -151,6 +152,13 @@ struct SimulatorAppsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
+            Toggle("All sessions", isOn: $interceptsAllSessions)
+                .toggleStyle(.checkbox)
+                .fixedSize()
+                .help("""
+                    Record and mock every URLSession the app creates (its own, Alamofire, Moya), not only \
+                    URLSession.shared. Certificate pinning done in a session delegate is bypassed while on.
+                    """)
             Button("Use from Xcode…") { isShowingXcodeSetup = true }
                 .disabled(SimulatorLauncher.libraryURL == nil)
                 .popover(isPresented: $isShowingXcodeSetup, arrowEdge: .top) {
@@ -240,6 +248,13 @@ private struct XcodeSchemeSetup: View {
                 .fixedSize(horizontal: false, vertical: true)
             field("Name", "DYLD_INSERT_LIBRARIES")
             field("Value", libraryPath)
+            Text("""
+                Lantern reaches every URLSession the app creates, so mocks work for Alamofire and Moya too. \
+                To keep certificate pinning, also add LANTERN_INTERCEPT_ALL_SESSIONS = 0.
+                """)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             Text("""
                 Every Run in a Simulator then has Lantern inside, with the debugger attached. \
                 The path is specific to this Mac (Lantern keeps the library up to date there), so keep it \

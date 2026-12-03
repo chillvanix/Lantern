@@ -5,6 +5,7 @@
 
 #if DEBUG
 import AppKit
+import LanternKit
 import SwiftUI
 
 /// `Lantern -snapshot <tool|welcome|readme|simulator> <out.png> [dark|light] [select]` renders the whole
@@ -37,22 +38,35 @@ enum Snapshot {
         NSApplication.shared.setActivationPolicy(.prohibited) // no Dock icon, no focus steal
         NSApplication.shared.appearance = NSAppearance(named: request.scheme == .dark ? .darkAqua : .aqua)
 
-        let workspace = Workspace()
+        // Never the user's saved rules: snapshots show (and may change) only these.
+        let workspace = Workspace(mocks: MockStore(fileURL: nil))
         if request.target != "welcome" && request.target != "simulator" {
             workspace.openDemo()
             workspace.selectedSession?.tool = Tool(rawValue: request.target) ?? .overview
         }
         if request.target == "readme" { return renderReadmeImage(workspace, request) }
+        if let session = workspace.selectedSession, request.target.hasPrefix("mock") {
+            seedMocks(workspace.mocks, for: session.bundleID)
+        }
 
         // `simulator`: the Inspect a Simulator App sheet on its own, listing real booted Simulators.
-        let isSheet = request.target == "simulator"
+        // `mocks` / `mockeditor`: the response mocks sheet and its editor, with sample rules.
+        let sheetSizes = ["simulator": NSSize(width: 600, height: 540), "mocks": NSSize(width: 720, height: 520),
+                          "mockeditor": NSSize(width: 640, height: 680)]
+        let isSheet = sheetSizes[request.target] != nil
         let root = Group {
-            if isSheet { SimulatorAppsView() } else { ContentView() }
+            switch request.target {
+            case "simulator": SimulatorAppsView()
+            case "mocks": workspace.selectedSession.map { MocksView(session: $0) }
+            case "mockeditor":
+                workspace.selectedSession.map { MockEditorView(rule: $0.mocks[0], isNew: false) { _ in } }
+            default: ContentView()
+            }
         }
         .environment(workspace)
         .environment(\.snapshotSelectsFirstRow, request.selectsFirstRow)
 
-        let size = isSheet ? NSSize(width: 600, height: 540) : NSSize(width: 1320, height: 820)
+        let size = sheetSizes[request.target] ?? NSSize(width: 1320, height: 820)
         let window = NSWindow(
             contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -78,6 +92,16 @@ enum Snapshot {
         try? bitmap.representation(using: .png, properties: [:])?.write(to: request.output)
         print("Wrote \(request.output.path)")
         exit(0)
+    }
+
+    private static func seedMocks(_ store: MockStore, for bundleID: String) {
+        let json = [HTTPHeader(name: "Content-Type", value: "application/json")]
+        store.save(MockRule(name: "Empty cart", method: "GET", urlPattern: "https://api.brew.coffee/v2/cart", headers: json,
+                            body: Data(#"{"items":[],"total":{"amount":0,"currency":"UAH"}}"#.utf8)), for: bundleID)
+        store.save(MockRule(method: "POST", urlPattern: "https://api.brew.coffee/v2/orders", statusCode: 503, headers: json,
+                            body: Data(#"{"error":"Baristas are on strike"}"#.utf8), delay: 2), for: bundleID)
+        store.save(MockRule(isEnabled: false, name: "Slow menu", urlPattern: "https://api.brew.coffee/v2/menu*", headers: json,
+                            body: Data(#"{"drinks":["Flat White","Cortado"]}"#.utf8), delay: 4.5), for: bundleID)
     }
 
     /// `readme`: just the Overview content, without window chrome, at 2x — the README image.
