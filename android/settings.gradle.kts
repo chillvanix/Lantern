@@ -1,0 +1,28 @@
+//
+//  Lantern — https://github.com/chillvanix/Lantern
+//  Copyright © 2026 Ivan Basai. Licensed under the MIT License.
+//
+
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = "lantern-android"
+
+enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
+
+// The wire protocol: models, JSON rules and framing. Pure Kotlin, shared by the SDK and by
+// desktop hosts (the Windows app).
+include(":protocol")
