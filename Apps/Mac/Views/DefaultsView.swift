@@ -92,7 +92,18 @@ struct DefaultsView: View {
             .inspectorColumnWidth(min: 300, ideal: 360, max: 560)
         }
         .sheet(isPresented: $isAdding) {
-            AddDefaultSheet(existingKeys: Set(store.entries.map(\.key))) { session.setDefault($0, to: $1) }
+            AddDefaultSheet(
+                existingKeys: Set(store.entries.map(\.key)),
+                kinds: PlistValue.Kind.creatable(on: session.info?.platform)
+            ) { session.setDefault($0, to: $1) }
+        }
+        .alert(
+            "Couldn't Change the Value",
+            isPresented: Binding(get: { store.writeError != nil }, set: { if !$0 { store.writeError = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(store.writeError ?? "")
         }
         .confirmationDialog(
             "Delete “\(keyPendingDeletion ?? "")”?",
@@ -219,9 +230,9 @@ private struct DefaultsInspector: View {
             }
             .formStyle(.grouped)
             .frame(maxHeight: .infinity, alignment: .top)
-        case .string, .integer, .double:
+        case .string, .integer, .double, .long, .float, .stringSet:
             VStack(alignment: .leading, spacing: 10) {
-                TextField("Value", text: $draft, axis: .vertical)
+                TextField(entry.value.kind == .stringSet ? "One string per line" : "Value", text: $draft, axis: .vertical)
                     .font(.system(.body, design: .monospaced))
                     .lineLimit(3...12)
                     .textFieldStyle(.roundedBorder)
@@ -272,6 +283,9 @@ private struct DefaultsInspector: View {
         case .string(let value): draft = value
         case .integer(let value): draft = String(value)
         case .double(let value): draft = String(value)
+        case .long(let value): draft = String(value)
+        case .float(let value): draft = String(value)
+        case .stringSet(let values): draft = values.sorted().joined(separator: "\n")
         case .date(let value): draftDate = value
         default: break
         }
@@ -287,6 +301,8 @@ private struct DefaultsInspector: View {
 
 private struct AddDefaultSheet: View {
     let existingKeys: Set<String>
+    /// What the app's platform can store; see `PlistValue.Kind.creatable(on:)`.
+    let kinds: [PlistValue.Kind]
     let onAdd: (String, PlistValue) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -295,8 +311,6 @@ private struct AddDefaultSheet: View {
     @State private var text = ""
     @State private var bool = true
     @State private var date = Date.now
-
-    private static let kinds: [PlistValue.Kind] = [.string, .integer, .double, .bool, .date]
 
     private var value: PlistValue? {
         switch kind {
@@ -322,11 +336,15 @@ private struct AddDefaultSheet: View {
                         .foregroundStyle(.orange)
                 }
                 Picker("Type", selection: $kind) {
-                    ForEach(Self.kinds, id: \.self) { Text($0.title).tag($0) }
+                    ForEach(kinds, id: \.self) { Text($0.title).tag($0) }
                 }
                 switch kind {
                 case .bool: Toggle("Value", isOn: $bool)
                 case .date: DatePicker("Value", selection: $date)
+                case .stringSet:
+                    TextField("Value", text: $text, prompt: Text("One string per line"), axis: .vertical)
+                        .font(.system(.body, design: .monospaced))
+                        .lineLimit(3...8)
                 default: TextField("Value", text: $text).font(.system(.body, design: .monospaced))
                 }
             }

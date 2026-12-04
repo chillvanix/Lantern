@@ -55,15 +55,21 @@ public struct Envelope: Sendable, Equatable {
     }
 }
 
+/// The JSON rules of every message body; docs/protocol.md spells them out for other languages.
 public enum WireCoding {
     // JSONEncoder/Decoder are thread-safe for encode/decode calls once configured.
-    public static let encoder: JSONEncoder = {
+    public static let encoder = makeEncoder()
+
+    /// An encoder with the wire's rules. The wire itself uses no formatting; the protocol
+    /// fixtures are written sorted and indented, so they read well and diff cleanly.
+    public static func makeEncoder(formatting: JSONEncoder.OutputFormatting = []) -> JSONEncoder {
         let encoder = JSONEncoder()
+        encoder.outputFormatting = formatting
         encoder.dateEncodingStrategy = .millisecondsSince1970
         // A NaN or ±Infinity in one defaults value must not make the whole snapshot unencodable.
         encoder.nonConformingFloatEncodingStrategy = .convertToString(positiveInfinity: "+Infinity", negativeInfinity: "-Infinity", nan: "NaN")
         return encoder
-    }()
+    }
 
     public static let decoder: JSONDecoder = {
         let decoder = JSONDecoder()

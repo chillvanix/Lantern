@@ -32,7 +32,7 @@ final class DemoDevice {
             sdkVersion: LanternService.sdkVersion, protocolVersion: LanternService.protocolVersion,
             plugins: [.defaults, .network, .logs, .files, .push], icon: DemoArt.appIcon(),
             simulatorUDID: "5A1B77C2-9E2C-4F3A-8B1D-2C6E0F4A9D31", locale: "en_US", timeZone: "America/Los_Angeles",
-            capabilities: [AppCapability.responseMocks]
+            capabilities: [AppCapability.responseMocks], platform: .iOS
         )
         defaults = DemoContent.defaults(launch: launch)
         transactions = DemoContent.transactions(launch: launch)

@@ -1,0 +1,34 @@
+{
+  "snapshot" : {
+    "_0" : {
+      "availableSuites" : [
+        "datastore/settings",
+        "onboarding"
+      ],
+      "entries" : [
+        {
+          "key" : "avatar",
+          "value" : {
+            "type" : "data",
+            "value" : "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+          }
+        },
+        {
+          "key" : "exchangeRate",
+          "value" : {
+            "type" : "double",
+            "value" : 41.2375
+          }
+        },
+        {
+          "key" : "theme",
+          "value" : {
+            "type" : "string",
+            "value" : "dark"
+          }
+        }
+      ],
+      "suite" : "datastore/settings"
+    }
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "snapshot" : {
+    "_0" : {
+      "availableSuites" : [
+        "datastore/settings",
+        "onboarding"
+      ],
+      "entries" : [
+        {
+          "key" : "installTime",
+          "value" : {
+            "type" : "long",
+            "value" : 1796377260000
+          }
+        },
+        {
+          "key" : "launchCount",
+          "value" : {
+            "type" : "integer",
+            "value" : 42
+          }
+        },
+        {
+          "key" : "onboardingDone",
+          "value" : {
+            "type" : "bool",
+            "value" : true
+          }
+        },
+        {
+          "key" : "tags",
+          "value" : {
+            "type" : "stringSet",
+            "value" : [
+              "decaf",
+              "oat milk"
+            ]
+          }
+        },
+        {
+          "key" : "userName",
+          "value" : {
+            "type" : "string",
+            "value" : "Олена"
+          }
+        },
+        {
+          "key" : "volume",
+          "value" : {
+            "type" : "float",
+            "value" : 0.75
+          }
+        }
+      ]
+    }
+  }
+}

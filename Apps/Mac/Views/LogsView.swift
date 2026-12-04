@@ -7,17 +7,30 @@ import LanternKit
 import SwiftUI
 
 struct LogsView: View {
-    enum Source: String, CaseIterable, Identifiable {
-        case all = "All", app = "Lantern.log", system = "os_log", output = "print"
+    /// Who wrote a line, in the terms of the app's platform: the app's own logging
+    /// (Lantern.log, and Timber on Android), the system log (os_log / Logcat), stdout.
+    enum Source: CaseIterable, Identifiable {
+        case all, app, system, output
 
         func matches(_ origin: LogEntry.Origin) -> Bool {
             switch self {
             case .all: true
-            case .app: origin == .lantern
-            case .system: origin == .osLog
+            case .app: origin == .lantern || origin == .timber
+            case .system: origin == .osLog || origin == .logcat
             case .output: origin == .standardOutput
             }
         }
+
+        func title(on platform: Platform?) -> String {
+            let isAndroid = platform == .android
+            return switch self {
+            case .all: "All"
+            case .app: isAndroid ? "Lantern.log & Timber" : "Lantern.log"
+            case .system: isAndroid ? "Logcat" : "os_log"
+            case .output: isAndroid ? "System.out" : "print"
+            }
+        }
+
         var id: Self { self }
     }
 
@@ -95,7 +108,7 @@ struct LogsView: View {
             }
             Divider().frame(height: 16).padding(.horizontal, 4)
             Picker("Source", selection: $source) {
-                ForEach(Source.allCases) { Text($0.rawValue).tag($0) }
+                ForEach(Source.allCases) { Text($0.title(on: session.info?.platform)).tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
