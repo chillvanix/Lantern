@@ -63,8 +63,11 @@ public actor MCPServer {
         switch message {
         case .request(let id, let method, let params):
             handle(id: id, method: method, params: params)
-        case .notification(let method, let params):
-            handleNotification(method, params: params)
+        case .notification:
+            if let cancelled = message.cancelledRequestID {
+                // MCP: a cancelled request gets no response; `finish` drops it.
+                running[cancelled]?.cancel()
+            }
         case .response:
             break // This server never sends requests, so there is nothing to match.
         }
@@ -93,12 +96,6 @@ public actor MCPServer {
         default:
             send(JSONRPC.response(id: id, error: .methodNotFound(method)))
         }
-    }
-
-    private func handleNotification(_ method: String, params: JSONValue?) {
-        guard method == "notifications/cancelled", let id = JSONRPC.RequestID(params?["requestId"]) else { return }
-        // MCP: a cancelled request gets no response; `finish` drops it.
-        running[id]?.cancel()
     }
 
     private func initializeResult(_ params: JSONValue?) -> JSONValue {

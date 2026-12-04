@@ -21,8 +21,8 @@ public actor MCPBridge {
     private let client: LineChannel
     private let offline: MCPServer
     private var app: LineChannel?
-    /// Requests relayed to the app and not answered yet.
-    private var awaitingApp: Set<JSONRPC.RequestID> = []
+    /// Requests relayed to the app that the client still expects an answer to.
+    private var unanswered = UnansweredRequests()
 
     /// - Parameters:
     ///   - client: The MCP client's side, normally stdin and stdout.
@@ -51,9 +51,7 @@ public actor MCPBridge {
             await offline.receive(line)
             return
         }
-        if case .request(let id, _, _)? = try? JSONRPC.Incoming.parse(line) {
-            awaitingApp.insert(id)
-        }
+        unanswered.clientSent(line)
         app.send(line)
     }
 
@@ -67,9 +65,7 @@ public actor MCPBridge {
     private func relayFromApp(_ channel: LineChannel) async {
         do {
             for try await line in channel.lines {
-                if case .response(let id)? = try? JSONRPC.Incoming.parse(line) {
-                    awaitingApp.remove(id)
-                }
+                unanswered.appSent(line)
                 client.send(line)
             }
         } catch {
@@ -82,9 +78,37 @@ public actor MCPBridge {
         guard app === channel else { return }
         app = nil
         let error = JSONRPC.ErrorObject.internalError("Lantern quit before answering. Open Lantern.app again and retry.")
-        for id in awaitingApp {
+        for id in unanswered.removeAll() {
             client.send(JSONRPC.response(id: id, error: error))
         }
-        awaitingApp = []
+    }
+}
+
+/// The requests a relay owes its client an answer for, read off the lines going each way.
+struct UnansweredRequests {
+    private(set) var ids: Set<JSONRPC.RequestID> = []
+
+    /// A line from the client: a request now awaits its answer, and a cancellation means
+    /// the request it names won't get one (MCP), so the relay mustn't invent one later.
+    mutating func clientSent(_ line: Data) {
+        guard let message = try? JSONRPC.Incoming.parse(line) else { return }
+        if case .request(let id, _, _) = message {
+            ids.insert(id)
+        } else if let cancelled = message.cancelledRequestID {
+            ids.remove(cancelled)
+        }
+    }
+
+    /// A line from the server: a response settles its request.
+    mutating func appSent(_ line: Data) {
+        if case .response(let id)? = try? JSONRPC.Incoming.parse(line) {
+            ids.remove(id)
+        }
+    }
+
+    /// Every request still owed an answer, forgetting them.
+    mutating func removeAll() -> Set<JSONRPC.RequestID> {
+        defer { ids = [] }
+        return ids
     }
 }

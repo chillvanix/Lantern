@@ -60,6 +60,12 @@ public enum JSONRPC {
             }
             throw Failure(id: id, error: .invalidRequest("A message needs a \"method\", or a \"result\" or \"error\"."))
         }
+
+        /// The request an MCP `notifications/cancelled` names, which will get no response.
+        public var cancelledRequestID: RequestID? {
+            guard case .notification("notifications/cancelled", let params) = self else { return nil }
+            return RequestID(params?["requestId"])
+        }
     }
 
     /// A message that couldn't be handled, with the id to answer it under (if any).

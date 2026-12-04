@@ -58,4 +58,20 @@ struct FramingTests {
         }
         #expect(throws: JSONRPC.Failure.self) { try JSONRPC.Incoming.parse(Data(#"{"jsonrpc":"2.0","id":1}"#.utf8)) }
     }
+
+    /// The bridge answers what the app never did when it quits; a request the client
+    /// cancelled must not be among them.
+    @Test func theBridgeForgetsCancelledAndAnsweredRequests() {
+        var unanswered = UnansweredRequests()
+        unanswered.clientSent(Data(#"{"jsonrpc":"2.0","id":1,"method":"tools/call"}"#.utf8))
+        unanswered.clientSent(Data(#"{"jsonrpc":"2.0","id":"two","method":"tools/call"}"#.utf8))
+        unanswered.clientSent(Data(#"{"jsonrpc":"2.0","id":3,"method":"tools/call"}"#.utf8))
+        unanswered.clientSent(Data(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.utf8))
+
+        unanswered.appSent(Data(#"{"jsonrpc":"2.0","id":1,"result":{}}"#.utf8))
+        unanswered.clientSent(Data(#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"two"}}"#.utf8))
+
+        #expect(unanswered.removeAll() == [.number(3)])
+        #expect(unanswered.ids.isEmpty)
+    }
 }
