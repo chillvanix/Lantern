@@ -29,5 +29,6 @@ include(":protocol")
 // Frames over blocking streams, with coroutines. JVM, so it serves an Android socket and a
 // desktop TCP socket alike.
 include(":transport")
-// The Android SDK.
+// The Android SDK, and its no-op twin for release builds.
 include(":lantern")
+include(":lantern-no-op")
