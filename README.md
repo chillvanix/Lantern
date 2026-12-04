@@ -230,6 +230,7 @@ The repository is a Swift package plus two apps:
 |---|---|
 | `Sources/LanternKit` | Wire protocol and transport, shared by both sides: `Envelope`, typed `Channel`s, `PlistValue`, `WireConnection` / `WireListener` on Network.framework, a usbmuxd client. Internal: the SDK depends on it, and the Mac app compiles the same sources as its own framework target, so both sides always speak the same protocol. |
 | `Sources/Lantern` | The SDK: runtime, plugins, `URLProtocol` interception, log capture. |
+| `Sources/LanternHost` | The Mac app's model below the UI: requests that wait for the app's answer (`AppConnection`, `ReplyRouter`) and the response mock store with its checks. Shared by the window and the MCP tools; a package target so `swift test` covers it. |
 | `Sources/LanternMCP` | The MCP server: JSON-RPC, the tool catalog over a narrow `LanternInspector` seam, the Unix-socket transport, and the `lantern-mcp` bridge (`Sources/lantern-mcp`). Built into the Mac app like LanternKit; no product, so app developers never see it. |
 | `Inject` | `libLanternInject.dylib`: the SDK's sources (symlinked) built for the Simulator under other module names, plus a constructor that starts it. `Scripts/build-inject.sh` builds it; the Mac app carries it gzipped in `Resources` (an iOS binary as nested code fails Gatekeeper) and unpacks it to Application Support. |
 | `Apps/Mac` | The Mac app (SwiftUI, Observation). |

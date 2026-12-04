@@ -46,7 +46,7 @@ handles it."*
 |---|---|
 | Lantern isn't open | The agent can still connect and list the tools; each call answers *"Lantern isn't running. Open Lantern.app…"*. The next call after you open it works. |
 | Lantern quits mid-call | The call gets an error instead of hanging. |
-| Several copies of Lantern | The first one serves; the others keep working without MCP. |
+| Several copies of Lantern | The first one serves; the others keep working without MCP, and their Help menu says why agents can't connect to them. |
 | A custom socket path | Set `LANTERN_MCP_SOCKET` for both the app and the bridge (tests use this). |
 
 Actions run **without a confirmation dialog** in Lantern. The window shows their effects as they
@@ -69,7 +69,9 @@ flowchart LR
   `InspectedSession`, which the Mac app's `Workspace` and `Session` implement: the objects the window
   uses. A tool only translates arguments into a call on them and the answer into JSON; filtering
   (`TransactionQuery`, `LogQuery`), mock validation, push validation and every request to the app
-  are the model's, shared with the window.
+  are the model's, shared with the window. The parts of that model below the UI (requests that
+  wait for the app's answer, the mock rule store) are the `LanternHost` package target, so
+  `swift test` covers them against an in-memory app.
 - **No network port.** A TCP port on `127.0.0.1` can be reached by every local process and by any
   web page in a browser (DNS rebinding, `fetch` to localhost). The socket is a file only this user
   can open (mode `0600`), and the app also checks each connection's user id.
@@ -117,6 +119,8 @@ emulator; the `simulator_*` tools cover both.
   ```
 
   `encoding` is `utf8` when the bytes are text, else `base64`; `size` is the whole thing's size.
+  `returned_bytes` counts the bytes `content` holds: when a cut text ends inside a multi-byte
+  character, that partial character is left out and not counted.
   Log messages over 4000 characters end in `… [truncated: N more characters]`. A result over 1 MB
   is refused with a message asking for less.
 
@@ -237,6 +241,10 @@ All keys (at most 500): `{ "suite": null, "total_keys": 18, "truncated": false, 
 | `suite` | string | |
 
 Returns the key and value once the app reports it stored: `{ "suite": null, "key": …, "value": {…} }`.
+The app's report confirms the write when it holds the same value at the wire's resolution: dates
+travel in milliseconds, so a date is compared to the millisecond, and a value read with
+`defaults_get` can be written back as it is. Writing the value the key already holds changes
+nothing and returns at once.
 
 #### `defaults_remove`
 
@@ -347,6 +355,8 @@ saying why.
 #### `mocks_set_enabled`
 
 `enabled` (required), and `rule_ids` or `all_rules: true`. `{ "app_id": …, "rules": [ … ] }`.
+All or nothing: if one of the rules fails validation (one saved by an older Lantern, say), the
+error names it and no rule is changed.
 
 ### Logs
 
