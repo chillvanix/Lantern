@@ -1,0 +1,6 @@
+{
+  "remove" : {
+    "key" : "theme",
+    "suite" : "datastore/settings"
+  }
+}

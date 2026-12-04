@@ -1,0 +1,26 @@
+{
+  "status" : {
+    "_0" : {
+      "alertsEnabled" : true,
+      "authorization" : "authorized",
+      "badgesEnabled" : true,
+      "delivered" : [
+        {
+          "body" : "Flat White ×2 is waiting at the counter.",
+          "categoryIdentifier" : "status",
+          "channelID" : "orders",
+          "date" : 1796377257000,
+          "id" : "orders:51",
+          "isRemote" : true,
+          "subtitle" : "Brew · Podil",
+          "threadIdentifier" : "orders",
+          "title" : "Your order is ready",
+          "userInfoJSON" : "{\"orderId\":\"ord_51k2m\"}"
+        }
+      ],
+      "isRegisteredForRemoteNotifications" : true,
+      "notificationPermission" : "granted",
+      "soundsEnabled" : true
+    }
+  }
+}

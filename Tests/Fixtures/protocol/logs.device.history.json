@@ -1,0 +1,53 @@
+{
+  "history" : {
+    "_0" : [
+      {
+        "category" : "Checkout",
+        "date" : 1796377260010,
+        "id" : "B0000000-0000-4000-8000-000000000001",
+        "level" : 1,
+        "location" : "CheckoutModel.swift:87",
+        "message" : "Order placed",
+        "origin" : "lantern",
+        "subsystem" : "coffee.brew"
+      },
+      {
+        "category" : "Cache",
+        "date" : 1796377260020,
+        "id" : "B0000000-0000-4000-8000-000000000002",
+        "level" : 0,
+        "message" : "Hit for menu-v2",
+        "origin" : "osLog",
+        "subsystem" : "coffee.brew"
+      },
+      {
+        "category" : "",
+        "date" : 1796377260030,
+        "id" : "B0000000-0000-4000-8000-000000000003",
+        "level" : 2,
+        "message" : "Loaded 12 drinks\n  first: Flat White\n  last: Mocha",
+        "origin" : "standardOutput",
+        "subsystem" : ""
+      },
+      {
+        "category" : "OkHttp",
+        "date" : 1796377260040,
+        "id" : "B0000000-0000-4000-8000-000000000004",
+        "level" : 3,
+        "message" : "Slow response: 2,431 ms",
+        "origin" : "logcat",
+        "subsystem" : "coffee.brew.android"
+      },
+      {
+        "category" : "CheckoutViewModel",
+        "date" : 1796377260050,
+        "id" : "B0000000-0000-4000-8000-000000000005",
+        "level" : 4,
+        "location" : "CheckoutViewModel.kt:112",
+        "message" : "Payment failed\njava.io.IOException: timeout\n\tat okhttp3.RealCall.execute(RealCall.kt:154)",
+        "origin" : "timber",
+        "subsystem" : "coffee.brew.android"
+      }
+    ]
+  }
+}

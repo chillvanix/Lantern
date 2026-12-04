@@ -1,0 +1,15 @@
+{
+  "status" : {
+    "_0" : {
+      "alertsEnabled" : false,
+      "authorization" : "notDetermined",
+      "badgesEnabled" : false,
+      "delivered" : [
+
+      ],
+      "isRegisteredForRemoteNotifications" : false,
+      "notificationPermission" : "notGranted",
+      "soundsEnabled" : false
+    }
+  }
+}

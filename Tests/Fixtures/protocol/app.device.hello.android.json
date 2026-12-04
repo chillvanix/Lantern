@@ -1,0 +1,35 @@
+{
+  "hello" : {
+    "_0" : {
+      "appName" : "Brew",
+      "appVersion" : "2.4.0",
+      "buildNumber" : "20400",
+      "bundleID" : "coffee.brew.android",
+      "capabilities" : [
+        "network.mocks",
+        "push.deliver"
+      ],
+      "deviceModel" : "sdk_gphone64_arm64",
+      "deviceName" : "Pixel 9 Pro",
+      "icon" : "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+      "isSimulator" : true,
+      "launchDate" : 1796377261250,
+      "locale" : "en_US",
+      "platform" : "android",
+      "plugins" : [
+        "defaults",
+        "network",
+        "logs",
+        "files",
+        "push"
+      ],
+      "protocolVersion" : 3,
+      "sandboxPath" : "/data/user/0/coffee.brew.android",
+      "sdkVersion" : "0.5.0",
+      "sessionID" : "0B1D4C6E-8F4A-4D31-9E2C-5A1B77C2F4A9",
+      "systemName" : "Android",
+      "systemVersion" : "16 (API 36)",
+      "timeZone" : "America/New_York"
+    }
+  }
+}

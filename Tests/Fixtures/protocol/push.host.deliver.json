@@ -1,0 +1,8 @@
+{
+  "deliver" : {
+    "_0" : {
+      "id" : "C0000000-0000-4000-8000-000000000001",
+      "payloadJSON" : "{\n  \"notification\": { \"title\": \"Your order is ready\", \"body\": \"Flat White ×2 — до стійки ☕️\" },\n  \"data\": { \"orderId\": \"ord_51k2m\", \"deeplink\": \"brew://orders/ord_51k2m\" },\n  \"android\": { \"priority\": \"high\", \"notification\": { \"channel_id\": \"orders\" } }\n}"
+    }
+  }
+}

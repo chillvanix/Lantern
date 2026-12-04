@@ -1,0 +1,9 @@
+{
+  "set" : {
+    "key" : "greeting",
+    "value" : {
+      "type" : "string",
+      "value" : "Привіт 👋🏽 مرحبا 你好 — \"quoted\" \\ back/slash\ttab\nnew line"
+    }
+  }
+}

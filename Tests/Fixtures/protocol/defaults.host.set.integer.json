@@ -1,0 +1,9 @@
+{
+  "set" : {
+    "key" : "launchCount",
+    "value" : {
+      "type" : "integer",
+      "value" : -2147483648
+    }
+  }
+}

@@ -1,0 +1,65 @@
+{
+  "set" : {
+    "key" : "cart",
+    "value" : {
+      "type" : "dictionary",
+      "value" : {
+        "coupon" : {
+          "type" : "dictionary",
+          "value" : {
+
+          }
+        },
+        "items" : {
+          "type" : "array",
+          "value" : [
+            {
+              "type" : "dictionary",
+              "value" : {
+                "name" : {
+                  "type" : "string",
+                  "value" : "Flat White"
+                },
+                "price" : {
+                  "type" : "double",
+                  "value" : 3.8
+                },
+                "quantity" : {
+                  "type" : "integer",
+                  "value" : 2
+                }
+              }
+            },
+            {
+              "type" : "dictionary",
+              "value" : {
+                "extras" : {
+                  "type" : "array",
+                  "value" : [
+
+                  ]
+                },
+                "name" : {
+                  "type" : "string",
+                  "value" : "Croissant ü"
+                },
+                "price" : {
+                  "type" : "double",
+                  "value" : 2.5
+                },
+                "quantity" : {
+                  "type" : "integer",
+                  "value" : 1
+                }
+              }
+            }
+          ]
+        },
+        "updated" : {
+          "type" : "date",
+          "value" : 1796377255000
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "fetch" : {
+    "suite" : "datastore/settings"
+  }
+}
