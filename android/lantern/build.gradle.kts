@@ -1,0 +1,53 @@
+//
+//  Lantern — https://github.com/chillvanix/Lantern
+//  Copyright © 2026 Ivan Basai. Licensed under the MIT License.
+//
+
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+// The Android SDK. Apps add it as a debug dependency and :lantern-no-op for release builds;
+// it also refuses to start in an app that isn't debuggable (BuildGuard).
+plugins {
+    alias(libs.plugins.android.library)
+}
+
+android {
+    namespace = "dev.lantern.android"
+    compileSdk = libs.versions.android.compileSdk.get().toInt()
+
+    defaultConfig {
+        minSdk = libs.versions.android.minSdk.get().toInt()
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "SDK_VERSION", "\"${providers.gradleProperty("lantern.sdkVersion").get()}\"")
+    }
+
+    buildFeatures {
+        buildConfig = true
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    testOptions {
+        // android.util.Log in code under JVM tests returns 0 instead of throwing.
+        unitTests.isReturnDefaultValues = true
+    }
+}
+
+kotlin {
+    explicitApi()
+    compilerOptions { jvmTarget = JvmTarget.JVM_17 }
+}
+
+dependencies {
+    implementation(projects.transport)
+    implementation(libs.androidx.startup)
+
+    testImplementation(libs.kotlin.test.junit)
+
+    androidTestImplementation(libs.kotlin.test.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.junit)
+}
