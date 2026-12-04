@@ -61,4 +61,7 @@ dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.material3)
     implementation(libs.kotlinx.coroutines.android)
+    // The HTTP clients the network inspector records, next to the platform's HttpURLConnection.
+    implementation(libs.okhttp)
+    implementation(libs.ktor.client.okhttp)
 }

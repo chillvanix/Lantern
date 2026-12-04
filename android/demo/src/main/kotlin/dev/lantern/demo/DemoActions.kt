@@ -100,6 +100,8 @@ class DemoActions(private val context: Context, private val api: DemoApi = DemoA
 
     suspend fun burst(): String = api.burst()
 
+    suspend fun todo(stack: HttpStack): String = api.todo(stack)
+
     // MARK: - Logs
 
     fun logInfo(name: String): String {

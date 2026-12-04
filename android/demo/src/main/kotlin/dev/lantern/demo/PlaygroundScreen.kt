@@ -91,6 +91,9 @@ fun PlaygroundScreen(actions: DemoActions, isLanternRunning: Boolean) {
                 ActionButton("Server error (500)") { perform(actions::serverError) }
                 ActionButton("Burst of 8 requests") { perform(actions::burst) }
             }
+            section("HTTP clients", "One request per client Lantern records. Mock a todo's URL from the host to see which answered.") {
+                for (stack in HttpStack.entries) ActionButton(stack.title) { perform { actions.todo(stack) } }
+            }
             section("Logs", "Logcat, System.out and Log.wtf, each with its own level.") {
                 ActionButton("Log.i") { lastResult = actions.logInfo(actions.preferences.getString("name", "Olena")!!) }
                 ActionButton("Log.e with a stack trace") { lastResult = actions.logError() }
