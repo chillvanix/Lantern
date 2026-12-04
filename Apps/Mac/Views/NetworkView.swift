@@ -4,6 +4,7 @@
 //
 
 import AppKit
+import LanternHost
 import LanternKit
 import SwiftUI
 import UniformTypeIdentifiers

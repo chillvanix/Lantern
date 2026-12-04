@@ -24,6 +24,10 @@ let package = Package(
         // app compiles the same sources as its own framework target (Apps/project.yml).
         .target(name: "LanternKit"),
         .target(name: "Lantern", dependencies: ["LanternKit"]),
+        // The Mac app's model below the UI: requests that wait for the app's answer, and the
+        // response mock rules. A package target, built into the app like LanternKit, so that
+        // `swift test` covers what the window and the MCP tools both rely on.
+        .target(name: "LanternHost", dependencies: ["LanternKit"]),
         // The Mac app's MCP server and the `lantern-mcp` bridge it ships (Apps/project.yml
         // builds both from these sources). No products: app developers adding the SDK never
         // see or build them.
@@ -31,8 +35,10 @@ let package = Package(
         .executableTarget(name: "lantern-mcp", dependencies: ["LanternMCP"]),
         .testTarget(name: "LanternKitTests", dependencies: ["LanternKit"]),
         .testTarget(name: "LanternTests", dependencies: ["Lantern", "LanternKit"]),
+        .testTarget(name: "LanternHostTests", dependencies: ["LanternHost", "LanternKit"]),
         // Depends on the bridge so `swift test` builds it: the end-to-end test runs the binary.
-        .testTarget(name: "LanternMCPTests", dependencies: ["LanternMCP", "LanternKit", "lantern-mcp"]),
+        // LanternHost gives the fake inspector the real mock store, checks and all.
+        .testTarget(name: "LanternMCPTests", dependencies: ["LanternMCP", "LanternHost", "LanternKit", "lantern-mcp"]),
     ],
     swiftLanguageModes: [.v6]
 )

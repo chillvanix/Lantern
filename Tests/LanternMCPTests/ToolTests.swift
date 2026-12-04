@@ -178,14 +178,17 @@ struct ToolTests {
         #expect(!added.isError, "\(added.text)")
         #expect(added["app_id"] == "coffee.brew", "the connected app's id is used when none is given")
         let ruleID = try #require(added["rule"]?["rule_id"]?.string)
-        let stored = try #require(inspector.rules["coffee.brew"]?.first)
+        let stored = try #require(inspector.mocks.rules(for: "coffee.brew").first)
         #expect(stored.method == "GET" && stored.statusCode == 503 && stored.delay == 1.5)
-        #expect(stored.headers == [HTTPHeader(name: "Retry-After", value: "5")])
+        #expect(
+            stored.headers == [HTTPHeader(name: "Retry-After", value: "5"), HTTPHeader(name: "Content-Type", value: "application/json")],
+            "normalised by the host's store: a JSON body gets its type"
+        )
 
         let updated = await harness.call("mocks_update", ["rule_id": .string(ruleID), "status": 200, "method": nil])
         #expect(updated["rule"]?["status"] == 200)
         #expect(updated["rule"]?["method"] == .null, "null means any method")
-        #expect(inspector.rules["coffee.brew"]?.first?.body == Data(#"{"error":"down"}"#.utf8), "fields not given stay")
+        #expect(inspector.mocks.rules(for: "coffee.brew").first?.body == Data(#"{"error":"down"}"#.utf8), "fields not given stay")
 
         let disabled = await harness.call("mocks_set_enabled", ["all_rules": true, "enabled": false])
         #expect(disabled["rules"]?.array.first?["enabled"] == false)
@@ -197,7 +200,7 @@ struct ToolTests {
         let removed = await harness.call("mocks_remove", ["rule_ids": [.string(ruleID), .string(stranger)]])
         #expect(removed["removed"] == [.string(ruleID)])
         #expect(removed["not_found"] == [.string(stranger)])
-        #expect(inspector.rules["coffee.brew"]?.isEmpty == true)
+        #expect(inspector.mocks.rules(for: "coffee.brew").isEmpty)
     }
 
     @Test func mockValidationIsTheHosts() async {
@@ -205,6 +208,19 @@ struct ToolTests {
         #expect(reply.isError && reply.text == "The URL pattern is empty.")
         let both = await harness.call("mocks_add", ["url_pattern": "*", "body": "a", "body_base64": "YQ=="])
         #expect(both.isError && both.text.contains("either body or body_base64"))
+    }
+
+    /// A rule saved before validation existed must not leave the list half changed.
+    @Test func setEnabledChangesAllRulesOrNone() async {
+        let valid = MockRule(isEnabled: true, urlPattern: "https://api.test/a")
+        let invalid = MockRule(isEnabled: true, urlPattern: "https://api.test/b", statusCode: 42)
+        inspector.mocks.save(valid, for: "coffee.brew")
+        inspector.mocks.save(invalid, for: "coffee.brew")
+
+        let reply = await harness.call("mocks_set_enabled", ["all_rules": true, "enabled": false])
+
+        #expect(reply.isError && reply.text.contains(invalid.id.uuidString) && reply.text.contains("No rule was changed"))
+        #expect(inspector.mocks.rules(for: "coffee.brew").allSatisfy { $0.isEnabled })
     }
 
     // MARK: Logs

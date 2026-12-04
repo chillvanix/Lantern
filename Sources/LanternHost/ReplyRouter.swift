@@ -13,15 +13,18 @@ import LanternKit
 /// MCP server reading a folder, say) registers what that answer looks like, and the router
 /// hands it the first device message that fits.
 @MainActor
-final class ReplyRouter {
+public final class ReplyRouter {
     /// Whether the answer also reaches the session's stores, i.e. the window.
-    enum Delivery {
+    public enum Delivery: Sendable {
         /// The answer is state the window shows too (a defaults snapshot, push status).
         case shared
         /// The answer is for the caller only: a folder listing must not move the window's
         /// file browser, and an error about a file the user never opened must not show an alert.
         case exclusive
     }
+
+    /// No answer arrived in time.
+    public struct Timeout: Error {}
 
     private struct Waiter {
         let plugin: PluginID
@@ -33,15 +36,18 @@ final class ReplyRouter {
         let timer: Task<Void, Never>
     }
 
-    /// No answer arrived in time.
-    struct Timeout: Error {}
-
     private var waiters: [UUID: Waiter] = [:]
+
+    public init() {}
+
+    /// How many requests are waiting; for tests and diagnostics.
+    public var pendingCount: Int { waiters.count }
 
     /// Runs `send`, then waits for the first device message on `channel` for which `answer`
     /// returns a value (or throws, which fails the request with that error). Throws
-    /// ``Timeout`` when none arrives within `timeout`.
-    func expect<C: Channel, Reply: Sendable>(
+    /// ``Timeout`` when none arrives within `timeout`, and `CancellationError` when the
+    /// calling task is cancelled first.
+    public func expect<C: Channel, Reply: Sendable>(
         _ channel: C.Type,
         delivery: Delivery,
         within timeout: Duration,
@@ -84,7 +90,7 @@ final class ReplyRouter {
 
     /// Offers a device message to every waiter on its plugin. Returns `true` when an
     /// ``Delivery/exclusive`` waiter took it, so the stores must not see it.
-    func deliver(_ envelope: Envelope) -> Bool {
+    public func deliver(_ envelope: Envelope) -> Bool {
         var isClaimed = false
         for (id, waiter) in waiters where waiter.plugin == envelope.plugin && waiter.offer(envelope) {
             waiters[id] = nil
@@ -95,7 +101,7 @@ final class ReplyRouter {
     }
 
     /// Fails every request still waiting, e.g. because the app disconnected.
-    func failAll(with error: any Error) {
+    public func failAll(with error: any Error) {
         for id in waiters.keys {
             fail(id, with: error)
         }

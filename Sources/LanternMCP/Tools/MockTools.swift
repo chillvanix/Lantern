@@ -61,7 +61,7 @@ enum MockTools {
         let app = try call.appID()
         var draft = MockRule(urlPattern: "")
         try apply(call.arguments, to: &draft)
-        return ["app_id": .string(app), "rule": rule(try call.inspector.saveMockRule(draft, forApp: app))]
+        return ["app_id": .string(app), "rule": rule(try save(draft, forApp: app, in: call))]
     }
 
     static let update = Tool(
@@ -79,7 +79,7 @@ enum MockTools {
         let app = try call.appID()
         var draft = try find(try call.arguments.requiredUUID("rule_id"), in: call.inspector.mockRules(forApp: app), app: app)
         try apply(call.arguments, to: &draft)
-        return ["app_id": .string(app), "rule": rule(try call.inspector.saveMockRule(draft, forApp: app))]
+        return ["app_id": .string(app), "rule": rule(try save(draft, forApp: app, in: call))]
     }
 
     static let remove = Tool(
@@ -129,15 +129,24 @@ enum MockTools {
             }
             targets = try ids.map { try find($0, in: rules, app: app) }
         }
-        var saved: [JSONValue] = []
-        for var target in targets {
-            target.isEnabled = isEnabled
-            saved.append(rule(try call.inspector.saveMockRule(target, forApp: app)))
+        let changed = targets.map { target in
+            var changed = target
+            changed.isEnabled = isEnabled
+            return changed
         }
-        return ["app_id": .string(app), "rules": .array(saved)]
+        let saved = try call.inspector.saveMockRules(changed, forApp: app)
+        return ["app_id": .string(app), "rules": .array(saved.map(rule))]
     }
 
     // MARK: - Helpers
+
+    /// Saves one rule through the host's checks; returns it as stored.
+    @MainActor private static func save(_ draft: MockRule, forApp app: String, in call: ToolCall) throws -> MockRule {
+        guard let saved = try call.inspector.saveMockRules([draft], forApp: app).first else {
+            throw ToolError("Lantern didn't save the rule.")
+        }
+        return saved
+    }
 
     private static func find(_ id: UUID, in rules: [MockRule], app: String) throws -> MockRule {
         guard let rule = rules.first(where: { $0.id == id }) else {

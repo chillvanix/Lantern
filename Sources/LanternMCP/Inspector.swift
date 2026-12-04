@@ -19,9 +19,10 @@ public protocol LanternInspector: AnyObject, Sendable {
 
     /// An app's response mock rules, in the order they're tried.
     func mockRules(forApp appID: String) -> [MockRule]
-    /// Validates and saves a rule: adds it, or replaces the rule with the same id in place.
-    /// Returns the rule as stored (normalised the way the editor does).
-    func saveMockRule(_ rule: MockRule, forApp appID: String) throws -> MockRule
+    /// Validates and saves rules: each is added, or replaces the rule with the same id in
+    /// place. All or nothing: if one is invalid, none is saved. Returns the rules as stored
+    /// (normalised the way the editor does), in the order given.
+    func saveMockRules(_ rules: [MockRule], forApp appID: String) throws -> [MockRule]
     func deleteMockRules(_ ids: Set<UUID>, forApp appID: String)
 
     /// Running Simulators (or emulators) and the apps installed on them.

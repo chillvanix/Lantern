@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import LanternHost
 import LanternKit
 import Network
 import Observation

@@ -4,15 +4,16 @@
 //
 
 import Foundation
+import LanternHost
 import LanternKit
 import LanternMCP
 
-/// An in-memory Lantern host: sessions with recorded data, and a mock store. It answers like
-/// the Mac app's model does, without an app on the other end.
+/// An in-memory Lantern host: sessions with recorded data, and the Mac app's own mock store
+/// (kept in memory). It answers like the Mac app's model does, without an app on the other end.
 @MainActor
 final class FakeInspector: LanternInspector {
     var sessions: [FakeSession]
-    var rules: [String: [MockRule]] = [:]
+    let mocks = MockStore(fileURL: nil)
     var devices: [VirtualDevice] = []
     private(set) var relaunched: [(appID: String, deviceID: String)] = []
 
@@ -23,24 +24,15 @@ final class FakeInspector: LanternInspector {
     var inspectedSessions: [any InspectedSession] { sessions }
 
     func mockRules(forApp appID: String) -> [MockRule] {
-        rules[appID] ?? []
+        mocks.rules(for: appID)
     }
 
-    /// Checks like the Mac app's `MockStore.saveChecked`, reduced to what tests need.
-    func saveMockRule(_ rule: MockRule, forApp appID: String) throws -> MockRule {
-        guard !rule.urlPattern.isEmpty else { throw FakeError("The URL pattern is empty.") }
-        var list = rules[appID] ?? []
-        if let index = list.firstIndex(where: { $0.id == rule.id }) {
-            list[index] = rule
-        } else {
-            list.append(rule)
-        }
-        rules[appID] = list
-        return rule
+    func saveMockRules(_ rules: [MockRule], forApp appID: String) throws -> [MockRule] {
+        try mocks.saveChecked(rules, for: appID)
     }
 
     func deleteMockRules(_ ids: Set<UUID>, forApp appID: String) {
-        rules[appID]?.removeAll { ids.contains($0.id) }
+        mocks.delete(ids, for: appID)
     }
 
     func virtualDevices() async throws -> [VirtualDevice] {

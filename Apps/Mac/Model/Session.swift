@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import LanternHost
 import LanternKit
 import Observation
 
@@ -78,7 +79,7 @@ final class Session: Identifiable {
 
     @ObservationIgnored private var link: Link?
     @ObservationIgnored private var demoDevice: DemoDevice?
-    /// Requests waiting for the app's answer (see `Session+Requests.swift`).
+    /// Requests waiting for the app's answer (the `AppConnection` requests).
     @ObservationIgnored let replies = ReplyRouter()
 
     init(info: AppInfo) {
@@ -132,19 +133,10 @@ final class Session: Identifiable {
     /// Sends a message from the window; a failure is shown as an alert.
     func send<C: Channel>(_ channel: C.Type, _ message: C.HostMessage) {
         do {
-            deliver(try makeEnvelope(channel, message))
+            deliver(try Envelope(checked: channel, host: message))
         } catch {
             files.actionError = error.localizedDescription
         }
-    }
-
-    /// Encodes a host message, refusing one the app would drop the connection over.
-    func makeEnvelope<C: Channel>(_ channel: C.Type, _ message: C.HostMessage) throws -> Envelope {
-        let envelope = try Envelope(channel, host: message)
-        guard envelope.body.count < WireFrame.maximumHostMessageLength - 1_024 else {
-            throw SessionError.tooLarge(limit: WireFrame.maximumHostMessageLength)
-        }
-        return envelope
     }
 
     func deliver(_ envelope: Envelope) {
@@ -188,6 +180,21 @@ final class Session: Identifiable {
             }
         } catch {
             print("Lantern: could not decode \(envelope.plugin.rawValue) message: \(error)")
+        }
+    }
+}
+
+// MARK: - Requests
+
+/// Gives the session the requests that wait for the app's answer (`fetchDefaults`,
+/// `listDirectory`, …), which the MCP tools use.
+extension Session: AppConnection {
+    /// Deletes a file or folder. The answer is the caller's, but when the window is showing
+    /// the folder it was in, the window sees the item go too.
+    func removeFile(_ path: String) async throws {
+        let parent = try await removeItem(at: path)
+        if files.listing?.path == parent.path {
+            files.apply(.listing(parent))
         }
     }
 }

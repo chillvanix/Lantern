@@ -12,14 +12,14 @@ import Observation
 ///
 /// Stored in `~/Library/Application Support/Lantern/mocks.json`.
 @MainActor @Observable
-final class MockStore {
-    private(set) var rulesByApp: [String: [MockRule]] = [:]
+public final class MockStore {
+    public private(set) var rulesByApp: [String: [MockRule]] = [:]
     /// The rules of one app changed; the workspace pushes them to its live sessions.
-    @ObservationIgnored var onChange: ((_ bundleID: String) -> Void)?
+    @ObservationIgnored public var onChange: ((_ bundleID: String) -> Void)?
     @ObservationIgnored private let fileURL: URL?
 
     /// - Parameter fileURL: `nil` keeps the rules in memory only (the demo, previews).
-    init(fileURL: URL? = URL.applicationSupportDirectory.appending(path: "Lantern/mocks.json")) {
+    public init(fileURL: URL? = URL.applicationSupportDirectory.appending(path: "Lantern/mocks.json")) {
         self.fileURL = fileURL
         if let fileURL, let data = try? Data(contentsOf: fileURL),
            let stored = try? JSONDecoder().decode([String: [MockRule]].self, from: data) {
@@ -27,43 +27,44 @@ final class MockStore {
         }
     }
 
-    func rules(for bundleID: String) -> [MockRule] {
+    public func rules(for bundleID: String) -> [MockRule] {
         rulesByApp[bundleID] ?? []
     }
 
-    /// Checks and normalises a rule the way the editor does, then saves it. For callers
-    /// without the editor's form (the MCP tools); returns the rule as stored.
+    /// Checks and normalises rules the way the editor does, then saves them. For callers
+    /// without the editor's form (the MCP tools); returns the rules as stored.
+    ///
+    /// All or nothing: every rule is checked before any is saved, so a rule that fails
+    /// (one saved by an older Lantern before these checks, say) leaves the list as it was.
     @discardableResult
-    func saveChecked(_ rule: MockRule, for bundleID: String) throws -> MockRule {
-        if let problem = rule.validationProblem { throw InvalidMockRule(reason: problem) }
-        let normalized = rule.normalized()
-        save(normalized, for: bundleID)
+    public func saveChecked(_ rules: [MockRule], for bundleID: String) throws -> [MockRule] {
+        for rule in rules {
+            if let problem = rule.validationProblem {
+                throw InvalidMockRule(reason: rules.count == 1 ? problem : "Rule \(rule.id.uuidString): \(problem) No rule was changed.")
+            }
+        }
+        let normalized = rules.map { $0.normalized() }
+        update(bundleID, Self.merging(normalized, into: self.rules(for: bundleID)))
         return normalized
     }
 
     /// Adds the rule, or replaces the one with the same ID where it stands.
-    func save(_ rule: MockRule, for bundleID: String) {
-        var rules = rules(for: bundleID)
-        if let index = rules.firstIndex(where: { $0.id == rule.id }) {
-            rules[index] = rule
-        } else {
-            rules.append(rule)
-        }
-        update(bundleID, rules)
+    public func save(_ rule: MockRule, for bundleID: String) {
+        update(bundleID, Self.merging([rule], into: rules(for: bundleID)))
     }
 
-    func setEnabled(_ isEnabled: Bool, rule id: MockRule.ID, for bundleID: String) {
+    public func setEnabled(_ isEnabled: Bool, rule id: MockRule.ID, for bundleID: String) {
         var rules = rules(for: bundleID)
         guard let index = rules.firstIndex(where: { $0.id == id }) else { return }
         rules[index].isEnabled = isEnabled
         update(bundleID, rules)
     }
 
-    func delete(_ ids: Set<MockRule.ID>, for bundleID: String) {
+    public func delete(_ ids: Set<MockRule.ID>, for bundleID: String) {
         update(bundleID, rules(for: bundleID).filter { !ids.contains($0.id) })
     }
 
-    func duplicate(_ id: MockRule.ID, for bundleID: String) {
+    public func duplicate(_ id: MockRule.ID, for bundleID: String) {
         var rules = rules(for: bundleID)
         guard let index = rules.firstIndex(where: { $0.id == id }) else { return }
         var copy = rules[index]
@@ -73,18 +74,35 @@ final class MockStore {
         update(bundleID, rules)
     }
 
-    func move(from source: IndexSet, to destination: Int, for bundleID: String) {
-        var rules = rules(for: bundleID)
-        rules.move(fromOffsets: source, toOffset: destination)
-        update(bundleID, rules)
+    /// Moves rules the way a SwiftUI list reorders: `destination` is an offset in the list
+    /// before the move (SwiftUI's `move(fromOffsets:toOffset:)`, which this module can't use).
+    public func move(from source: IndexSet, to destination: Int, for bundleID: String) {
+        let rules = rules(for: bundleID)
+        let moving = source.map { rules[$0] }
+        var remaining = rules.enumerated().filter { !source.contains($0.offset) }.map(\.element)
+        remaining.insert(contentsOf: moving, at: destination - source.count(in: 0..<destination))
+        update(bundleID, remaining)
     }
 
-    func setAllEnabled(_ isEnabled: Bool, for bundleID: String) {
+    public func setAllEnabled(_ isEnabled: Bool, for bundleID: String) {
         update(bundleID, rules(for: bundleID).map { rule in
             var rule = rule
             rule.isEnabled = isEnabled
             return rule
         })
+    }
+
+    /// `rules` with each of `changed` replacing the rule with its ID, or appended.
+    private static func merging(_ changed: [MockRule], into rules: [MockRule]) -> [MockRule] {
+        var merged = rules
+        for rule in changed {
+            if let index = merged.firstIndex(where: { $0.id == rule.id }) {
+                merged[index] = rule
+            } else {
+                merged.append(rule)
+            }
+        }
+        return merged
     }
 
     private func update(_ bundleID: String, _ rules: [MockRule]) {
@@ -106,20 +124,21 @@ final class MockStore {
     }
 }
 
-nonisolated struct InvalidMockRule: LocalizedError {
-    let reason: String
-    var errorDescription: String? { reason }
+/// A rule that can't be saved, with the reason in words for the editor and for tools.
+public struct InvalidMockRule: LocalizedError {
+    public let reason: String
+    public var errorDescription: String? { reason }
 }
 
 extension MockRule {
     /// What the list shows: the name, or the pattern when there is none.
-    var title: String { name.isEmpty ? urlPattern : name }
+    public var title: String { name.isEmpty ? urlPattern : name }
 
     /// Statuses a rule may answer with.
-    static let validStatusCodes = 100...599
+    public static let validStatusCodes = 100...599
 
     /// Why the rule can't be saved, in words for the editor and for tools; `nil` when it can.
-    var validationProblem: String? {
+    public var validationProblem: String? {
         if urlPattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "The URL pattern is empty." }
         if !Self.validStatusCodes.contains(statusCode) { return "Status must be 100–599." }
         if delay < 0 { return "The delay can't be negative." }
@@ -129,7 +148,7 @@ extension MockRule {
     /// The rule as it is saved: pattern and name trimmed, the method in capitals (as the
     /// editor's menu has it; matching ignores case), the delay within limits, and a JSON body
     /// without a type labelled as JSON (it would reach the app as octet-stream).
-    func normalized() -> MockRule {
+    public func normalized() -> MockRule {
         var rule = self
         rule.urlPattern = urlPattern.trimmingCharacters(in: .whitespacesAndNewlines)
         rule.name = name.trimmingCharacters(in: .whitespaces)
@@ -145,7 +164,7 @@ extension MockRule {
     /// A rule that answers like this recorded response did. The body arrives decoded, so
     /// encoding and length headers are dropped (the app computes the length), as are
     /// headers Lantern redacted and its own annotations.
-    init(recreating transaction: HTTPTransaction) {
+    public init(recreating transaction: HTTPTransaction) {
         let skipped: Set<String> = ["content-length", "content-encoding", "transfer-encoding", "connection", "x-lantern-final-url"]
         let headers = transaction.responseHeaders.filter {
             !skipped.contains($0.name.lowercased()) && $0.value != HTTPHeader.redactedValue

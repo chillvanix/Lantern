@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import LanternHost
 import LanternKit
 import LanternMCP
 
@@ -17,8 +18,8 @@ extension Workspace: LanternInspector {
         mocks.rules(for: appID)
     }
 
-    func saveMockRule(_ rule: MockRule, forApp appID: String) throws -> MockRule {
-        try mocks.saveChecked(rule, for: appID)
+    func saveMockRules(_ rules: [MockRule], forApp appID: String) throws -> [MockRule] {
+        try mocks.saveChecked(rules, for: appID)
     }
 
     func deleteMockRules(_ ids: Set<UUID>, forApp appID: String) {
