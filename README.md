@@ -40,6 +40,7 @@ Lantern has two parts:
 | **Push** | Send push notifications to a Simulator app without a backend: a payload editor with templates (alert, deep link, silent, actions, rich, time-sensitive, threads), size and `aps` validation, and the real delivery path via `simctl push` — banner, `willPresent`, `didReceive`, even launching a terminated app on tap. See what's in the app's Notification Center and its permission state. Physical devices (via APNs) are on the roadmap. |
 | **Files** | Browse the sandbox and App Group containers, preview JSON / images / property lists / text / hex, save files to your Mac, delete them. On a Simulator, reveal the container in Finder. |
 | **Overview** | App, device and connection at a glance, with counters that jump to the right tool. |
+| **Agents (MCP)** | An MCP server for Claude Code and other agents: everything above, readable and actionable through 25 tools. See [For AI agents](#for-ai-agents-mcp). |
 
 Sessions survive disconnects, so after a crash the logs and requests leading up to it stay readable. When you relaunch from Xcode, Lantern follows you to the new session.
 
@@ -174,6 +175,18 @@ A mock rule answers matching requests in place of the server, inside the app: th
 
 What a rule reaches is what Lantern intercepts: `URLSession.shared`, sessions passed to `Lantern.instrument(_:)`, and with `interceptsAllSessions` (on by default without the SDK) every session, Alamofire and Moya included. Requests reported through `LanternMonitor` / `Lantern.track(_:)` are only observed and can't be mocked. The demo's **Mock playground** makes the same request four ways (`URLSession.shared`, a custom session, Alamofire, Moya) to try this on.
 
+## For AI agents (MCP)
+
+Lantern is also an [MCP](https://modelcontextprotocol.io) server, so an agent can look inside the running app the way you do in the window: find the failing request and read its body, check a default, search the logs around a crash, mock a 503 and watch how the app copes, send a push, relaunch a Simulator app with Lantern inside.
+
+```bash
+claude mcp add lantern -- /Applications/Lantern.app/Contents/MacOS/lantern-mcp
+```
+
+(**Help › Copy MCP Setup Command for Claude Code** copies the line with your app's path.) Lantern must be open: `lantern-mcp` is a small bridge from the agent's stdio to the running app, over a Unix socket only your user can open; no network port is involved. Actions run without confirmation dialogs in Lantern, and the window shows their effects as they happen.
+
+[docs/mcp.md](docs/mcp.md) has the setup for other clients and the full tool catalog: names, arguments and result shapes, which every Lantern host implements identically.
+
 ## Security
 
 A debugging backdoor is still a backdoor, so Lantern is built to be safe to leave wired up.
@@ -185,6 +198,8 @@ A debugging backdoor is still a backdoor, so Lantern is built to be safe to leav
 **It won't ship.** `Lantern.start()` is a no-op in App Store builds, always. Release, TestFlight, Ad Hoc and Enterprise builds need an explicit `allowsReleaseBuilds: true` (for a staging target), and it never starts inside Xcode Previews or test hosts.
 
 **Nothing before a handshake.** After connecting, the host must say hello with its protocol version. Until it does, the app sends nothing and ignores every command; after 3 seconds it hangs up. A version mismatch gets an explicit `incompatible` reply, and the Mac shows which side to update.
+
+**Agents reach it only as you.** The MCP server listens on a Unix socket in `~/Library/Application Support/Lantern/` with mode `0600`, and checks each connection's user id; a web page or another user's process can't reach it, which a localhost port couldn't promise.
 
 **Mocks can't outlive the Mac.** Mock rules exist only in memory, per connected host, and are dropped the moment that host disconnects; the app never stores them. Statuses and delays are clamped to sane ranges.
 
@@ -215,6 +230,7 @@ The repository is a Swift package plus two apps:
 |---|---|
 | `Sources/LanternKit` | Wire protocol and transport, shared by both sides: `Envelope`, typed `Channel`s, `PlistValue`, `WireConnection` / `WireListener` on Network.framework, a usbmuxd client. Internal: the SDK depends on it, and the Mac app compiles the same sources as its own framework target, so both sides always speak the same protocol. |
 | `Sources/Lantern` | The SDK: runtime, plugins, `URLProtocol` interception, log capture. |
+| `Sources/LanternMCP` | The MCP server: JSON-RPC, the tool catalog over a narrow `LanternInspector` seam, the Unix-socket transport, and the `lantern-mcp` bridge (`Sources/lantern-mcp`). Built into the Mac app like LanternKit; no product, so app developers never see it. |
 | `Inject` | `libLanternInject.dylib`: the SDK's sources (symlinked) built for the Simulator under other module names, plus a constructor that starts it. `Scripts/build-inject.sh` builds it; the Mac app carries it gzipped in `Resources` (an iOS binary as nested code fails Gatekeeper) and unpacks it to Application Support. |
 | `Apps/Mac` | The Mac app (SwiftUI, Observation). |
 | `Apps/Demo` | *Brew*, a small iOS app that exercises every inspector. |
@@ -267,7 +283,7 @@ The repository is a Swift package plus two apps:
 ## Development
 
 ```bash
-swift test                       # framing, loopback isolation, usbmuxd, interception, plugins
+swift test                       # framing, loopback isolation, usbmuxd, interception, plugins, MCP
 cd Apps && xcodegen generate     # creates Lantern.xcodeproj (LanternMac, LanternDemo, LanternDemoNoSDK)
 open Lantern.xcodeproj
 ```
