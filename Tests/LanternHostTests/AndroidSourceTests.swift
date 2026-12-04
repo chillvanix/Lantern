@@ -172,6 +172,36 @@ struct AndroidSourceTests {
         #expect(fake.forwards.map(\.localPort) == [9_222])
     }
 
+    /// Quitting while adb is still making a forward: the cleanup has already run when adb
+    /// answers, so the connection removes its own forward instead of leaking it.
+    @Test func aForwardMadeWhileReleasingIsRemovedAtOnce() async throws {
+        let fake = FakeADB()
+        fake.attach("emulator-5554", .init(sockets: [brew]))
+        let runner = HeldForwards(fake)
+        let source = AndroidSource(locateADB: { runner.adb })
+        _ = await source.scan(skipping: [])
+
+        let opening = Task { try await source.connection(to: .adb(serial: "emulator-5554", socketName: brew)) }
+        await runner.untilHeld()
+        await source.releaseAll()
+        runner.letThrough()
+
+        await #expect(throws: DiscoveryError.released) { try await opening.value }
+        #expect(fake.forwards.isEmpty)
+        #expect(fake.forwardChanges.count == 2) // made, then removed
+    }
+
+    @Test func aReleasedSourceOpensNoMoreConnections() async {
+        let fake = FakeADB()
+        fake.attach("emulator-5554", .init(sockets: [brew]))
+        let source = source(fake)
+        await source.releaseAll()
+        await #expect(throws: DiscoveryError.released) {
+            try await source.connection(to: .adb(serial: "emulator-5554", socketName: brew))
+        }
+        #expect(fake.forwards.isEmpty)
+    }
+
     @Test func connectingToAnotherSourcesRouteIsRefused() async {
         let source = source(FakeADB())
         await #expect(throws: DiscoveryError.foreignRoute(.loopback(port: 47_210))) {

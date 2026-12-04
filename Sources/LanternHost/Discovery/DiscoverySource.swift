@@ -34,7 +34,9 @@ public protocol DiscoverySource: AnyObject, Sendable {
     func connectionDidClose(_ connection: WireConnection) async
 
     /// The host is quitting: undo whatever outlives it on its own (adb keeps a forward until
-    /// it is removed). Connections close with the host's process.
+    /// it is removed). Connections close with the host's process. Final: a source that
+    /// sets something up for its connections must not let a ``connection(to:)`` still in
+    /// flight leave anything behind afterwards.
     func releaseAll() async
 }
 

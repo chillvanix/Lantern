@@ -20,9 +20,12 @@ import Network
 /// earlier run (Lantern quit, or crashed, with an app connected) is removed when its app is
 /// gone, the first time the device is seen.
 ///
-/// An actor: scans and connection callbacks come from different tasks. Each method
-/// updates its bookkeeping before it awaits adb, so an interleaved call never sees a
-/// forward that is half made or half removed.
+/// An actor: scans, connections and their callbacks come from different tasks, and every
+/// `await adb` lets another call run in between. Two rules keep the records true anyway:
+/// a forward leaves ``forwards`` *before* the command that removes it, so no other call
+/// removes it twice; and a forward is only recorded once adb made it, after which
+/// ``connection(to:)`` checks whether the source was released in the meantime and, if
+/// so, removes that forward itself instead of leaving it behind.
 public actor AndroidSource: DiscoverySource {
     public nonisolated let kind = DiscoverySourceKind.android
 
@@ -43,6 +46,8 @@ public actor AndroidSource: DiscoverySource {
     private var forwards: [UUID: Forward] = [:]
     /// Devices online at the previous scan; one that newly appears is checked for stale forwards.
     private var knownSerials: Set<String> = []
+    /// Set by ``releaseAll()``: the host is quitting, so no new forward may outlive this call.
+    private var isReleased = false
 
     public init(locateADB: @escaping @Sendable () -> ADB?) {
         self.locateADB = locateADB
@@ -86,11 +91,18 @@ public actor AndroidSource: DiscoverySource {
 
     public func connection(to route: AppRoute) async throws -> WireConnection {
         guard case .adb(let serial, let socketName) = route else { throw DiscoveryError.foreignRoute(route) }
+        guard !isReleased else { throw DiscoveryError.released }
         guard let adb = locateADB() else { throw DiscoveryError.routeGone(route) }
         let port = try await adb.forward(to: socketName, on: serial)
-        guard let nwPort = NWEndpoint.Port(rawValue: port) else { throw DiscoveryError.routeGone(route) }
+        let forward = Forward(route: route, serial: serial, port: port)
+        // The host may have started quitting while adb worked: its cleanup already ran and
+        // doesn't know about this forward, so it is undone here.
+        guard !isReleased, let nwPort = NWEndpoint.Port(rawValue: port) else {
+            await remove([forward])
+            throw isReleased ? DiscoveryError.released : DiscoveryError.routeGone(route)
+        }
         let connection = WireConnection(to: .hostPort(host: .ipv4(.loopback), port: nwPort))
-        forwards[connection.id] = Forward(route: route, serial: serial, port: port)
+        forwards[connection.id] = forward
         return connection
     }
 
@@ -100,6 +112,7 @@ public actor AndroidSource: DiscoverySource {
     }
 
     public func releaseAll() async {
+        isReleased = true
         let all = Array(forwards.values)
         forwards = [:]
         await remove(all)

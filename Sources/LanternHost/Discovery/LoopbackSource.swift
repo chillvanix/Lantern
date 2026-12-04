@@ -38,4 +38,6 @@ public enum DiscoveryError: Error, Equatable {
     case foreignRoute(AppRoute)
     /// The route's device or app is gone since the scan that reported it.
     case routeGone(AppRoute)
+    /// The source was released (the host is quitting) and opens no more connections.
+    case released
 }
