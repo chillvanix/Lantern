@@ -45,12 +45,10 @@ class NetworkPluginTest {
     fun aHostGetsTheHistoryWhenItConnects() = runBlocking<Unit> {
         val id = recorder.begin("GET", "https://api.test/menu", emptyList())
         plugin.activate(hub)
-        drainUpdates()
 
         plugin.peerDidConnect(first)
 
-        val sent = nextNetworkMessage()
-        assertEquals(first, sent.to)
+        val sent = nextSent { it.to == first }
         assertEquals(listOf(id), assertIs<NetworkDeviceMessage.History>(sent.message).transactions.map { it.id })
     }
 
@@ -63,11 +61,10 @@ class NetworkPluginTest {
             recorder.finish(id, BodyCapture.of(ByteArray(bodySize), limit = bodySize).toHttpBody("image/png"))
         }
         plugin.activate(hub)
-        drainUpdates()
 
         plugin.peerDidConnect(first)
 
-        val chunks = List(2) { nextNetworkMessage().message }
+        val chunks = List(2) { nextSent { it.to == first }.message }
         assertEquals(2, assertIs<NetworkDeviceMessage.History>(chunks[0]).transactions.size)
         assertEquals(2, assertIs<NetworkDeviceMessage.Update>(chunks[1]).transactions.size)
     }
@@ -78,7 +75,7 @@ class NetworkPluginTest {
 
         val id = recorder.begin("POST", "https://api.test/orders", emptyList())
 
-        val sent = nextNetworkMessage()
+        val sent = hub.next()
         assertEquals(null, sent.to)
         assertEquals(listOf(id), assertIs<NetworkDeviceMessage.Update>(sent.message).transactions.map { it.id })
     }
@@ -87,11 +84,10 @@ class NetworkPluginTest {
     fun clearEmptiesTheRecordAndTellsEveryHost() = runBlocking<Unit> {
         recorder.begin("GET", "https://api.test/menu", emptyList())
         plugin.activate(hub)
-        drainUpdates()
 
         plugin.receive(NetworkChannel.encodeHost(NetworkHostMessage.Clear), from = first)
 
-        assertIs<NetworkDeviceMessage.Cleared>(nextNetworkMessage().message)
+        assertEquals(null, nextSent { it.message is NetworkDeviceMessage.Cleared }.to)
         assertTrue(recorder.transactions.history().isEmpty())
     }
 
@@ -134,10 +130,14 @@ class NetworkPluginTest {
         assertTrue(mocks.all.isEmpty())
     }
 
-    private suspend fun nextNetworkMessage(): RecordingHub.Sent = hub.next()
-
-    /** Lets the live stream send what was recorded before activation, so the next message is the test's. */
-    private suspend fun drainUpdates() {
-        while (hub.nextOrNull(200.milliseconds) != null) continue
+    /**
+     * The next message that [matches]. The live stream also sends what was recorded before
+     * the plugin activated, at a time of its own; those broadcasts are skipped.
+     */
+    private suspend fun nextSent(matches: (RecordingHub.Sent) -> Boolean): RecordingHub.Sent {
+        while (true) {
+            val sent = hub.next()
+            if (matches(sent)) return sent
+        }
     }
 }
