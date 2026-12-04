@@ -7,12 +7,19 @@ package dev.lantern.android.runtime
 
 import android.content.Context
 import android.os.Process
+import dev.lantern.android.defaults.AndroidPreferenceCatalog
+import dev.lantern.android.defaults.DataStoreRegistry
+import dev.lantern.android.defaults.DefaultsPlugin
 import dev.lantern.protocol.LanternService
 import kotlin.uuid.Uuid
 
 /** The composition root: a [LanternRuntime] wired to Android's socket, app description and plugins. */
 internal object AndroidRuntime {
-    fun create(context: Context): LanternRuntime {
+    /**
+     * @param dataStores the DataStores the app registered; they belong to the process and
+     *   outlive this runtime.
+     */
+    fun create(context: Context, dataStores: DataStoreRegistry): LanternRuntime {
         val socketName = LanternService.androidSocketName(context.packageName, Process.myPid())
         val policy = PeerPolicy(appUid = Process.myUid())
         return LanternRuntime(
@@ -20,7 +27,9 @@ internal object AndroidRuntime {
             describer = AndroidAppDescriber(context, sessionId = Uuid.random()),
             // The inspectors, in the order hosts list their tools. Each feature of
             // docs/protocol.md §7 (defaults, network, logs, files, push) adds its plugin here.
-            plugins = emptyList(),
+            plugins = listOf(
+                DefaultsPlugin(AndroidPreferenceCatalog(context, dataStores)),
+            ),
         )
     }
 }

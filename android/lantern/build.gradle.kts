@@ -44,10 +44,16 @@ kotlin {
 dependencies {
     implementation(projects.transport)
     implementation(libs.androidx.startup)
+    // Only for apps that hand Lantern their DataStore (Lantern.registerDataStore): the SDK
+    // never brings DataStore into an app, and reads DataStore files without it.
+    compileOnly(libs.androidx.datastore.preferences.core)
 
     testImplementation(libs.kotlin.test.junit)
+    // The real DataStore, to write files the SDK must read and to stand behind a registered instance.
+    testImplementation(libs.androidx.datastore.preferences.core)
 
     androidTestImplementation(libs.kotlin.test.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.junit)
+    androidTestImplementation(libs.androidx.datastore.preferences)
 }

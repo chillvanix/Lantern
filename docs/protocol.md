@@ -676,12 +676,18 @@ Writes (`set`):
 - An `integer` outside −2,147,483,648…2,147,483,647, a kind the store can't hold (`date`,
   `array`, `dictionary`; `double` or `data` in a `SharedPreferences` file) or a write that throws
   is answered with `failure` and changes nothing.
-- `SharedPreferences` writes use `apply()`; the change listener produces the snapshot.
+- `SharedPreferences` writes use `apply()`; the change listener produces the snapshot. A write
+  that changes nothing (the value was already there) is still confirmed by a snapshot.
 - DataStore allows a single instance per file per process, so the SDK never opens a file the app
-  may have open. The app registers its instances with the SDK; writes go through them, and the
-  snapshot follows from their `data` flow. A file without a registered instance is still listed
-  and read (by parsing it with DataStore's own serializer) but is read-only: a write is answered
-  with `failure` saying so.
+  may have open. The app registers its instances with the SDK
+  (`Lantern.registerDataStore(name, dataStore)`); writes go through them, and the snapshot
+  follows from their `data` flow. A file without a registered instance is still listed and read
+  — by decoding DataStore's protobuf file format (`PreferenceMap` of `preferences.proto`),
+  which existing apps' files pin down, rather than through DataStore's serializer, whose API
+  changed between releases — but is read-only: a write is answered with `failure` saying so.
+  Changes to such a file are noticed by watching its folder.
+- `availableSuites` also lists `datastore/<name>` for a registered instance whose file doesn't
+  exist yet.
 
 ### 10.3 Files
 
