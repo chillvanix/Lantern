@@ -3,10 +3,12 @@
 //  Copyright © 2026 Ivan Basai. Licensed under the MIT License.
 //
 
+import LanternKit
 import SwiftUI
 
 @main
 struct LanternApp: App {
+    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var workspace = Workspace()
 
     init() {
@@ -20,7 +22,10 @@ struct LanternApp: App {
             ContentView()
                 .environment(workspace)
                 .frame(minWidth: 1040, minHeight: 600)
-                .task { workspace.start() }
+                .task {
+                    delegate.workspace = workspace
+                    workspace.start()
+                }
         }
         .defaultSize(width: 1320, height: 820)
         .windowToolbarStyle(.unified)
@@ -32,6 +37,8 @@ struct LanternApp: App {
                     .keyboardShortcut("l", modifiers: [.command, .shift])
                 Button("Open Demo App") { workspace.openDemo() }
                     .keyboardShortcut("d", modifiers: [.command, .shift])
+                Button("Open Android Demo App") { workspace.openDemo(platform: .android) }
+                    .keyboardShortcut("d", modifiers: [.command, .shift, .option])
             }
             CommandMenu("Session") {
                 ForEach(Tool.allCases) { tool in
@@ -50,6 +57,10 @@ struct LanternApp: App {
                 Button("Remove Disconnected Sessions") { workspace.removeDisconnected() }
                     .disabled(workspace.recentSessions.isEmpty)
             }
+        }
+
+        Settings {
+            SettingsView()
         }
     }
 }

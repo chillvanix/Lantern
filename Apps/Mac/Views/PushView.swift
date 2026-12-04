@@ -4,13 +4,21 @@
 //
 
 import AppKit
+import LanternHost
 import LanternKit
 import SwiftUI
 
 struct PushView: View {
-    enum Panel: String, CaseIterable, Identifiable {
-        case sent = "Sent", delivered = "Notification Center"
+    enum Panel: CaseIterable, Identifiable {
+        case sent, delivered
         var id: Self { self }
+
+        func title(on platform: Platform) -> String {
+            switch self {
+            case .sent: "Sent"
+            case .delivered: platform == .android ? "Notification Shade" : "Notification Center"
+            }
+        }
     }
 
     let session: Session
@@ -34,11 +42,11 @@ struct PushView: View {
             .onAppear { session.refreshPushStatus() }
         } else {
             ContentUnavailableView {
-                Label("Simulator Only, for Now", systemImage: "bell.slash")
+                Label("Simulator and Android Only, for Now", systemImage: "bell.slash")
             } description: {
                 Text("""
-                    Lantern sends pushes to apps running in a Simulator, through the real system path. \
-                    Physical devices need an APNs key and are on the roadmap.
+                    Lantern sends pushes to apps running in a Simulator, through the real system path, and to \
+                    Android apps, which deliver them themselves. Physical iOS devices need an APNs key and are on the roadmap.
                     """)
             }
         }
@@ -51,7 +59,7 @@ struct PushView: View {
         return VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Menu {
-                    ForEach(PushTemplate.all) { template in
+                    ForEach(PushTemplate.all(for: store.format)) { template in
                         Button {
                             self.template = template
                             store.draft = template.payload.prettyJSON
@@ -68,7 +76,7 @@ struct PushView: View {
                 Button("Format") { store.draft = store.draft.prettyJSON }
                     .disabled(validation != nil)
                 Spacer()
-                ValidationLabel(error: validation, size: store.draft.utf8.count)
+                ValidationLabel(error: validation, size: store.draft.utf8.count, format: store.format)
             }
             .controlSize(.small)
             .filterBar()
@@ -107,13 +115,17 @@ struct PushView: View {
     }
 
     private var validation: String? {
-        if case .failure(let failure) = SimulatorPush.validate(store.draft) { return failure.message }
+        if case .failure(let problem) = store.format.validate(store.draft) { return problem.message }
         return nil
     }
 
     private var destination: String {
         let app = session.bundleID.isEmpty ? session.appName : session.bundleID
-        let state = session.status.isDisconnected ? " — app not running: a tap will launch it" : ""
+        let state: String = switch (session.status.isDisconnected, session.pushRoute) {
+        case (false, _): ""
+        case (true, .app?): " — app not running: open it to deliver"
+        case (true, _): " — app not running: a tap will launch it"
+        }
         return "To \(app) on \(session.deviceName)\(state)"
     }
 
@@ -122,7 +134,7 @@ struct PushView: View {
     private var sidePanel: some View {
         VStack(spacing: 0) {
             Picker("Panel", selection: $panel) {
-                ForEach(Panel.allCases) { Text($0.rawValue).tag($0) }
+                ForEach(Panel.allCases) { Text($0.title(on: session.platform)).tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -145,7 +157,7 @@ private struct StatusBar: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Label(session.deviceName, systemImage: "iphone")
+            Label(session.deviceName, systemImage: session.info?.deviceSymbol ?? "iphone")
                 .font(.callout.weight(.medium))
             if let udid = session.info?.simulatorUDID {
                 Text(udid.prefix(8) + "…")
@@ -156,7 +168,10 @@ private struct StatusBar: View {
             Spacer()
             if let status = session.push.status {
                 Badge(text: "Notifications: \(status.authorization.title)", color: color(for: status.authorization))
-                if status.authorization == .authorized {
+                if let permission = status.notificationPermission {
+                    Badge(text: "POST_NOTIFICATIONS: \(permission.title)", color: color(for: permission))
+                        .help("Android's runtime permission for showing notifications")
+                } else if status.authorization == .authorized {
                     Badge(text: status.alertsEnabled ? "Banners on" : "Banners off", color: status.alertsEnabled ? .green : .orange)
                 }
             }
@@ -166,6 +181,14 @@ private struct StatusBar: View {
                 .disabled(session.status.isDisconnected)
         }
         .filterBar()
+    }
+
+    private func color(for permission: NotificationPermission) -> Color {
+        switch permission {
+        case .granted, .notRequired: .green
+        case .deniedCanAskAgain: .orange
+        case .notGranted: .red
+        }
     }
 
     private func color(for authorization: PushStatus.Authorization) -> Color {
@@ -180,6 +203,7 @@ private struct StatusBar: View {
 private struct ValidationLabel: View {
     let error: String?
     let size: Int
+    let format: PushPayloadFormat
 
     var body: some View {
         HStack(spacing: 10) {
@@ -188,10 +212,10 @@ private struct ValidationLabel: View {
             } else {
                 Label("Valid", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
             }
-            Text("\(size.formatted()) / \(SimulatorPush.maximumPayloadSize.formatted()) bytes")
+            Text("\(size.formatted()) / \(PushPayloadFormat.maximumPayloadSize.formatted()) bytes")
                 .monospacedDigit()
-                .foregroundStyle(size > SimulatorPush.maximumPayloadSize ? .red : .secondary)
-                .help("APNs rejects larger payloads on real devices")
+                .foregroundStyle(size > PushPayloadFormat.maximumPayloadSize ? .red : .secondary)
+                .help(format == .fcm ? "FCM rejects larger messages" : "APNs rejects larger payloads on real devices")
         }
         .font(.caption)
     }
@@ -211,8 +235,13 @@ private struct SentList: View {
                     icon(for: push.result).frame(width: 16)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(push.summary).font(.callout.weight(.medium)).lineLimit(1)
-                        if case .failed(let message) = push.result {
+                        switch push.result {
+                        case .failed(let message):
                             Text(message).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                        case .delivered(let detail?):
+                            Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        case .delivered(nil), .sending:
+                            EmptyView()
                         }
                         Text(push.date, format: .dateTime.hour().minute().second())
                             .font(.caption)
@@ -258,13 +287,15 @@ private struct DeliveredList: View {
                     .listStyle(.inset)
                 HStack {
                     Spacer()
-                    Button("Clear Notification Center", role: .destructive) { session.clearDeliveredNotifications() }
+                    Button(session.isAndroid ? "Clear Notifications" : "Clear Notification Center", role: .destructive) {
+                        session.clearDeliveredNotifications()
+                    }
                         .controlSize(.small)
                         .disabled(session.status.isDisconnected)
                 }
                 .padding(10)
             } else {
-                ContentUnavailableView("Notification Center Is Empty", systemImage: "tray",
+                ContentUnavailableView(session.isAndroid ? "No Notifications" : "Notification Center Is Empty", systemImage: "tray",
                                        description: Text("Notifications this app has shown appear here."))
             }
         }
@@ -272,10 +303,24 @@ private struct DeliveredList: View {
 
     private func hint(_ status: PushStatus?) -> String? {
         if session.status.isDisconnected { return "The app isn't running, so this list can't refresh." }
+        if session.isAndroid { return androidHint(status) }
         switch status?.authorization {
         case .notDetermined?: return "The app hasn't asked for notification permission yet, so banners won't show."
         case .denied?: return "Notifications are turned off for this app in Settings."
         default: return "Pushes received while the app is in the foreground show up only if it implements willPresent."
+        }
+    }
+
+    /// The permission states of docs/protocol.md §10.5, and what each means for a push.
+    private func androidHint(_ status: PushStatus?) -> String? {
+        switch status?.notificationPermission {
+        case .notGranted?:
+            return "The app doesn't hold POST_NOTIFICATIONS (never asked, or refused for good), so nothing can be shown."
+        case .deniedCanAskAgain?:
+            return "The user refused POST_NOTIFICATIONS once; the app can ask again."
+        default:
+            if status?.authorization == .denied { return "Notifications are turned off for this app in Settings." }
+            return "A FirebaseMessagingService decides what to show; without one, Lantern shows the notification for the app."
         }
     }
 }
@@ -299,6 +344,9 @@ private struct NotificationRow: View {
                 Badge(text: notification.isRemote ? "Remote" : "Local", color: notification.isRemote ? .blue : .gray)
                 if !notification.categoryIdentifier.isEmpty { Badge(text: notification.categoryIdentifier, color: .purple, monospaced: true) }
                 if !notification.threadIdentifier.isEmpty { Badge(text: notification.threadIdentifier, color: .teal, monospaced: true) }
+                if let channel = notification.channelID {
+                    Badge(text: channel, color: .green, monospaced: true).help("Notification channel")
+                }
                 Spacer()
                 if notification.userInfoJSON != nil {
                     Button(showsPayload ? "Hide payload" : "Payload") { showsPayload.toggle() }

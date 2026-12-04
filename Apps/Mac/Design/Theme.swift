@@ -233,6 +233,7 @@ extension FileItem {
         switch fileExtension {
         case "json": return "JSON"
         case "plist": return "Property List"
+        case "xml": return "XML"
         case "png", "jpg", "jpeg", "heic", "gif", "webp": return "Image"
         case "sqlite", "sqlite3", "db", "store": return "Database"
         case "txt", "log", "md": return "Text"
@@ -247,7 +248,7 @@ extension FileItem {
         if isDirectory { return "folder.fill" }
         switch kind {
         case "JSON": return "curlybraces"
-        case "Property List": return "list.bullet.rectangle"
+        case "Property List", "XML": return "list.bullet.rectangle"
         case "Image": return "photo"
         case "Database": return "cylinder.split.1x2"
         case "Text": return "doc.text"
