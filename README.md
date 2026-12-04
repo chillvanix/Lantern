@@ -203,7 +203,7 @@ flowchart LR
     end
     subgraph Mac["Lantern for Mac"]
         direction TB
-        B[Loopback scan · USBMux] --> W[Workspace]
+        B[DiscoverySources<br/>loopback · usbmuxd · adb] --> W[Workspace]
         W --> S[Session] --> V[SwiftUI views]
     end
     L <-- "loopback TCP via Simulator or usbmuxd<br/>length-prefixed frames: plugin id + JSON" --> S
@@ -216,6 +216,7 @@ The repository is a Swift package plus two apps:
 | `Sources/LanternKit` | Wire protocol and transport, shared by both sides: `Envelope`, typed `Channel`s, `PlistValue`, `WireConnection` / `WireListener` on Network.framework, a usbmuxd client. Internal: the SDK depends on it, and the Mac app compiles the same sources as its own framework target, so both sides always speak the same protocol. |
 | `Sources/Lantern` | The SDK: runtime, plugins, `URLProtocol` interception, log capture. |
 | `Inject` | `libLanternInject.dylib`: the SDK's sources (symlinked) built for the Simulator under other module names, plus a constructor that starts it. `Scripts/build-inject.sh` builds it; the Mac app carries it gzipped in `Resources` (an iOS binary as nested code fails Gatekeeper) and unpacks it to Application Support. |
+| `Sources/LanternHost` | The Mac app's model below the window: the `DiscoverySource`s that find apps (loopback, usbmuxd, and adb for Android devices and emulators) and the push payload checks. Built into the app like LanternKit, and covered by `swift test`. |
 | `Apps/Mac` | The Mac app (SwiftUI, Observation). |
 | `Apps/Demo` | *Brew*, a small iOS app that exercises every inspector. |
 | `android` | The Android side, a Gradle build: the protocol in Kotlin (checked against the same fixtures), the Android SDK, host-side adb discovery, and the Android *Brew*. See [android/README.md](android/README.md). |
@@ -233,6 +234,8 @@ are tested against the same files.
 **Actors on Network.framework's own queue.** `WireConnection` is an actor whose executor *is* the `NWConnection`'s serial dispatch queue (`DispatchSerialQueue` as a custom executor). Network callbacks then enter the actor synchronously with `assumeIsolated`: no extra hops, no unordered `Task`s, and frame order is preserved by construction.
 
 **Handshakes before framing.** A `WireConnection` can run a *prelude* over raw bytes before switching to frames. The usbmuxd client uses it to send `Connect` and read the reply on the very socket that then becomes the tunnel.
+
+**One way in per discovery source.** The Mac app finds apps through `DiscoverySource`s: the loopback port scan, usbmuxd for cabled iPhones, and adb for Android devices and emulators. Each reports the routes where an app listens and opens a connection to one; from the hello on, an app is an app wherever it was found. Adding a way in is a new conforming type. The Android source owns its `adb forward`s: each lives exactly as long as its connection, and is also removed when the app's socket disappears from `/proc/net/unix` and when Lantern quits.
 
 **Locks where callers are synchronous.** `URLProtocol` callbacks and `Lantern.log` from any thread need an ordered, non-suspending append, so their buffers use `OSAllocatedUnfairLock` rather than an actor. A coalescing `AsyncStream` (`bufferingNewest(1)`) wakes the plugin once per burst, and it ships one batch, so a thousand log lines become one message, not a thousand.
 
@@ -281,7 +284,13 @@ open Lantern.xcodeproj
 
 For the Android side, `cd android && ./gradlew build` (see [android/README.md](android/README.md)).
 
-Run `LanternDemo` in a Simulator and `LanternMac` on your Mac. Pass `-demo` to the Mac app for sample data. `LanternDemoNoSDK` is the same demo without the package (*Brew NoSDK*): run it once, then **Relaunch with Lantern** to try the no-SDK path.
+Android apps appear in the Mac app by themselves once adb is installed: it looks in `ANDROID_HOME`, Android Studio's SDK, the `PATH` and Homebrew, or wherever **Settings › Android** points. Without adb the sidebar only shows a quiet ⓘ that says how to get it. The Mac side's device test runs against a real emulator or device with the Android *Brew* running:
+
+```bash
+LANTERN_ANDROID_SERIAL=emulator-5554 swift test --filter AndroidDeviceTests
+```
+
+Run `LanternDemo` in a Simulator and `LanternMac` on your Mac. Pass `-demo` to the Mac app for sample data (an iOS and an Android demo app). `LanternDemoNoSDK` is the same demo without the package (*Brew NoSDK*): run it once, then **Relaunch with Lantern** to try the no-SDK path.
 
 ## Roadmap
 
