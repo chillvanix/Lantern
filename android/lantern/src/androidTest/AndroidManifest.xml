@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Lantern — https://github.com/chillvanix/Lantern
+  Copyright © 2026 Ivan Basai. Licensed under the MIT License.
+
+  The test APK only: the network tests talk to a MockWebServer on this device's loopback,
+  in plain HTTP, which takes the INTERNET permission and cleartext traffic. The SDK itself
+  asks for neither.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application android:usesCleartextTraffic="true" />
+</manifest>

@@ -6,18 +6,13 @@
 package dev.lantern.android
 
 import android.content.Context
-import android.net.LocalSocket
-import android.net.LocalSocketAddress
-import android.os.Process
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.preferencesDataStoreFile
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import dev.lantern.android.runtime.LocalWireSocket
 import dev.lantern.protocol.AppChannel
 import dev.lantern.protocol.AppDeviceMessage
-import dev.lantern.protocol.AppHostMessage
 import dev.lantern.protocol.DefaultsChannel
 import dev.lantern.protocol.DefaultsDeviceMessage
 import dev.lantern.protocol.DefaultsHostMessage
@@ -26,10 +21,8 @@ import dev.lantern.protocol.Envelope
 import dev.lantern.protocol.FilesChannel
 import dev.lantern.protocol.FilesDeviceMessage
 import dev.lantern.protocol.FilesHostMessage
-import dev.lantern.protocol.LanternService
 import dev.lantern.protocol.PlistValue
 import dev.lantern.protocol.PluginId
-import dev.lantern.transport.WireConnection
 import java.io.File
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -56,7 +49,7 @@ class InspectorsOverSocketTest {
     private val suffix = System.nanoTime()
     private val suite = "lantern.socket.$suffix"
     private val dataStoreScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val connection = connect()
+    private val connection = InstrumentedHost.connect(context)
 
     @AfterTest
     fun cleanUp() {
@@ -136,18 +129,7 @@ class InspectorsOverSocketTest {
         }
     }
 
-    // MARK: - A minimal host
-
-    private fun connect(): WireConnection {
-        val socket = LocalSocket().apply {
-            connect(LocalSocketAddress(LanternService.androidSocketName(context.packageName, Process.myPid())))
-        }
-        val connection = WireConnection(LocalWireSocket(socket))
-        runBlocking {
-            connection.send(AppChannel.encodeHost(AppHostMessage.Hello("Instrumented host", LanternService.PROTOCOL_VERSION)))
-        }
-        return connection
-    }
+    // MARK: - Talking to the SDK
 
     private suspend fun sendDefaults(message: DefaultsHostMessage) = connection.send(DefaultsChannel.encodeHost(message))
 
