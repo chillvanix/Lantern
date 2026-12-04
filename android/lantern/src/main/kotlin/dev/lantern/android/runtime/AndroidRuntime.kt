@@ -10,6 +10,8 @@ import android.os.Process
 import dev.lantern.android.defaults.AndroidPreferenceCatalog
 import dev.lantern.android.defaults.DataStoreRegistry
 import dev.lantern.android.defaults.DefaultsPlugin
+import dev.lantern.android.files.AndroidFileRoots
+import dev.lantern.android.files.FilesPlugin
 import dev.lantern.protocol.LanternService
 import kotlin.uuid.Uuid
 
@@ -29,6 +31,7 @@ internal object AndroidRuntime {
             // docs/protocol.md §7 (defaults, network, logs, files, push) adds its plugin here.
             plugins = listOf(
                 DefaultsPlugin(AndroidPreferenceCatalog(context, dataStores)),
+                FilesPlugin(paths = { AndroidFileRoots.paths(context) }),
             ),
         )
     }
