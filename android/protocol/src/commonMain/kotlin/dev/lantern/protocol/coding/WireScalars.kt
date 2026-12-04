@@ -6,6 +6,8 @@
 package dev.lantern.protocol.coding
 
 import kotlin.io.encoding.Base64
+import kotlin.math.floor
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
@@ -97,7 +99,7 @@ internal fun JsonElement.toWireLong(): Long {
 internal fun wireDate(value: Instant): JsonPrimitive {
     val millis = value.toEpochMilliseconds()
     val remainder = value - Instant.fromEpochMilliseconds(millis)
-    if (remainder == kotlin.time.Duration.ZERO) return JsonPrimitive(millis)
+    if (remainder == Duration.ZERO) return JsonPrimitive(millis)
     return JsonPrimitive(millis + remainder.inWholeNanoseconds / 1_000_000.0)
 }
 
@@ -107,7 +109,7 @@ internal fun JsonElement.toWireDate(): Instant {
     if (primitive.isString) throw SerializationException("Expected milliseconds since 1970, found \"${primitive.content}\"")
     primitive.longOrNull?.let { return Instant.fromEpochMilliseconds(it) }
     val millis = primitive.doubleOrNull ?: throw SerializationException("Expected milliseconds since 1970, found $primitive")
-    val whole = kotlin.math.floor(millis).toLong()
+    val whole = floor(millis).toLong()
     return Instant.fromEpochMilliseconds(whole) + ((millis - whole) * 1_000_000).toLong().nanoseconds
 }
 

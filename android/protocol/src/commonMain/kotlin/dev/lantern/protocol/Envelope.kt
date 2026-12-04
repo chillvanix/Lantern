@@ -45,10 +45,16 @@ public abstract class WireChannel<H : Any, D : Any>(
     public fun encodeHost(message: H): Envelope = Envelope(id, WireJson.encodeToString(hostSerializer, message).encodeToByteString())
     public fun encodeDevice(message: D): Envelope = Envelope(id, WireJson.encodeToString(deviceSerializer, message).encodeToByteString())
 
-    /** @throws kotlinx.serialization.SerializationException when the body isn't one of this channel's host messages. */
+    /**
+     * @throws kotlinx.serialization.SerializationException when the body isn't one of this channel's host messages.
+     * @throws IllegalArgumentException when the envelope is for another plugin.
+     */
     public fun decodeHost(envelope: Envelope): H = WireJson.decodeFromString(hostSerializer, envelope.bodyText())
 
-    /** @throws kotlinx.serialization.SerializationException when the body isn't one of this channel's device messages. */
+    /**
+     * @throws kotlinx.serialization.SerializationException when the body isn't one of this channel's device messages.
+     * @throws IllegalArgumentException when the envelope is for another plugin.
+     */
     public fun decodeDevice(envelope: Envelope): D = WireJson.decodeFromString(deviceSerializer, envelope.bodyText())
 
     private fun Envelope.bodyText(): String {

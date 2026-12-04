@@ -121,6 +121,9 @@ internal class LanternRuntime(
         server?.close()
         connections.values.forEach(WireConnection::close)
         scope.launch {
+            // A connection accepted while the lines above ran is closed here; none can follow,
+            // since accept() refuses once the runtime is stopped.
+            connections.values.forEach(WireConnection::close)
             pending.clear()
             peers.clear()
             syncing.clear()
@@ -169,6 +172,10 @@ internal class LanternRuntime(
     // MARK: - Connections
 
     private fun accept(socket: WireSocket) {
+        if (isStopped) {
+            socket.close()
+            return
+        }
         val id = PeerId(peerIds.incrementAndGet())
         // Hosts only send small commands; anything bigger is a protocol violation.
         val connection = WireConnection(socket, maximumInboundLength = WireFrame.MAXIMUM_HOST_MESSAGE_LENGTH)
