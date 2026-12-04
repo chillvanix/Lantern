@@ -5,10 +5,9 @@ Windows) look inside a running Android app, the Kotlin implementation of the
 [wire protocol](../docs/protocol.md), and what a desktop host needs to reach Android apps
 through adb.
 
-> **Status.** The foundation is in place: the protocol (passing every golden fixture), the
-> transport, the SDK's runtime with its handshake, and host-side discovery. The inspectors —
-> preferences, network, logs, files, push — are built on it next; until then an app
-> introduces itself and lists no plugins.
+> **Status.** The protocol (passing every golden fixture), the transport, the SDK's runtime
+> with its handshake, host-side discovery, and the first two inspectors — preferences and
+> files — are in place. Network, logs and push are built on the same runtime next.
 
 ## Setup
 
@@ -37,6 +36,54 @@ Lantern.start(this) // in Application.onCreate
 
 Then connect the device or start an emulator, open Lantern on the Mac or PC, and the app
 shows up in its sidebar.
+
+### Editing a DataStore
+
+Lantern shows Jetpack DataStore Preferences files without any setup, read-only. To edit one
+from the host, hand Lantern the app's instance where the app creates it:
+
+```kotlin
+val Context.settings by preferencesDataStore(name = "settings")
+
+Lantern.registerDataStore("settings", context.settings) // also in lantern-no-op, doing nothing
+```
+
+DataStore allows one instance per file in a process, so Lantern never opens a DataStore of its
+own: it writes through the app's instance, and the app sees every change at once. The SDK
+only compiles against DataStore; it never adds it to an app.
+
+## Inspectors
+
+| Inspector | Plugin | What a host sees and does |
+|---|---|---|
+| Preferences | `DefaultsPlugin` | Every `SharedPreferences` file and every DataStore Preferences file as a suite, with real types; live updates; edits with the type the host chose. |
+| Files | `FilesPlugin` | The data directory (`files`, `cache`, `databases`, `shared_prefs`, `no_backup`, …), plus `@external`, `@media` and `@device-protected`: list, preview (8 MiB), download in 4 MiB chunks, delete. |
+
+**Preferences** (protocol §7.2, §10.2). The standard suite is the default `SharedPreferences`
+file, `<package>_preferences`; every other `shared_prefs/<name>.xml` is the suite `<name>`, and
+`files/datastore/<name>.preferences_pb` is `datastore/<name>`. Each Android type keeps its own
+kind on the wire — `Int` is `integer`, `Long` is `long`, `Float` is `float`, `Set<String>` is
+`stringSet` — so a value goes back with exactly the type it had. A write the store can't hold
+(an `integer` beyond 32 bits, a `double` in `SharedPreferences`, any write to an unregistered
+DataStore) is refused with `failure`, and changes nothing.
+
+- Live updates come from the stores themselves: an `OnSharedPreferenceChangeListener`, a
+  registered DataStore's `data` flow, or — for an unregistered DataStore file — a
+  `FileObserver` on its folder. Snapshots are coalesced to one per suite every 200 ms.
+- Unregistered DataStore files are read with a small reader of DataStore's protobuf file
+  format (`PreferencesFileFormat`), not with DataStore's serializer: the file format can't
+  change under existing apps, while the serializer's Kotlin API did between releases. Its
+  tests hold it to files the real DataStore writes.
+- `DefaultsPlugin` speaks only the protocol; each kind of store is a `PreferenceStore`, and
+  `AndroidPreferenceCatalog` decides which store a suite name means.
+
+**Files** (protocol §7.5, §10.3). Paths are relative; `SandboxPaths` is the one place that
+turns them into files. It resolves `..` and then every symbolic link, and refuses anything
+that ends up outside its root, so neither `../../etc` nor a link to `/system` leads out. A
+link is listed as itself, deleting it removes the link and never its target, a link that
+points nowhere is never followed, and a root can't be deleted. Reads are bounded (an 8 MiB
+preview; 4 MiB per chunk, one request in flight), and every file operation runs on
+`Dispatchers.IO`.
 
 ## Safety
 
@@ -71,7 +118,7 @@ flowchart LR
 | `:protocol` | Kotlin Multiplatform (jvm, android) | The wire protocol of [docs/protocol.md](../docs/protocol.md): every channel's messages, `PlistValue`, the JSON rules of Swift's `Codable`, framing. No platform code, so the SDK and desktop hosts share it. |
 | `:transport` | Kotlin/JVM | `WireConnection`: frames over any stream pair, with coroutines. `TcpWireSocket` for hosts. |
 | `:host` | Kotlin/JVM | For desktop hosts: `Adb` (devices, `/proc/net/unix`, forwards), `AndroidSocketTable`, `HostHandshake`. |
-| `:lantern` | Android library | The SDK: `Lantern`, its AndroidX Startup initializer, the runtime, the plugin interface, `ChangeBuffer`. |
+| `:lantern` | Android library | The SDK: `Lantern`, its AndroidX Startup initializer, the runtime, the plugin interface, `ChangeBuffer`, and the inspectors (`defaults`, `files`). |
 | `:lantern-no-op` | Android library | The SDK's public API, empty, for release builds. |
 | `:demo` | Android app | *Brew*, a button for everything Lantern inspects (the twin of `Apps/Demo`). |
 
@@ -132,5 +179,6 @@ ANDROID_SERIAL=emulator-5554 ./gradlew :host:deviceTest                     # ho
 ```
 
 `:host:deviceTest` installs the demo, finds its socket, forwards a port to it with adb and
-completes the handshake from your machine. It also installs a `nonDebuggable` build of the
+completes the handshake from your machine; then it edits the demo's DataStore and reads its
+files the way a host does. It also installs a `nonDebuggable` build of the
 demo, which contains the real SDK, and checks that it never listens.
