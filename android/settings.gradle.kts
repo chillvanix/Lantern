@@ -26,3 +26,6 @@ enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
 // The wire protocol: models, JSON rules and framing. Pure Kotlin, shared by the SDK and by
 // desktop hosts (the Windows app).
 include(":protocol")
+// Frames over blocking streams, with coroutines. JVM, so it serves an Android socket and a
+// desktop TCP socket alike.
+include(":transport")
