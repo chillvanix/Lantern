@@ -24,8 +24,13 @@ let package = Package(
         // app compiles the same sources as its own framework target (Apps/project.yml).
         .target(name: "LanternKit"),
         .target(name: "Lantern", dependencies: ["LanternKit"]),
+        // The Mac app's model below the UI: finding apps (loopback, usbmuxd, adb) and the
+        // push payload checks. A package target, built into the app like LanternKit, so that
+        // `swift test` covers it.
+        .target(name: "LanternHost", dependencies: ["LanternKit"]),
         .testTarget(name: "LanternKitTests", dependencies: ["LanternKit"]),
         .testTarget(name: "LanternTests", dependencies: ["Lantern", "LanternKit"]),
+        .testTarget(name: "LanternHostTests", dependencies: ["LanternHost", "LanternKit"]),
     ],
     swiftLanguageModes: [.v6]
 )
