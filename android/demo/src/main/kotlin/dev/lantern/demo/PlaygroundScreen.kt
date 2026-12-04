@@ -1,0 +1,193 @@
+//
+//  Lantern — https://github.com/chillvanix/Lantern
+//  Copyright © 2026 Ivan Basai. Licensed under the MIT License.
+//
+
+package dev.lantern.demo
+
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import java.io.IOException
+import kotlinx.coroutines.launch
+
+/**
+ * A button for every feature Lantern inspects, grouped like the host's tools. Preferences
+ * are written as they change, so the host's Defaults tool updates live.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PlaygroundScreen(actions: DemoActions, isLanternRunning: Boolean) {
+    val scope = rememberCoroutineScope()
+    var lastResult by remember { mutableStateOf<String?>(null) }
+    var isBusy by remember { mutableStateOf(false) }
+
+    /** Runs [work] off the UI, shows its result, and turns a network failure into a line too. */
+    fun perform(work: suspend () -> String) {
+        scope.launch {
+            isBusy = true
+            lastResult = try {
+                work()
+            } catch (error: IOException) {
+                "Failed: ${error.message}"
+            } finally {
+                isBusy = false
+            }
+        }
+    }
+
+    Scaffold(topBar = { TopAppBar(title = { Text("Brew") }) }) { padding ->
+        LazyColumn(
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding(), bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item { StatusCard(isLanternRunning) }
+            if (isBusy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            lastResult?.let { result ->
+                item { Text(result, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
+            }
+            preferencesSection(actions, onResult = { lastResult = it })
+            section("Network", "Recorded by the network inspector; mock any of them from the host.") {
+                ActionButton("Load menu") { perform(actions::loadMenu) }
+                ActionButton("Place order (POST)") { perform { actions.placeOrder(actions.preferences.getString("milk", "oat")!!) } }
+                ActionButton("Server error (500)") { perform(actions::serverError) }
+                ActionButton("Burst of 8 requests") { perform(actions::burst) }
+            }
+            section("Logs", "Logcat, System.out and Log.wtf, each with its own level.") {
+                ActionButton("Log.i") { lastResult = actions.logInfo(actions.preferences.getString("name", "Olena")!!) }
+                ActionButton("Log.e with a stack trace") { lastResult = actions.logError() }
+                ActionButton("println()") { lastResult = actions.printLine() }
+                ActionButton("Log.wtf") { lastResult = actions.logFault() }
+            }
+            section("Files", "In the app's data directory: browse, preview and download them.") {
+                ActionButton("Save a receipt") { perform(actions::saveReceipt) }
+                ActionButton("Cache menu JSON") { perform(actions::cacheMenu) }
+                ActionButton("Clear caches") { perform(actions::clearCaches) }
+            }
+            notificationsSection(actions, onResult = { lastResult = it })
+        }
+    }
+}
+
+@Composable
+private fun StatusCard(isLanternRunning: Boolean) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(if (isLanternRunning) "Lantern is running" else "Lantern is off", style = MaterialTheme.typography.titleMedium)
+            Text(
+                if (isLanternRunning) {
+                    "Open Lantern on your Mac or PC — with the device connected over adb, this app shows up in its sidebar."
+                } else {
+                    "This build doesn't include Lantern: release builds use the no-op artifact."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+    }
+}
+
+private fun LazyListScope.preferencesSection(actions: DemoActions, onResult: (String) -> Unit) {
+    item {
+        val preferences = actions.preferences
+        var name by remember { mutableStateOf(preferences.getString("name", "Olena")!!) }
+        var notifications by remember { mutableStateOf(preferences.getBoolean("notifications", true)) }
+        var roast by remember { mutableStateOf(preferences.getInt("roast", 3)) }
+        var milk by remember { mutableStateOf(preferences.getString("milk", "oat")!!) }
+
+        SectionCard("Preferences", "Each change is written to SharedPreferences; watch the host's Defaults tool.") {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it; preferences.edit().putString("name", it).apply() },
+                label = { Text("Name") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Push notifications", Modifier.weight(1f))
+                Switch(notifications, onCheckedChange = { notifications = it; preferences.edit().putBoolean("notifications", it).apply() })
+            }
+            Text("Roast level: $roast")
+            Slider(
+                value = roast.toFloat(),
+                onValueChange = { roast = it.toInt(); preferences.edit().putInt("roast", roast).apply() },
+                valueRange = 1f..5f,
+                steps = 3,
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (option in listOf("whole", "oat", "almond", "none")) {
+                    FilterChip(
+                        selected = milk == option,
+                        onClick = { milk = option; preferences.edit().putString("milk", option).apply() },
+                        label = { Text(option.replaceFirstChar(Char::uppercase)) },
+                    )
+                }
+            }
+            ActionButton("Add a cart item") { onResult(actions.addCartItem()) }
+        }
+    }
+}
+
+private fun LazyListScope.notificationsSection(actions: DemoActions, onResult: (String) -> Unit) {
+    item {
+        val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            onResult(if (granted) "Notifications allowed" else "Notifications refused")
+        }
+        SectionCard("Notifications", "A notification on the app's own channel, as the push inspector sees it.") {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ActionButton("Ask for permission") { permission.launch(Manifest.permission.POST_NOTIFICATIONS) }
+            }
+            ActionButton("Post an order notification") { onResult(actions.postOrderNotification()) }
+        }
+    }
+}
+
+private fun LazyListScope.section(title: String, footer: String, content: @Composable () -> Unit) {
+    item { SectionCard(title, footer, content) }
+}
+
+@Composable
+private fun SectionCard(title: String, footer: String, content: @Composable () -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            content()
+            Text(footer, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun ActionButton(title: String, onClick: () -> Unit) {
+    FilledTonalButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) { Text(title) }
+}

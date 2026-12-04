@@ -32,3 +32,5 @@ include(":transport")
 // The Android SDK, and its no-op twin for release builds.
 include(":lantern")
 include(":lantern-no-op")
+// A sample app with a button for every feature.
+include(":demo")
