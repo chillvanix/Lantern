@@ -60,5 +60,24 @@ class HttpURLConnectionCaptureTest : HttpStackContract() {
         assertEquals("no such drink", transaction.responseBody?.data?.toByteArray()?.decodeToString())
     }
 
+    /** `if (code != 200) return`: no body read, no disconnect, and still the row ends. */
+    @Test
+    fun aStatusTheAppOnlyLooksAtEndsTheRowOnceTheConnectionIsGone() {
+        server.enqueue(MockResponse.Builder().code(500).body("unread").build())
+
+        assertEquals(500, statusOf(url("/unread")))
+
+        val transaction = awaitValue(what = "the dropped connection's row to end") {
+            System.gc()
+            recorder.transactionsFor(url("/unread")).single().takeIf { it.state != HttpTransaction.State.Pending }
+        }
+        assertEquals(HttpTransaction.State.Completed, transaction.state)
+        assertEquals(500, transaction.statusCode)
+        assertNull(transaction.errorDescription)
+    }
+
+    /** Reads only the status, and lets go of the connection the way such an app does. */
+    private fun statusOf(url: String): Int = open(url).responseCode
+
     private fun open(url: String): HttpURLConnection = RecordedHttpURLConnection(URI(url).toURL().openConnection() as HttpURLConnection, capture)
 }

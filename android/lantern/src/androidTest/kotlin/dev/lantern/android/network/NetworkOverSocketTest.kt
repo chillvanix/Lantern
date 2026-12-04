@@ -33,6 +33,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -143,6 +145,30 @@ class NetworkOverSocketTest {
         val transaction = nextEnded(url)
         assertEquals(HttpTransaction.State.Failed, transaction.state)
         assertEquals(NetworkRecorder.CANCELLED, transaction.errorDescription)
+    }
+
+    /** `if (code != 200) return` under ART: the row ends once the collector finds the connection gone. */
+    @Test
+    fun aStatusTheAppOnlyLooksAtStillEndsItsRow() = runBlocking<Unit> {
+        server.enqueue(MockResponse.Builder().code(500).body("unread").build())
+        val url = server.url("/unread").toString()
+
+        val code = withContext(Dispatchers.IO) { open(url).responseCode }
+        val collecting = launch(Dispatchers.Default) {
+            while (isActive) {
+                Runtime.getRuntime().gc()
+                delay(50)
+            }
+        }
+
+        try {
+            val transaction = nextEnded(url)
+            assertEquals(500, code)
+            assertEquals(HttpTransaction.State.Completed, transaction.state)
+            assertEquals(500, transaction.statusCode)
+        } finally {
+            collecting.cancel()
+        }
     }
 
     @Test

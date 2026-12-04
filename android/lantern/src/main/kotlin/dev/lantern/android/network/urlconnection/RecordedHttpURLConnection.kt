@@ -6,12 +6,9 @@
 package dev.lantern.android.network.urlconnection
 
 import dev.lantern.android.network.BodyCapture
-import dev.lantern.android.network.BodyEnd
 import dev.lantern.android.network.MockDelay
 import dev.lantern.android.network.NetworkCapture
-import dev.lantern.android.network.NetworkRecorder
 import dev.lantern.android.network.describeFailure
-import dev.lantern.android.network.finishReading
 import dev.lantern.protocol.MockRule
 import java.io.ByteArrayInputStream
 import java.io.FileNotFoundException
@@ -22,8 +19,6 @@ import java.net.HttpURLConnection
 import java.net.ProtocolException
 import java.net.URL
 import java.security.Permission
-import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.uuid.Uuid
 
 /**
  * An `HttpURLConnection` that records its request in Lantern, or answers it from a host's
@@ -38,29 +33,34 @@ import kotlin.uuid.Uuid
  * the end, when reading fails, or when it closes the stream or disconnects. Disconnecting
  * before the response, or in the middle of reading the body, is how an `HttpURLConnection`
  * is cancelled, and is recorded as `cancelled`; disconnecting after only looking at the
- * status and headers completes the transaction without a body.
+ * status and headers completes the transaction without a body. An app that does none of
+ * these and drops the connection still gets its row ended, once the connection is garbage
+ * collected ([ConnectionTransaction] has the details).
  *
  * **Redirects** are followed inside the platform's connection, out of sight. The transaction
  * keeps the URL the app asked for and names the final one in a header (Swift SDK's
  * convention); OkHttp, which shows its hops, records each one separately.
  *
  * **Threads.** An `HttpURLConnection` is used from one thread, except that [disconnect] may
- * come from another to cancel it; the state [disconnect] reads is volatile or atomic.
+ * come from another to cancel it; the state [disconnect] reads is volatile.
  */
 internal class RecordedHttpURLConnection(
     private val delegate: HttpURLConnection,
     private val capture: NetworkCapture,
 ) : HttpURLConnection(delegate.url) {
-    private val recorder: NetworkRecorder get() = capture.recorder
-
     /** How this request is answered: decided once, when the app commits to it. */
     private sealed interface Route {
         /** Lantern isn't running: everything goes to [delegate], nothing is recorded. */
         data object PassThrough : Route
 
-        data class Network(val id: Uuid) : Route
+        /** A request Lantern records, whichever way it is answered. */
+        sealed interface Recorded : Route {
+            val transaction: ConnectionTransaction
+        }
 
-        data class Mock(val id: Uuid, val rule: MockRule) : Route {
+        class Network(override val transaction: ConnectionTransaction) : Recorded
+
+        class Mock(override val transaction: ConnectionTransaction, val rule: MockRule) : Recorded {
             val head = MockResponseHead(rule)
         }
     }
@@ -69,49 +69,39 @@ internal class RecordedHttpURLConnection(
     private var route: Route? = null
 
     @Volatile
-    private var hasResponse = false
-
-    @Volatile
     private var isDisconnected = false
-    private val hasEnded = AtomicBoolean(false)
 
-    private var requestBody: BodyCapture? = null
-
-    /** Read when committing: the platform's connection hides request headers once connected. */
-    private var requestContentType: String? = null
     private var requestStream: OutputStream? = null
     private var responseStream: InputStream? = null
     private var errorStreamWrapper: InputStream? = null
 
-    /** A response body the app has started to read and not finished: what a disconnect records. */
-    private class BodyInProgress(val capture: BodyCapture, val contentType: String?, val expectedSize: Long)
+    private val transaction: ConnectionTransaction? get() = (route as? Route.Recorded)?.transaction
 
-    @Volatile
-    private var bodyInProgress: BodyInProgress? = null
+    private val hasResponse: Boolean get() = transaction?.hasResponse == true
 
     // Committing and answering.
 
     override fun connect() {
         when (val route = commit()) {
             Route.PassThrough -> delegate.connect()
-            is Route.Network -> recordingFailures(route.id) { delegate.connect() }
+            is Route.Network -> recordingFailures(route.transaction) { delegate.connect() }
             is Route.Mock -> connected = true
         }
     }
 
     override fun getOutputStream(): OutputStream {
         requestStream?.let { return it }
-        val target = when (val route = commit()) {
-            Route.PassThrough -> return delegate.outputStream
-            is Route.Network -> recordingFailures(route.id) { delegate.outputStream }
+        val route = commit()
+        if (route !is Route.Recorded) return delegate.outputStream
+        val target = when (route) {
+            is Route.Network -> recordingFailures(route.transaction) { delegate.outputStream }
             is Route.Mock -> {
                 // getDoOutput(), not doOutput: in a subclass that name is URLConnection's own field.
                 if (!getDoOutput()) throw ProtocolException("cannot write to a URLConnection if doOutput=false - call setDoOutput(true)")
                 CapturingOutputStream.Discarding
             }
         }
-        val body = BodyCapture(recorder.maximumBodySize).also { requestBody = it }
-        return CapturingOutputStream(target, body).also { requestStream = it }
+        return CapturingOutputStream(target, route.transaction.captureRequestBody()).also { requestStream = it }
     }
 
     override fun getResponseCode(): Int = when (val route = respond()) {
@@ -131,7 +121,7 @@ internal class RecordedHttpURLConnection(
             // As the platform does for an error status: the body is in the error stream.
             is Route.Mock -> if (route.rule.statusCode >= HTTP_BAD_REQUEST) throw FileNotFoundException(getURL().toString()) else route.bodyStream()
             // Not a failure of the request when it throws: a 4xx body is read from the error stream next.
-            is Route.Network -> recordingBody(route.id, delegate.inputStream)
+            is Route.Network -> recordingBody(route.transaction, delegate.inputStream)
         }
         return stream.also { responseStream = it }
     }
@@ -142,7 +132,7 @@ internal class RecordedHttpURLConnection(
         val stream = when (val route = route) {
             null, Route.PassThrough -> delegate.errorStream
             is Route.Mock -> route.bodyStream().takeIf { route.rule.statusCode >= HTTP_BAD_REQUEST && route.rule.body.size > 0 }
-            is Route.Network -> delegate.errorStream?.let { recordingBody(route.id, it) }
+            is Route.Network -> delegate.errorStream?.let { recordingBody(route.transaction, it) }
         }
         return stream.also { errorStreamWrapper = it }
     }
@@ -150,19 +140,7 @@ internal class RecordedHttpURLConnection(
     override fun disconnect() {
         isDisconnected = true
         delegate.disconnect()
-        val id = when (val route = route) {
-            is Route.Network -> route.id
-            is Route.Mock -> route.id
-            null, Route.PassThrough -> return
-        }
-        val body = bodyInProgress
-        when {
-            !hasResponse -> endWithFailure(id, NetworkRecorder.CANCELLED)
-            body != null -> endTransaction {
-                recorder.finishReading(id, body.capture, body.contentType, body.expectedSize, BodyEnd.ClosedEarly, wasCancelled = true)
-            }
-            else -> endTransaction { recorder.finish(id, body = null) }
-        }
+        transaction?.disconnect()
     }
 
     // Response headers. These can't throw, so a failed request answers them with nothing.
@@ -286,21 +264,22 @@ internal class RecordedHttpURLConnection(
         val rule = capture.mocks.match(method, url)
         // Read now: the platform's connection refuses to show them once it is connected.
         val headers = delegate.requestProperties.flatMap { (name, values) -> values.map { name to it } }
-        requestContentType = delegate.getRequestProperty("Content-Type")
-        val id = recorder.begin(method, url, headers, rule?.id)
-        return if (rule != null) Route.Mock(id, rule) else Route.Network(id)
+        val id = capture.recorder.begin(method, url, headers, rule?.id)
+        val transaction = ConnectionTransaction(capture.recorder, id, requestContentType = delegate.getRequestProperty("Content-Type"))
+        transaction.watch(connection = this)
+        return if (rule != null) Route.Mock(transaction, rule) else Route.Network(transaction)
     }
 
     /** Commits, and gets the response the first time it is asked for, recording it. */
     private fun respond(): Route {
         val route = commit()
-        if (hasResponse) return route
-        when (route) {
-            Route.PassThrough -> Unit
-            is Route.Network -> recordingFailures(route.id) { receiveFromNetwork(route.id) }
-            is Route.Mock -> recordingFailures(route.id) { receiveMock(route) }
+        if (route !is Route.Recorded || route.transaction.hasResponse) return route
+        recordingFailures(route.transaction) {
+            when (route) {
+                is Route.Network -> receiveFromNetwork(route.transaction)
+                is Route.Mock -> receiveMock(route)
+            }
         }
-        hasResponse = true
         return route
     }
 
@@ -311,53 +290,42 @@ internal class RecordedHttpURLConnection(
         null
     }
 
-    private fun receiveFromNetwork(id: Uuid) {
+    private fun receiveFromNetwork(transaction: ConnectionTransaction) {
         val statusCode = delegate.responseCode
-        recordRequestBody(id)
         val headers = delegate.headerFields.flatMap { (name, values) -> if (name == null) emptyList() else values.map { name to it } }
-        recorder.receive(id, statusCode, headers, finalUrl = delegate.url.toString())
-        if (!mayHaveBody(statusCode) || delegate.contentLengthLong == 0L) endTransaction { recorder.finish(id, body = null) }
+        transaction.receive(statusCode, headers, finalUrl = delegate.url.toString())
+        if (!mayHaveBody(statusCode) || delegate.contentLengthLong == 0L) transaction.complete()
     }
 
     /** Plays a rule back: the delay first (a disconnect ends it), then the whole response at once. */
     private fun receiveMock(route: Route.Mock) {
         MockDelay.await(route.rule.delay) { isDisconnected }
-        recordRequestBody(route.id)
-        recorder.receive(route.id, route.rule.statusCode, route.head.fields)
-        val body = BodyCapture.of(route.rule.body.toByteArray(), recorder.maximumBodySize)
-        endTransaction { recorder.finish(route.id, body.toHttpBody(route.head.value("Content-Type"))) }
+        route.transaction.receive(route.rule.statusCode, route.head.fields)
+        val body = BodyCapture.of(route.rule.body.toByteArray(), capture.recorder.maximumBodySize)
+        route.transaction.complete(body.toHttpBody(route.head.value("Content-Type")))
     }
 
-    private fun recordingBody(id: Uuid, stream: InputStream): InputStream {
-        val body = BodyInProgress(BodyCapture(recorder.maximumBodySize), delegate.contentType, delegate.contentLengthLong)
-        bodyInProgress = body
-        return CapturingInputStream(stream, body.capture) { end ->
-            bodyInProgress = null
-            endTransaction { recorder.finishReading(id, body.capture, body.contentType, body.expectedSize, end, isDisconnected) }
+    /**
+     * The response body stream, recording as the app reads it. Its end callback refers to this
+     * connection on purpose: an app that keeps reading the stream after dropping the
+     * connection keeps the connection reachable, so its transaction isn't taken as abandoned.
+     */
+    private fun recordingBody(transaction: ConnectionTransaction, stream: InputStream): InputStream {
+        val body = transaction.captureResponseBody(delegate.contentType, delegate.contentLengthLong)
+        return CapturingInputStream(stream, body) { end ->
+            transaction.finishBody(end, wasCancelled = this@RecordedHttpURLConnection.isDisconnected)
         }
     }
 
-    private fun recordRequestBody(id: Uuid) {
-        recorder.recordRequestBody(id, requestBody?.toHttpBody(requestContentType))
-    }
-
-    private inline fun <T> recordingFailures(id: Uuid, work: () -> T): T = try {
+    /**
+     * Runs [work], ending [transaction] as failed if it throws. Any exception, not only an
+     * IOException: a `SecurityException` from a missing permission fails the request too.
+     */
+    private inline fun <T> recordingFailures(transaction: ConnectionTransaction, work: () -> T): T = try {
         work()
-    } catch (error: IOException) {
-        endWithFailure(id, describeFailure(error, isDisconnected))
+    } catch (error: Exception) {
+        transaction.fail(describeFailure(error, isDisconnected))
         throw error
-    }
-
-    private fun endWithFailure(id: Uuid, description: String) {
-        endTransaction {
-            recordRequestBody(id)
-            recorder.finish(id, body = null, failure = description)
-        }
-    }
-
-    /** A transaction ends once, whichever of the reading thread and a disconnect gets there first. */
-    private inline fun endTransaction(end: () -> Unit) {
-        if (hasEnded.compareAndSet(false, true)) end()
     }
 
     private fun mayHaveBody(statusCode: Int): Boolean =
