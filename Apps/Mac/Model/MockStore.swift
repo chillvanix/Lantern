@@ -31,6 +31,16 @@ final class MockStore {
         rulesByApp[bundleID] ?? []
     }
 
+    /// Checks and normalises a rule the way the editor does, then saves it. For callers
+    /// without the editor's form (the MCP tools); returns the rule as stored.
+    @discardableResult
+    func saveChecked(_ rule: MockRule, for bundleID: String) throws -> MockRule {
+        if let problem = rule.validationProblem { throw InvalidMockRule(reason: problem) }
+        let normalized = rule.normalized()
+        save(normalized, for: bundleID)
+        return normalized
+    }
+
     /// Adds the rule, or replaces the one with the same ID where it stands.
     func save(_ rule: MockRule, for bundleID: String) {
         var rules = rules(for: bundleID)
@@ -96,9 +106,39 @@ final class MockStore {
     }
 }
 
+nonisolated struct InvalidMockRule: LocalizedError {
+    let reason: String
+    var errorDescription: String? { reason }
+}
+
 extension MockRule {
     /// What the list shows: the name, or the pattern when there is none.
     var title: String { name.isEmpty ? urlPattern : name }
+
+    /// Statuses a rule may answer with.
+    static let validStatusCodes = 100...599
+
+    /// Why the rule can't be saved, in words for the editor and for tools; `nil` when it can.
+    var validationProblem: String? {
+        if urlPattern.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "The URL pattern is empty." }
+        if !Self.validStatusCodes.contains(statusCode) { return "Status must be 100–599." }
+        if delay < 0 { return "The delay can't be negative." }
+        return nil
+    }
+
+    /// The rule as it is saved: pattern and name trimmed, the delay within limits, and a JSON
+    /// body without a type labelled as JSON (it would reach the app as octet-stream).
+    func normalized() -> MockRule {
+        var rule = self
+        rule.urlPattern = urlPattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        rule.name = name.trimmingCharacters(in: .whitespaces)
+        rule.delay = min(max(delay, 0), Self.maximumDelay)
+        if rule.headers[name: "Content-Type"] == nil, !body.isEmpty,
+           (try? JSONSerialization.jsonObject(with: body, options: .fragmentsAllowed)) != nil {
+            rule.headers.append(HTTPHeader(name: "Content-Type", value: "application/json"))
+        }
+        return rule
+    }
 
     /// A rule that answers like this recorded response did. The body arrives decoded, so
     /// encoding and length headers are dropped (the app computes the length), as are
