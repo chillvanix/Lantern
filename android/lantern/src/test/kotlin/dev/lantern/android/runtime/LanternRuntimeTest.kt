@@ -13,6 +13,7 @@ import dev.lantern.protocol.LogsChannel
 import dev.lantern.protocol.LogsDeviceMessage
 import dev.lantern.protocol.LogsHostMessage
 import dev.lantern.protocol.PluginId
+import java.io.IOException
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -110,7 +111,11 @@ class LanternRuntimeTest {
         val host = host()
         host.hello()
         repeat(3) { host.next() }
-        host.connection.send(Envelope(PluginId.Logs, ByteString(ByteArray(1024 * 1024 + 1))))
+        try {
+            host.connection.send(Envelope(PluginId.Logs, ByteString(ByteArray(1024 * 1024 + 1))))
+        } catch (_: IOException) {
+            // The app may close as soon as it has read the frame's length, before the rest is written.
+        }
         host.awaitClosed()
         eventually { "disconnect isLast=true" in plugin.events }
     }
