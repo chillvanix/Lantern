@@ -234,6 +234,7 @@ final class Workspace {
             incompatibleApps[route] = nil
         }
         testRunRoutes = testRunRoutes.filter { !isGone($0) }
+        // Written only when something goes, since the sidebar's footer observes it.
         if unresponsiveRoutes.routes.contains(where: isGone) {
             unresponsiveRoutes.forget(where: isGone)
         }
