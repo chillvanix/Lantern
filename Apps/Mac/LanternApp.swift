@@ -3,6 +3,7 @@
 //  Copyright © 2026 Ivan Basai. Licensed under the MIT License.
 //
 
+import Foundation
 import LanternKit
 import SwiftUI
 
@@ -10,6 +11,10 @@ import SwiftUI
 struct LanternApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var workspace = Workspace()
+
+    private static var isHostingTests: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
 
     init() {
         #if DEBUG
@@ -23,6 +28,8 @@ struct LanternApp: App {
                 .environment(workspace)
                 .frame(minWidth: 1040, minHeight: 600)
                 .task {
+                    // Unit tests run inside this app and make workspaces of their own.
+                    guard !Self.isHostingTests else { return }
                     delegate.workspace = workspace
                     workspace.start()
                 }

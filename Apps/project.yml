@@ -85,6 +85,23 @@ targets:
           mkdir -p "$(dirname "$DEST")"
           gzip -9 -n -c "$LIB" > "$DEST.tmp" && mv -f "$DEST.tmp" "$DEST"
 
+  # The Mac app's model, tested inside the app: the workspace with fake discovery sources
+  # and a fake app on loopback, the push route, and (with LANTERN_ANDROID_SERIAL set) a
+  # session with a real Android app. LanternKit and LanternHost come from the app binary.
+  LanternMacTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [MacTests]
+    dependencies:
+      - target: LanternMac
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.lantern.mac.tests
+        GENERATE_INFOPLIST_FILE: YES
+        # The app's product is Lantern.app, not the target's name that XcodeGen assumes.
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Lantern.app/Contents/MacOS/Lantern
+        BUNDLE_LOADER: $(TEST_HOST)
+
   # The wire protocol, compiled from the package's sources rather than taken as a package
   # product: app developers adding Lantern then see only the Lantern product, while
   # the Mac app and the SDK still build from the same protocol code.
@@ -193,6 +210,9 @@ schemes:
         LanternMac: all
     run:
       config: Debug
+    test:
+      config: Debug
+      targets: [LanternMacTests]
   LanternDemo:
     build:
       targets:
