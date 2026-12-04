@@ -772,7 +772,9 @@ What a host sees differs from iOS only where the HTTP stacks differ:
   afterwards; each hop is still a transaction of its own, `redirectedTo` set on a followed
   3xx. `HttpURLConnection` follows them out of sight: one transaction, keeping the URL the app
   asked for, with the final URL in a response header `X-Lantern-Final-URL` (the Swift SDK uses
-  the same header when it can't see the hops either).
+  the same header when it can't see the hops either). An OkHttp hop has a request body only
+  if it sent one (a 303 after a POST does not) and never a response body, which OkHttp
+  discards; iOS records it.
 - **Headers** keep the order and repetitions they have on the wire; the Swift SDK sorts them by
   name because `URLRequest` holds them in a dictionary. For OkHttp, `Content-Type` and
   `Content-Length` of the request body are listed too, though OkHttp adds them after the app's
@@ -780,6 +782,9 @@ What a host sees differs from iOS only where the HTTP stacks differ:
 - **Timing.** `startDate` is when the request reached Lantern's hook; `duration` ends with the
   app's last byte of the response body, or when the app closed it. A response the app closes
   before its end is `completed`, with `totalSize` set to the `Content-Length` it announced.
+  An `HttpURLConnection` the app drops without reading, closing or disconnecting ends once it
+  is garbage collected: `completed` if it had its response, the duration ending when that
+  arrived, and `cancelled` if it did not.
 - **Cancellation** (`Call.cancel()`, a cancelled Ktor coroutine, `disconnect()` before the
   response or in the middle of its body) ends a transaction as `failed` with the
   `errorDescription` `"cancelled"`, the same text iOS records.

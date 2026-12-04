@@ -111,8 +111,11 @@ redacted headers (`Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`
   transaction ends with the app's last byte and memory stays at the prefix however large the
   body. Redirects and authentication retries happen inside OkHttp; they come back as the
   response's chain of `priorResponse`s and are recorded one transaction per hop, with
-  `redirectedTo` on each followed 3xx, as on iOS. A cancelled call (`Call.cancel()`, a
-  cancelled Ktor coroutine) is recorded as `cancelled`.
+  `redirectedTo` on each followed 3xx, as on iOS. A hop shows the request body only if it
+  carried one (a 303 after a POST is a GET without it), and no response body: OkHttp
+  discards a hop's body before the interceptor sees the chain. A cancelled call
+  (`Call.cancel()`, a cancelled Ktor coroutine) is recorded as `cancelled`; any other
+  exception thrown below Lantern fails the row with its message.
 - **HttpURLConnection** is wrapped (`Lantern.track`) rather than caught through
   `URL.setURLStreamHandlerFactory`: that factory can be set once per process and libraries
   take it, and the platform handlers it would have to delegate to are hidden classes. The
@@ -120,6 +123,10 @@ redacted headers (`Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`
   everything else, and records `disconnect()` before the response, or in the middle of the
   body, as `cancelled`. The platform follows redirects out of sight, so the final URL is
   kept in an `X-Lantern-Final-URL` header, the Swift SDK's convention for the same case.
+  An app that only checks a status and drops the connection, without reading the body,
+  closing it or disconnecting, gives no signal at all; the row still ends, as on iOS, once
+  the garbage collector finds the connection unreachable (`UnreachableWatcher`), and its
+  duration ends when the response arrived.
 - **No `EventListener`.** The protocol carries a start date and a duration, which the
   interceptor measures itself, and an OkHttp client has a single listener slot, which is the
   app's.
