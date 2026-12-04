@@ -8,11 +8,13 @@ import Testing
 @testable import LanternHost
 import LanternKit
 
-/// The Mac's side of an Android session, end to end against a real device or emulator: adb
-/// discovery, the forward, the handshake, and every message the app sends on connect,
-/// decoded with the same channel types the window uses.
+/// The Mac's transport to an Android app, end to end against a real device or emulator: adb
+/// discovery, the forward, the handshake, every message the app sends on connect decoded
+/// with the same channel types the window uses, and the forward removed afterwards. The
+/// Mac app's model on top of this is tested by `LanternMacTests/AndroidSessionTests`.
 ///
-/// Runs only when `LANTERN_ANDROID_SERIAL` names a device that runs a Lantern app, e.g.:
+/// Runs only when `LANTERN_ANDROID_SERIAL` names a device that runs a Lantern app in the
+/// foreground (Android freezes apps in the background, and a frozen app never answers):
 ///
 /// ```
 /// cd android && ./gradlew :demo:installDebug && adb shell am start -n dev.lantern.demo/.MainActivity
@@ -22,39 +24,41 @@ import LanternKit
 /// `LANTERN_ANDROID_PACKAGE` picks the app (default `dev.lantern.demo`, Brew).
 @Suite("Android device", .serialized, .timeLimit(.minutes(1)), .enabled(if: TestDevice.serial != nil))
 struct AndroidDeviceTests {
-
-    /// What each plugin sends first when a host connects (docs/protocol.md §7).
-    static let firstMessages: [PluginID: String] = [
-        .defaults: "snapshot", .network: "history", .logs: "history", .files: "listing", .push: "status",
-    ]
+    /// How long the app has to say hello and send each plugin's first message.
+    private static let answerTimeout: Duration = .seconds(15)
 
     private let source = AndroidSource(locator: { ADBLocator() })
 
-    @Test func connectsAndReceivesTheAppAndEveryChannel() async throws {
+    @Test func connectsAndReceivesTheAppAndEveryChannelItServes() async throws {
         let serial = try #require(TestDevice.serial)
         let route = try await findApp(on: serial)
         let connection = try await source.connection(to: route)
-        await connection.start()
+        guard case .hostPort(_, let port) = connection.endpoint else { throw DiscoveryError.routeGone(route) }
+        let adb = ADB(executable: try #require(ADBLocator().locate()))
+        #expect(try await adb.forwards().contains { $0.serial == serial && $0.localPort == port.rawValue })
 
-        let session = try await handshake(over: connection)
-        let info = session.info
+        // Whatever happens next, the forward goes: a failed run must not leave one behind.
+        let app: ConnectedApp
+        do {
+            app = try await handshake(over: connection)
+        } catch {
+            await close(connection)
+            throw error
+        }
+        await close(connection)
+        #expect(try await !adb.forwards().contains { $0.serial == serial && $0.localPort == port.rawValue })
+
+        let info = app.info
         #expect(info.platform == .android)
         #expect(info.bundleID == TestDevice.package)
         #expect(info.systemName == "Android")
         #expect(info.systemVersion.contains("(API "))
         #expect(info.protocolVersion == LanternService.protocolVersion)
-        // Every plugin the app lists greeted the host with its first message, and it decoded.
+        try #require(!info.plugins.isEmpty, "The app serves no inspector at all")
         for plugin in info.plugins {
-            #expect(session.firstMessages[plugin] == Self.firstMessages[plugin], "\(plugin.rawValue)")
+            let message = try #require(app.firstMessages[plugin], "\(plugin.rawValue) sent nothing")
+            Self.checkFirstMessage(message, of: plugin, in: info)
         }
-
-        // Closing the connection removes the forward it used, and only that one.
-        guard case .hostPort(_, let port) = connection.endpoint else { throw DiscoveryError.routeGone(route) }
-        let adb = ADB(executable: try #require(ADBLocator().locate()))
-        #expect(try await adb.forwards().contains { $0.serial == serial && $0.localPort == port.rawValue })
-        await connection.cancel()
-        await source.connectionDidClose(connection)
-        #expect(try await !adb.forwards().contains { $0.serial == serial && $0.localPort == port.rawValue })
     }
 
     // MARK: - Steps
@@ -67,48 +71,87 @@ struct AndroidDeviceTests {
         return try #require(route, "\(TestDevice.package) isn't running with Lantern on \(serial); found \(report.listening)")
     }
 
+    private func close(_ connection: WireConnection) async {
+        await connection.cancel()
+        await source.connectionDidClose(connection)
+    }
+
     private struct ConnectedApp {
         let info: AppInfo
-        /// The first message's case name, per plugin.
-        var firstMessages: [PluginID: String] = [:]
+        /// Each plugin's first message, decoded with its channel's type.
+        var firstMessages: [PluginID: any Sendable] = [:]
+    }
+
+    private enum HandshakeError: Error, CustomStringConvertible {
+        case refused
+        case silent(heard: [PluginID])
+
+        var description: String {
+            switch self {
+            case .refused: "The app refused the handshake"
+            case .silent(let heard): "No complete answer within the timeout (heard from \(heard.map(\.rawValue))); is the app in the foreground?"
+            }
+        }
     }
 
     /// Says hello like the Mac app's `Link`, then reads until every listed plugin has spoken.
+    /// Gives up after ``answerTimeout`` by closing the connection, which ends the events.
     private func handshake(over connection: WireConnection) async throws -> ConnectedApp {
+        let timeout = Task {
+            try await Task.sleep(for: Self.answerTimeout)
+            await connection.cancel()
+        }
+        defer { timeout.cancel() }
+        await connection.start()
+
         var app: ConnectedApp?
         for await event in connection.events {
             switch event {
             case .ready:
                 connection.post(try Envelope(AppChannel.self, host: .hello(hostName: "Lantern tests", protocolVersion: LanternService.protocolVersion)))
             case .message(let envelope) where envelope.plugin == .app:
-                guard case .hello(let info) = try envelope.deviceMessage(of: AppChannel.self) else {
-                    Issue.record("The app refused the handshake")
-                    return try #require(app)
-                }
+                guard case .hello(let info) = try envelope.deviceMessage(of: AppChannel.self) else { throw HandshakeError.refused }
                 app = ConnectedApp(info: info)
             case .message(let envelope):
                 guard var current = app, current.firstMessages[envelope.plugin] == nil else { continue }
-                current.firstMessages[envelope.plugin] = try Self.caseName(of: envelope)
+                current.firstMessages[envelope.plugin] = try Self.decode(envelope)
                 app = current
-            case .closed(let reason):
-                Issue.record("Closed before every plugin spoke: \(reason ?? "no reason")")
+            case .closed:
+                break
             }
             if let app, Set(app.firstMessages.keys).isSuperset(of: app.info.plugins) { return app }
         }
-        return try #require(app)
+        throw HandshakeError.silent(heard: app.map { Array($0.firstMessages.keys) } ?? [])
     }
 
-    /// Decodes a device message with its channel's type, the way `Session` does, and names its case.
-    private static func caseName(of envelope: Envelope) throws -> String {
-        let message: Any = switch envelope.plugin {
+    /// Decodes a device message with its channel's type, the way `Session` does.
+    private static func decode(_ envelope: Envelope) throws -> any Sendable {
+        switch envelope.plugin {
         case .defaults: try envelope.deviceMessage(of: DefaultsChannel.self)
         case .network: try envelope.deviceMessage(of: NetworkChannel.self)
         case .logs: try envelope.deviceMessage(of: LogsChannel.self)
         case .files: try envelope.deviceMessage(of: FilesChannel.self)
         case .push: try envelope.deviceMessage(of: PushChannel.self)
-        default: "unknown"
+        default: envelope.plugin.rawValue
         }
-        return String(describing: message).prefix { $0 != "(" }.description
+    }
+
+    /// What each plugin sends first when a host connects (docs/protocol.md §7), with what it
+    /// must hold for an Android app.
+    private static func checkFirstMessage(_ message: any Sendable, of plugin: PluginID, in info: AppInfo) {
+        switch message {
+        case DefaultsChannel.DeviceMessage.snapshot(let snapshot):
+            #expect(snapshot.suite == nil, "The default preferences come first")
+        case FilesChannel.DeviceMessage.listing(let listing):
+            #expect(!listing.items.isEmpty, "An app's data directory is never empty (it has shared_prefs at least)")
+            #expect(listing.items.allSatisfy { !$0.path.isEmpty })
+        case NetworkChannel.DeviceMessage.history, LogsChannel.DeviceMessage.history:
+            break // May be empty: decoding it is the check.
+        case PushChannel.DeviceMessage.status(let status):
+            #expect(info.capabilities?.contains(AppCapability.pushDelivery) == true, "\(status)")
+        default:
+            Issue.record("\(plugin.rawValue) began with \(message)")
+        }
     }
 }
 

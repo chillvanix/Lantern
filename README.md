@@ -218,6 +218,7 @@ The repository is a Swift package plus two apps:
 | `Inject` | `libLanternInject.dylib`: the SDK's sources (symlinked) built for the Simulator under other module names, plus a constructor that starts it. `Scripts/build-inject.sh` builds it; the Mac app carries it gzipped in `Resources` (an iOS binary as nested code fails Gatekeeper) and unpacks it to Application Support. |
 | `Sources/LanternHost` | The Mac app's model below the window: the `DiscoverySource`s that find apps (loopback, usbmuxd, and adb for Android devices and emulators) and the push payload checks. Built into the app like LanternKit, and covered by `swift test`. |
 | `Apps/Mac` | The Mac app (SwiftUI, Observation). |
+| `Apps/MacTests` | The Mac app's model, tested inside the app: the workspace with fake discovery sources and a fake app on loopback, the push route, and a session with a real Android app when one is running. |
 | `Apps/Demo` | *Brew*, a small iOS app that exercises every inspector. |
 | `android` | The Android side, a Gradle build: the protocol in Kotlin (checked against the same fixtures), the Android SDK, host-side adb discovery, and the Android *Brew*. See [android/README.md](android/README.md). |
 
@@ -235,7 +236,7 @@ are tested against the same files.
 
 **Handshakes before framing.** A `WireConnection` can run a *prelude* over raw bytes before switching to frames. The usbmuxd client uses it to send `Connect` and read the reply on the very socket that then becomes the tunnel.
 
-**One way in per discovery source.** The Mac app finds apps through `DiscoverySource`s: the loopback port scan, usbmuxd for cabled iPhones, and adb for Android devices and emulators. Each reports the routes where an app listens and opens a connection to one; from the hello on, an app is an app wherever it was found. Adding a way in is a new conforming type. The Android source owns its `adb forward`s: each lives exactly as long as its connection, and is also removed when the app's socket disappears from `/proc/net/unix` and when Lantern quits.
+**One way in per discovery source.** The Mac app finds apps through `DiscoverySource`s: the loopback port scan, usbmuxd for cabled iPhones, and adb for Android devices and emulators. Each reports the routes where an app listens and opens a connection to one; from the hello on, an app is an app wherever it was found. Adding a way in is a new conforming type. The Android source owns its `adb forward`s: each lives exactly as long as its connection, and is also removed when the app's socket disappears from `/proc/net/unix` and when Lantern quits (quitting first waits for connections still being set up). An app that takes a connection but never says hello, as an Android app frozen in the background does, is tried again after 5, 10, 20 and then every 30 seconds instead of at every scan, and the sidebar's ⓘ names it.
 
 **Locks where callers are synchronous.** `URLProtocol` callbacks and `Lantern.log` from any thread need an ordered, non-suspending append, so their buffers use `OSAllocatedUnfairLock` rather than an actor. A coalescing `AsyncStream` (`bufferingNewest(1)`) wakes the plugin once per burst, and it ships one batch, so a thousand log lines become one message, not a thousand.
 
@@ -280,15 +281,21 @@ are tested against the same files.
 swift test                       # framing, loopback isolation, usbmuxd, interception, plugins
 cd Apps && xcodegen generate     # creates Lantern.xcodeproj (LanternMac, LanternDemo, LanternDemoNoSDK)
 open Lantern.xcodeproj
+xcodebuild test -project Lantern.xcodeproj -scheme LanternMac -destination 'platform=macOS'   # the Mac app's model
 ```
 
 For the Android side, `cd android && ./gradlew build` (see [android/README.md](android/README.md)).
 
-Android apps appear in the Mac app by themselves once adb is installed: it looks in `ANDROID_HOME`, Android Studio's SDK, the `PATH` and Homebrew, or wherever **Settings › Android** points. Without adb the sidebar only shows a quiet ⓘ that says how to get it. The Mac side's device test runs against a real emulator or device with the Android *Brew* running:
+Android apps appear in the Mac app by themselves once adb is installed: it looks in `ANDROID_HOME`, Android Studio's SDK, the `PATH` and Homebrew, or wherever **Settings › Android** points. Without adb the sidebar only shows a quiet ⓘ that says how to get it. Two device tests run against a real emulator or device with the Android *Brew* in the foreground (Android freezes background apps, and a frozen app never answers): the transport, and the Mac app's model on top of it, which also edits a preference and opens a folder through the session.
 
 ```bash
+adb shell am start -n dev.lantern.demo/.MainActivity
 LANTERN_ANDROID_SERIAL=emulator-5554 swift test --filter AndroidDeviceTests
+cd Apps && TEST_RUNNER_LANTERN_ANDROID_SERIAL=emulator-5554 xcodebuild test -project Lantern.xcodeproj \
+    -scheme LanternMac -destination 'platform=macOS' -only-testing:LanternMacTests/AndroidSessionTests
 ```
+
+Both check every channel the app serves. The Android SDK serves preferences and files so far; the model test lists the others it found missing, and `TEST_RUNNER_LANTERN_ANDROID_REQUIRE_ALL_CHANNELS=1` makes each a failure, for when the SDK serves them all.
 
 Run `LanternDemo` in a Simulator and `LanternMac` on your Mac. Pass `-demo` to the Mac app for sample data (an iOS and an Android demo app). `LanternDemoNoSDK` is the same demo without the package (*Brew NoSDK*): run it once, then **Relaunch with Lantern** to try the no-SDK path.
 
