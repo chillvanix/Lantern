@@ -8,6 +8,7 @@ package dev.lantern.android
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import java.net.HttpURLConnection
 
 /**
  * The release-build stand-in for the Lantern SDK: the same API, doing nothing. Every
@@ -31,6 +32,10 @@ public object Lantern {
     public fun registerDataStore(name: String, dataStore: DataStore<Preferences>) {
         // Nothing inspects the DataStore, so nothing keeps a reference to it.
     }
+
+    /** Returns [connection] itself: nothing records it. */
+    @JvmStatic
+    public fun track(connection: HttpURLConnection): HttpURLConnection = connection
 
     @JvmStatic
     public val isRunning: Boolean get() = false

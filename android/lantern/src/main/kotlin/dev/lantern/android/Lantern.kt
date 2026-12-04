@@ -14,10 +14,12 @@ import dev.lantern.android.defaults.RegisteredDataStore
 import dev.lantern.android.network.NetworkCapture
 import dev.lantern.android.network.NetworkRecorder
 import dev.lantern.android.network.ResponseMocks
+import dev.lantern.android.network.urlconnection.RecordedHttpURLConnection
 import dev.lantern.android.runtime.AndroidRuntime
 import dev.lantern.android.runtime.BuildGuard
 import dev.lantern.android.runtime.Launcher
 import dev.lantern.android.runtime.StartResult
+import java.net.HttpURLConnection
 
 /**
  * Lantern lets the Lantern host app (Mac or Windows) look inside your running Android app.
@@ -87,6 +89,29 @@ public object Lantern {
     public fun registerDataStore(name: String, dataStore: DataStore<Preferences>) {
         dataStores.register(name, RegisteredDataStore(name, dataStore))
     }
+
+    /**
+     * Shows a request made with `HttpURLConnection` in the network inspector, and lets hosts
+     * answer it with a response mock. Wrap the connection before connecting it, and use the
+     * returned one from then on:
+     *
+     * ```kotlin
+     * val https = URL(url).openConnection() as HttpsURLConnection
+     * https.sslSocketFactory = pinnedSocketFactory // TLS settings go on the original
+     * val connection = Lantern.track(https)
+     * val code = connection.responseCode
+     * ```
+     *
+     * The returned connection is a plain [HttpURLConnection] that forwards everything to
+     * [connection]. While Lantern isn't running it only forwards.
+     *
+     * Why a wrapper rather than catching every connection by itself through
+     * `URL.setURLStreamHandlerFactory`: that factory can be set once per process, and a
+     * library may have taken it already; and the platform's own handlers, which a factory
+     * would have to delegate to, are hidden classes that apps may not reach on recent Android.
+     */
+    @JvmStatic
+    public fun track(connection: HttpURLConnection): HttpURLConnection = RecordedHttpURLConnection(connection, network)
 
     /** Whether Lantern is listening for hosts. */
     @JvmStatic
