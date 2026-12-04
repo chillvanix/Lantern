@@ -111,10 +111,11 @@ final class FakeSession: InspectedSession {
         return try await fetchDefaults(suite: suite)
     }
 
-    func deleteDefault(_ key: String, suite: String?) async throws -> DefaultsSnapshot {
+    func deleteDefault(_ key: String, suite: String?) async throws -> Bool {
         try await roundTrip()
+        let existed = defaults[suite]?.contains { $0.key == key } ?? false
         defaults[suite]?.removeAll { $0.key == key }
-        return try await fetchDefaults(suite: suite)
+        return existed
     }
 
     func clearNetworkHistory() async throws {

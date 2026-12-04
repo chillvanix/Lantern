@@ -54,7 +54,8 @@ public protocol InspectedSession: AnyObject {
 
     func fetchDefaults(suite: String?) async throws -> DefaultsSnapshot
     func writeDefault(_ key: String, to value: PlistValue, suite: String?) async throws -> DefaultsSnapshot
-    func deleteDefault(_ key: String, suite: String?) async throws -> DefaultsSnapshot
+    /// Returns whether the key was set.
+    func deleteDefault(_ key: String, suite: String?) async throws -> Bool
 
     func clearNetworkHistory() async throws
     func clearLogHistory() async throws

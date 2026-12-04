@@ -172,7 +172,7 @@ struct ToolTests {
 
     @Test func mocksLifecycle() async throws {
         let added = await harness.call("mocks_add", [
-            "url_pattern": "https://api.test/menu*", "method": "get", "status": 503, "body": #"{"error":"down"}"#,
+            "url_pattern": "https://api.test/menu*", "method": "GET", "status": 503, "body": #"{"error":"down"}"#,
             "headers": [["name": "Retry-After", "value": "5"]], "delay_seconds": 1.5,
         ])
         #expect(!added.isError, "\(added.text)")

@@ -132,14 +132,14 @@ final class Session: Identifiable {
     /// Sends a message from the window; a failure is shown as an alert.
     func send<C: Channel>(_ channel: C.Type, _ message: C.HostMessage) {
         do {
-            deliver(try envelope(channel, message))
+            deliver(try makeEnvelope(channel, message))
         } catch {
             files.actionError = error.localizedDescription
         }
     }
 
     /// Encodes a host message, refusing one the app would drop the connection over.
-    func envelope<C: Channel>(_ channel: C.Type, _ message: C.HostMessage) throws -> Envelope {
+    func makeEnvelope<C: Channel>(_ channel: C.Type, _ message: C.HostMessage) throws -> Envelope {
         let envelope = try Envelope(channel, host: message)
         guard envelope.body.count < WireFrame.maximumHostMessageLength - 1_024 else {
             throw SessionError.tooLarge(limit: WireFrame.maximumHostMessageLength)

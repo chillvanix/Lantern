@@ -42,7 +42,7 @@ extension Session {
         answer: @escaping (C.DeviceMessage) throws -> Reply?
     ) async throws -> Reply {
         guard isReachable else { throw SessionError.disconnected(appName: appName) }
-        let envelope = try envelope(channel, message)
+        let envelope = try makeEnvelope(channel, message)
         do {
             return try await replies.expect(channel, delivery: delivery, within: timeout, after: { deliver(envelope) }, answer: answer)
         } catch is ReplyRouter.Timeout {
@@ -75,14 +75,14 @@ extension Session {
         }
     }
 
-    /// Removes a key and returns the suite once the app reports it gone.
-    func deleteDefault(_ key: String, suite: String?) async throws -> DefaultsSnapshot {
+    /// Removes a key, returning once the app reports it gone. Returns whether it was set.
+    func deleteDefault(_ key: String, suite: String?) async throws -> Bool {
         let current = try await fetchDefaults(suite: suite)
-        guard current.entries.contains(where: { $0.key == key }) else { return current }
+        guard current.entries.contains(where: { $0.key == key }) else { return false }
         return try await request(DefaultsChannel.self, .remove(key: key, suite: suite)) { message in
             guard case .snapshot(let snapshot) = message, snapshot.suite == suite,
                   !snapshot.entries.contains(where: { $0.key == key }) else { return nil }
-            return snapshot
+            return true
         }
     }
 

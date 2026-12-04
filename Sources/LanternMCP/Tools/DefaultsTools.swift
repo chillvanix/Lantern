@@ -111,12 +111,8 @@ enum DefaultsTools {
     ) { call in
         let suiteName = try call.arguments.string("suite")
         let key = try call.arguments.requiredString("key")
-        let session = try call.session()
-        let existed = try await session.fetchDefaults(suite: suiteName).entries.contains { $0.key == key }
-        if existed {
-            _ = try await session.deleteDefault(key, suite: suiteName)
-        }
-        return ["suite": .init(suiteName), "key": .string(key), "removed": .bool(existed)]
+        let removed = try await call.session().deleteDefault(key, suite: suiteName)
+        return ["suite": .init(suiteName), "key": .string(key), "removed": .bool(removed)]
     }
 
     private static func describe(_ suite: String?) -> String {

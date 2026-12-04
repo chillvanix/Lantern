@@ -126,12 +126,14 @@ extension MockRule {
         return nil
     }
 
-    /// The rule as it is saved: pattern and name trimmed, the delay within limits, and a JSON
-    /// body without a type labelled as JSON (it would reach the app as octet-stream).
+    /// The rule as it is saved: pattern and name trimmed, the method in capitals (as the
+    /// editor's menu has it; matching ignores case), the delay within limits, and a JSON body
+    /// without a type labelled as JSON (it would reach the app as octet-stream).
     func normalized() -> MockRule {
         var rule = self
         rule.urlPattern = urlPattern.trimmingCharacters(in: .whitespacesAndNewlines)
         rule.name = name.trimmingCharacters(in: .whitespaces)
+        rule.method = method.map { $0.trimmingCharacters(in: .whitespaces).uppercased() }
         rule.delay = min(max(delay, 0), Self.maximumDelay)
         if rule.headers[name: "Content-Type"] == nil, !body.isEmpty,
            (try? JSONSerialization.jsonObject(with: body, options: .fragmentsAllowed)) != nil {

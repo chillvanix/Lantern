@@ -150,7 +150,7 @@ enum MockTools {
     /// host's (the same checks as its editor), done when the rule is saved.
     private static func apply(_ arguments: ToolArguments, to rule: inout MockRule) throws {
         if let name = try arguments.string("name") { rule.name = name }
-        if arguments.contains("method") { rule.method = try arguments.string("method").map { $0.uppercased() } }
+        if arguments.contains("method") { rule.method = try arguments.string("method") }
         if let pattern = try arguments.string("url_pattern") { rule.urlPattern = pattern }
         if let status = try arguments.integer("status", in: 100...599) { rule.statusCode = status }
         if let delay = try arguments.number("delay_seconds", in: 0...MockRule.maximumDelay) { rule.delay = delay }
