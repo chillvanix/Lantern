@@ -23,6 +23,57 @@ jobs:
       - name: SwiftLint
         run: swiftlint lint --strict --reporter github-actions-logging
 
+  # The Android SDK, the Kotlin protocol (against the same golden fixtures as Swift), the
+  # host library and the demo: everything Gradle builds, with unit tests and lint. On Linux,
+  # which has the Android SDK preinstalled.
+  android:
+    name: Android build and unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Build and test
+        run: ./gradlew build --stacktrace
+
+  # The SDK on a real Android runtime and the host talking to it over adb, on an emulator.
+  # Linux runners have KVM, so an x86_64 emulator boots in a couple of minutes.
+  android-device:
+    name: Android device tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: android
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Instrumented and host-to-device tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          working-directory: android
+          script: |
+            ./gradlew :lantern:connectedDebugAndroidTest --stacktrace
+            ./gradlew :host:deviceTest --stacktrace
+
   # One macOS job for tests and builds: separate ones would each wait for a macOS runner,
   # and a job that never gets one is cancelled after 15 minutes.
   macos:
