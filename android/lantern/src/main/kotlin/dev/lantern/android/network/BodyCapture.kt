@@ -29,6 +29,10 @@ internal class BodyCapture(private val limit: Int) {
         @Synchronized get
         private set
 
+    /** Whether the prefix has all the bytes it keeps: what follows is only counted. */
+    val isFull: Boolean
+        @Synchronized get() = prefix.size() >= limit
+
     /**
      * Counts [byteCount] more bytes. [copyPrefix] is called only while the prefix has room,
      * and is asked for the first `n` of the new bytes, so a stream that has filled the

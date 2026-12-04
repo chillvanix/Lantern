@@ -12,6 +12,7 @@ import dev.lantern.android.network.NetworkRecorder
 import dev.lantern.android.network.ResponseMocks
 import dev.lantern.android.network.describeFailure
 import dev.lantern.android.network.finishReading
+import dev.lantern.protocol.HttpBody
 import dev.lantern.protocol.MockRule
 import java.io.IOException
 import kotlin.time.Instant
@@ -35,7 +36,8 @@ import okhttp3.ResponseBody.Companion.toResponseBody
  * Redirects and authentication retries happen below it, inside OkHttp. They come back on the
  * response as its chain of `priorResponse`s, and each hop is recorded as a transaction of its
  * own, the first with the app's own request, so the list reads as on iOS: `302 → 200`, with
- * `redirectedTo` on the 302. A mock rule answers the request the app made; a 3xx it returns
+ * `redirectedTo` on the 302. A hop has no response body: OkHttp discards it before Lantern
+ * sees the chain (iOS records it). A mock rule answers the request the app made; a 3xx it returns
  * is delivered as is, not followed — what the rule asked the app to get, as on iOS.
  *
  * Timing comes from the call itself (start to last body byte) and from OkHttp's own response
@@ -60,7 +62,9 @@ internal class LanternInterceptor(private val capture: NetworkCapture) : Interce
             val id = recorder.begin(request.method, request.url.toString(), request.recordedHeaders(), rule?.id)
             return try {
                 if (rule != null) answer(id, rule) else proceed(id)
-            } catch (error: IOException) {
+            } catch (error: Exception) {
+                // Not only IOException: an interceptor below Lantern, or a body that can't be
+                // written again, may throw anything, and the row must not stay pending.
                 recordUnsentBody(id)
                 recorder.finish(id, body = null, failure = describeFailure(error, isCancelled))
                 throw error
@@ -71,7 +75,7 @@ internal class LanternInterceptor(private val capture: NetworkCapture) : Interce
             val outgoing = if (requestBody == null) request else request.newBuilder().method(request.method, requestBody).build()
             val response = chain.proceed(outgoing)
             val lastHop = recordHops(id, response)
-            recorder.recordRequestBody(lastHop, requestBody?.captured)
+            recorder.recordRequestBody(lastHop, bodySentWith(response.request))
             recorder.receive(lastHop, response.code, response.headers)
             return recordBody(lastHop, response)
         }
@@ -110,7 +114,7 @@ internal class LanternInterceptor(private val capture: NetworkCapture) : Interce
             for ((index, hop) in hops.withIndex()) {
                 val next = hops.getOrNull(index + 1)?.request ?: response.request
                 val endedAt = Instant.fromEpochMilliseconds(hop.receivedResponseAtMillis)
-                recorder.recordRequestBody(id, requestBody?.captured.takeIf { hop.request.body != null })
+                recorder.recordRequestBody(id, bodySentWith(hop.request))
                 recorder.receive(id, hop.code, hop.headers)
                 recorder.finishHop(id, redirectedTo = next.url.toString().takeIf { hop.isRedirect }, endDate = endedAt)
                 id = recorder.begin(next.method, next.url.toString(), next.recordedHeaders(), startDate = endedAt)
@@ -148,6 +152,13 @@ internal class LanternInterceptor(private val capture: NetworkCapture) : Interce
             }
             return builder.build()
         }
+
+        /**
+         * The app's body, if [hop] carried it. A 307 or 308 sends the body again; a 301, 302
+         * or 303 after a POST turns the request into a GET without one, and that GET's row
+         * must not show a body that was never sent.
+         */
+        private fun bodySentWith(hop: Request): HttpBody? = requestBody?.captured.takeIf { hop.body != null }
 
         private fun recordUnsentBody(id: Uuid) {
             recorder.recordRequestBody(id, requestBody?.captureUnsent())
