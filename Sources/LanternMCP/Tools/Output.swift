@@ -43,26 +43,48 @@ enum Output {
     ///   - totalSize: The size of the whole thing, when `data` is already only part of it.
     ///   - forceBase64: Return base64 even for text.
     static func bytes(_ data: Data, totalSize: Int? = nil, limit: Int, forceBase64: Bool = false) -> [String: JSONValue] {
-        let shown = data.prefix(limit)
         let size = max(totalSize ?? data.count, data.count)
-        let text = forceBase64 ? nil : utf8Text(shown, isComplete: shown.count == size)
+        let cut = data.prefix(limit)
+        let text = forceBase64 ? nil : utf8Prefix(of: cut, isComplete: cut.count == size)
+        // `returned_bytes` counts what `content` holds, so a client can resume reading there.
+        let returnedBytes = text?.byteCount ?? cut.count
         return [
             "encoding": text == nil ? "base64" : "utf8",
-            "content": .string(text ?? shown.base64EncodedString()),
+            "content": .string(text?.string ?? cut.base64EncodedString()),
             "size": .integer(size),
-            "returned_bytes": .integer(shown.count),
-            "truncated": .bool(shown.count < size),
+            "returned_bytes": .integer(returnedBytes),
+            "truncated": .bool(returnedBytes < size),
         ]
     }
 
-    /// Decodes UTF-8 text. A cut prefix may end inside a multi-byte character; up to three
-    /// trailing bytes are dropped to find the boundary before deciding the data isn't text.
-    private static func utf8Text(_ data: Data, isComplete: Bool) -> String? {
-        let tolerance = isComplete ? 0 : min(3, data.count)
-        for dropped in 0...tolerance {
-            if let text = String(data: data.dropLast(dropped), encoding: .utf8) { return text }
+    /// The bytes as UTF-8 text, or `nil` when they aren't text. A cut prefix may end inside a
+    /// multi-byte character; that partial character is left out (it says nothing a model can
+    /// read), and `byteCount` says how many bytes the text holds.
+    private static func utf8Prefix(of data: Data, isComplete: Bool) -> (string: String, byteCount: Int)? {
+        let text = isComplete ? data : data.dropLast(partialCharacterLength(atEndOf: data))
+        return String(data: text, encoding: .utf8).map { ($0, text.count) }
+    }
+
+    /// How many bytes at the end of `data` begin a UTF-8 character that the data cuts short:
+    /// a lead byte announcing more continuation bytes (`10xxxxxx`) than follow it. Zero when
+    /// the data ends on a character boundary, or when the end isn't UTF-8 at all (decoding
+    /// then fails on its own).
+    private static func partialCharacterLength(atEndOf data: Data) -> Int {
+        var continuationBytes = 0
+        for byte in data.suffix(4).reversed() {
+            if byte & 0b1100_0000 == 0b1000_0000 {
+                continuationBytes += 1
+                continue
+            }
+            let characterLength = switch byte {
+            case 0xF0...: 4
+            case 0xE0...: 3
+            case 0xC0...: 2
+            default: 1
+            }
+            return characterLength > continuationBytes + 1 ? continuationBytes + 1 : 0
         }
-        return nil
+        return 0
     }
 
     /// A long string cut to `limit` characters, with what was left out said at the end.
