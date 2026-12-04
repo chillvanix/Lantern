@@ -48,10 +48,13 @@ struct AndroidDeviceTests {
             #expect(session.firstMessages[plugin] == Self.firstMessages[plugin], "\(plugin.rawValue)")
         }
 
+        // Closing the connection removes the forward it used, and only that one.
+        guard case .hostPort(_, let port) = connection.endpoint else { throw DiscoveryError.routeGone(route) }
+        let adb = ADB(executable: try #require(ADBLocator().locate()))
+        #expect(try await adb.forwards().contains { $0.serial == serial && $0.localPort == port.rawValue })
         await connection.cancel()
         await source.connectionDidClose(connection)
-        let forwards = try await ADB(executable: try #require(ADBLocator().locate())).forwards()
-        #expect(!forwards.contains { $0.serial == serial && $0.remote.hasSuffix(route.socketName ?? "") })
+        #expect(try await !adb.forwards().contains { $0.serial == serial && $0.localPort == port.rawValue })
     }
 
     // MARK: - Steps

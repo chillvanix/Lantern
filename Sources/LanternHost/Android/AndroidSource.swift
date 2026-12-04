@@ -99,6 +99,12 @@ public actor AndroidSource: DiscoverySource {
         await remove([forward])
     }
 
+    public func releaseAll() async {
+        let all = Array(forwards.values)
+        forwards = [:]
+        await remove(all)
+    }
+
     // MARK: - Steps
 
     /// The routes of the apps listening on one device, after tidying its forwards.

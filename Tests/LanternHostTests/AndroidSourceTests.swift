@@ -158,6 +158,20 @@ struct AndroidSourceTests {
         #expect(fake.forwards.count == 3)
     }
 
+    /// Quitting Lantern removes its forwards; adb would otherwise keep them until it restarts.
+    @Test func releasingRemovesEveryForwardThisSourceMade() async throws {
+        let fake = FakeADB()
+        fake.attach("emulator-5554", .init(sockets: [brew, notes]))
+        fake.addForward("emulator-5554", port: 9_222, to: "chrome_devtools_remote")
+        let source = source(fake)
+        _ = await source.scan(skipping: [])
+        _ = try await source.connection(to: .adb(serial: "emulator-5554", socketName: brew))
+        _ = try await source.connection(to: .adb(serial: "emulator-5554", socketName: notes))
+
+        await source.releaseAll()
+        #expect(fake.forwards.map(\.localPort) == [9_222])
+    }
+
     @Test func connectingToAnotherSourcesRouteIsRefused() async {
         let source = source(FakeADB())
         await #expect(throws: DiscoveryError.foreignRoute(.loopback(port: 47_210))) {

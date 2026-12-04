@@ -46,8 +46,10 @@ public struct ADBDevice: Hashable, Sendable {
         self.model = model
     }
 
+    public var isEmulator: Bool { Self.isEmulator(serial: serial) }
+
     /// Emulators are named after the console port they listen on: `emulator-5554`.
-    public var isEmulator: Bool { serial.hasPrefix("emulator-") }
+    public static func isEmulator(serial: String) -> Bool { serial.hasPrefix("emulator-") }
 
     /// What to call the device in the window.
     public var displayName: String { model ?? serial }

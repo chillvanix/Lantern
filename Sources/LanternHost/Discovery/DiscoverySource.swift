@@ -32,10 +32,15 @@ public protocol DiscoverySource: AnyObject, Sendable {
     /// A connection this source made has closed: release whatever ``connection(to:)`` set
     /// up for it. The next scan reports its route again if the app is still listening.
     func connectionDidClose(_ connection: WireConnection) async
+
+    /// The host is quitting: undo whatever outlives it on its own (adb keeps a forward until
+    /// it is removed). Connections close with the host's process.
+    func releaseAll() async
 }
 
 public extension DiscoverySource {
     func connectionDidClose(_ connection: WireConnection) async {}
+    func releaseAll() async {}
 }
 
 /// What one scan of a ``DiscoverySource`` found.
