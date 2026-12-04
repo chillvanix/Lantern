@@ -11,6 +11,15 @@ import android.app.NotificationManager
 import android.content.Context
 import android.util.Log
 import androidx.core.content.edit
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.byteArrayPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import java.io.File
 import java.util.UUID
 import kotlin.random.Random
@@ -39,6 +48,46 @@ class DemoActions(private val context: Context, private val api: DemoApi = DemoA
         }
         Log.i(TAG_CART, "Cart now has ${cart.length()} items")
         return "Cart has ${cart.length()} items"
+    }
+
+    /** A second SharedPreferences file, which Lantern lists as the suite "brew.loyalty". */
+    fun stampLoyaltyCard(): String {
+        val card = context.getSharedPreferences(LOYALTY_SUITE, Context.MODE_PRIVATE)
+        val stamps = card.getInt("stamps", 0) + 1
+        card.edit {
+            putInt("stamps", stamps)
+            putLong("memberSince", card.getLong("memberSince", System.currentTimeMillis()))
+            putFloat("discount", if (stamps >= 10) 0.1f else 0f)
+            putString("tier", if (stamps >= 10) "gold" else "regular")
+            putStringSet("favourites", setOf(DRINKS.random(), DRINKS.random()))
+        }
+        return "Loyalty card has $stamps stamps"
+    }
+
+    // MARK: - DataStore
+
+    /** Every type DataStore stores, in the DataStore the host may edit. */
+    suspend fun saveBrewSettings(): String {
+        context.brewSettings.edit { settings ->
+            settings[stringPreferencesKey("method")] = listOf("V60", "AeroPress", "Chemex").random()
+            settings[intPreferencesKey("grindSize")] = Random.nextInt(8, 30)
+            settings[longPreferencesKey("lastBrewAt")] = System.currentTimeMillis()
+            settings[floatPreferencesKey("waterTemperature")] = Random.nextInt(88, 97).toFloat()
+            settings[doublePreferencesKey("ratio")] = 1.0 / Random.nextInt(14, 18)
+            settings[booleanPreferencesKey("bloom")] = Random.nextBoolean()
+            settings[stringSetPreferencesKey("beans")] = BEANS.shuffled().take(Random.nextInt(1, BEANS.size + 1)).toSet()
+            settings[byteArrayPreferencesKey("recipeHash")] = Random.nextBytes(8)
+        }
+        return "Saved brew settings to DataStore"
+    }
+
+    /** A DataStore the app doesn't register with Lantern: the host shows it, read-only. */
+    suspend fun cacheBeanOrigins(): String {
+        context.brewCache.edit { cache ->
+            cache[stringPreferencesKey("origins")] = BEANS.joinToString()
+            cache[longPreferencesKey("fetchedAt")] = System.currentTimeMillis()
+        }
+        return "Cached bean origins in DataStore"
     }
 
     // MARK: - Network
@@ -91,6 +140,23 @@ class DemoActions(private val context: Context, private val api: DemoApi = DemoA
         }
     }
 
+    /** App-specific external storage, which Lantern shows under "@external". */
+    suspend fun exportOrders(): String = withContext(Dispatchers.IO) {
+        val folder = context.getExternalFilesDir("exports") ?: return@withContext "No external storage"
+        val order = JSONObject().put("orderId", "ord_" + UUID.randomUUID().toString().take(6)).put("total", 120)
+        File(folder, "orders.json").writeText(JSONArray().put(order).toString(2))
+        "Exported orders.json to external storage"
+    }
+
+    /** A file bigger than Lantern's 8 MiB preview: the host downloads it in 4 MiB chunks. */
+    suspend fun saveLargeBackup(): String = withContext(Dispatchers.IO) {
+        val block = ByteArray(BACKUP_BLOCK_SIZE) { it.toByte() }
+        File(context.noBackupFilesDir, "backup.sqlite").outputStream().buffered().use { output ->
+            repeat(BACKUP_SIZE / BACKUP_BLOCK_SIZE) { output.write(block) }
+        }
+        "Saved a ${BACKUP_SIZE / (1024 * 1024)} MiB backup to no_backup"
+    }
+
     suspend fun clearCaches(): String = withContext(Dispatchers.IO) {
         File(context.cacheDir, "menu").deleteRecursively()
         Log.w("Storage", "Caches cleared by user")
@@ -118,6 +184,10 @@ class DemoActions(private val context: Context, private val api: DemoApi = DemoA
 
     private companion object {
         const val CART_KEY = "cart.items"
+        const val LOYALTY_SUITE = "brew.loyalty"
+        const val BACKUP_SIZE = 12 * 1024 * 1024
+        const val BACKUP_BLOCK_SIZE = 64 * 1024
+        val BEANS = listOf("Ethiopia Guji", "Kenya Nyeri", "Colombia Huila")
         const val TAG_CART = "Cart"
         const val ORDERS_CHANNEL = "orders"
         val DRINKS = listOf("Flat White", "Cortado", "Cold Brew", "Cappuccino", "Matcha Latte")

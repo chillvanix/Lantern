@@ -81,6 +81,10 @@ fun PlaygroundScreen(actions: DemoActions, isLanternRunning: Boolean) {
                 item { Text(result, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
             }
             preferencesSection(actions, onResult = { lastResult = it })
+            section("DataStore", "brew_settings is registered with Lantern and editable from the host; brew_cache is read-only there.") {
+                ActionButton("Save brew settings") { perform(actions::saveBrewSettings) }
+                ActionButton("Cache bean origins") { perform(actions::cacheBeanOrigins) }
+            }
             section("Network", "Recorded by the network inspector; mock any of them from the host.") {
                 ActionButton("Load menu") { perform(actions::loadMenu) }
                 ActionButton("Place order (POST)") { perform { actions.placeOrder(actions.preferences.getString("milk", "oat")!!) } }
@@ -93,9 +97,11 @@ fun PlaygroundScreen(actions: DemoActions, isLanternRunning: Boolean) {
                 ActionButton("println()") { lastResult = actions.printLine() }
                 ActionButton("Log.wtf") { lastResult = actions.logFault() }
             }
-            section("Files", "In the app's data directory: browse, preview and download them.") {
+            section("Files", "In the app's data directory and external storage: browse, preview and download them.") {
                 ActionButton("Save a receipt") { perform(actions::saveReceipt) }
                 ActionButton("Cache menu JSON") { perform(actions::cacheMenu) }
+                ActionButton("Export orders (external storage)") { perform(actions::exportOrders) }
+                ActionButton("Save a 12 MiB backup") { perform(actions::saveLargeBackup) }
                 ActionButton("Clear caches") { perform(actions::clearCaches) }
             }
             notificationsSection(actions, onResult = { lastResult = it })
@@ -171,6 +177,7 @@ private fun LazyListScope.preferencesSection(actions: DemoActions, onResult: (St
                 }
             }
             ActionButton("Add a cart item") { onResult(actions.addCartItem()) }
+            ActionButton("Stamp the loyalty card (another file)") { onResult(actions.stampLoyaltyCard()) }
         }
     }
 }

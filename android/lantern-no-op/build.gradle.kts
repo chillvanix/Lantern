@@ -30,3 +30,8 @@ kotlin {
     explicitApi()
     compilerOptions { jvmTarget = JvmTarget.JVM_17 }
 }
+
+dependencies {
+    // Only for the signature of Lantern.registerDataStore; the app brings DataStore itself.
+    compileOnly(libs.androidx.datastore.preferences.core)
+}
