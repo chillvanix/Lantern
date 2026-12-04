@@ -21,13 +21,16 @@ import androidx.compose.ui.platform.LocalContext
 import dev.lantern.android.Lantern
 
 /**
- * The demo's only screen. Lantern needs no code here: AndroidX Startup started it with the
- * process (debug builds), or the no-op artifact stands in for it (release builds).
+ * The demo's only screen. Lantern needs no code to start: AndroidX Startup started it with
+ * the process (debug builds), or the no-op artifact stands in for it (release builds). The
+ * one call here is optional: it makes a DataStore editable from the host.
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Where an app creates its DataStore, it hands it to Lantern so that a host can edit it.
+        Lantern.registerDataStore(BrewDataStores.SETTINGS, applicationContext.brewSettings)
         val actions = DemoActions(applicationContext)
         setContent {
             BrewTheme {
