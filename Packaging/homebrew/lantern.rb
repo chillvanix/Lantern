@@ -9,7 +9,7 @@ cask "lantern" do
   desc "Look inside running iOS apps: defaults, network, logs, files and push"
   homepage "https://github.com/chillvanix/Lantern"
 
-  depends_on macos: ">= :sequoia"
+  depends_on macos: :sequoia
 
   app "Lantern.app"
 
