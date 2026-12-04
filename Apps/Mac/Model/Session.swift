@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import LanternHost
 import LanternKit
 import Observation
 
@@ -78,6 +79,8 @@ final class Session: Identifiable {
 
     @ObservationIgnored private var link: Link?
     @ObservationIgnored private var demoDevice: DemoDevice?
+    /// Requests waiting for the app's answer (the `AppConnection` requests).
+    @ObservationIgnored let replies = ReplyRouter()
 
     init(info: AppInfo) {
         self.id = info.sessionID
@@ -102,6 +105,8 @@ final class Session: Identifiable {
     var deviceName: String { info?.deviceName ?? "Unknown Device" }
     var systemDescription: String { info.map { "\($0.systemName) \($0.systemVersion)" } ?? "" }
     var hasLiveLink: Bool { link != nil }
+    /// Whether messages sent now reach an app: a live link, or the in-memory demo device.
+    var isReachable: Bool { isDemo || hasLiveLink }
 
     // MARK: - Connection
 
@@ -118,23 +123,23 @@ final class Session: Identifiable {
         guard link === self.link else { return }
         self.link = nil
         status = .disconnected(reason: reason)
+        replies.failAll(with: SessionError.disconnected(appName: appName))
     }
 
     func disconnect() {
         link?.cancel()
     }
 
+    /// Sends a message from the window; a failure is shown as an alert.
     func send<C: Channel>(_ channel: C.Type, _ message: C.HostMessage) {
-        guard let envelope = try? Envelope(channel, host: message) else { return }
-        // The app drops the connection on host messages over its limit; don't send one.
-        guard envelope.body.count < WireFrame.maximumHostMessageLength - 1_024 else {
-            files.actionError = "That change is too large to send to the app (limit \(Format.bytes(WireFrame.maximumHostMessageLength)))."
-            return
+        do {
+            deliver(try Envelope(checked: channel, host: message))
+        } catch {
+            files.actionError = error.localizedDescription
         }
-        deliver(envelope)
     }
 
-    private func deliver(_ envelope: Envelope) {
+    func deliver(_ envelope: Envelope) {
         if let demoDevice {
             demoDevice.receive(envelope)
         } else {
@@ -144,6 +149,8 @@ final class Session: Identifiable {
 
     /// Routes a device message to the store that owns its plugin.
     func receive(_ envelope: Envelope) {
+        // An answer only the request that asked for it should see.
+        if replies.deliver(envelope) { return }
         do {
             switch envelope.plugin {
             case .app:
@@ -173,6 +180,21 @@ final class Session: Identifiable {
             }
         } catch {
             print("Lantern: could not decode \(envelope.plugin.rawValue) message: \(error)")
+        }
+    }
+}
+
+// MARK: - Requests
+
+/// Gives the session the requests that wait for the app's answer (`fetchDefaults`,
+/// `listDirectory`, …), which the MCP tools use.
+extension Session: AppConnection {
+    /// Deletes a file or folder. The answer is the caller's, but when the window is showing
+    /// the folder it was in, the window sees the item go too.
+    func removeFile(_ path: String) async throws {
+        let parent = try await removeItem(at: path)
+        if files.listing?.path == parent.path {
+            files.apply(.listing(parent))
         }
     }
 }
@@ -226,31 +248,39 @@ extension Session {
     /// running too (that's how to test a cold start from a notification tap).
     var canSendPush: Bool { isDemo || info?.simulatorUDID != nil }
 
-    func sendPush(_ text: String) {
+    /// Sends a push, keeps it in the Sent list, and returns how delivery went.
+    @discardableResult
+    func sendPush(_ text: String) async -> SentPush.Result {
         let id = push.record(text)
+        let result = await attemptDelivery(of: text)
+        push.finish(id, with: result)
+        if result == .delivered, !isDemo {
+            // Give Notification Center a moment, then ask the app what arrived.
+            Task {
+                try? await Task.sleep(for: .seconds(1))
+                refreshPushStatus()
+            }
+        }
+        return result
+    }
+
+    private func attemptDelivery(of text: String) async -> SentPush.Result {
         if let demoDevice {
             demoDevice.simulatePush(text)
-            push.finish(id, with: .delivered)
-            return
+            return .delivered
         }
         guard let info, let udid = info.simulatorUDID else {
-            push.finish(id, with: .failed("Only Simulator apps can receive pushes from Lantern for now."))
-            return
+            return .failed("Only Simulator apps can receive pushes from Lantern for now.")
         }
         switch SimulatorPush.validate(text) {
         case .failure(let failure):
-            push.finish(id, with: .failed(failure.message))
+            return .failed(failure.message)
         case .success(let payload):
-            Task {
-                do {
-                    try await SimulatorPush.send(payload, bundleID: info.bundleID, simulatorUDID: udid)
-                    push.finish(id, with: .delivered)
-                    // Give Notification Center a moment, then ask the app what arrived.
-                    try? await Task.sleep(for: .seconds(1))
-                    send(PushChannel.self, .refresh)
-                } catch {
-                    push.finish(id, with: .failed(error.localizedDescription))
-                }
+            do {
+                try await SimulatorPush.send(payload, bundleID: info.bundleID, simulatorUDID: udid)
+                return .delivered
+            } catch {
+                return .failed(error.localizedDescription)
             }
         }
     }
@@ -269,7 +299,7 @@ extension Session {
 
     /// Sends this app's rules; the app replaces whatever it had.
     func pushMocks() {
-        guard supportsMocks, isDemo || hasLiveLink else { return }
+        guard supportsMocks, isReachable else { return }
         let message = NetworkChannel.HostMessage.setMocks(mocks)
         guard let envelope = try? Envelope(NetworkChannel.self, host: message) else { return }
         guard envelope.body.count < WireFrame.maximumHostMessageLength - 1_024 else {

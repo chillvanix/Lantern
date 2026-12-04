@@ -39,6 +39,16 @@ targets:
     dependencies:
       - target: LanternKit
         embed: false # static: linked into the app binary, nothing to copy
+      - target: LanternHost
+        embed: false
+      - target: LanternMCP
+        embed: false
+      # The stdio bridge MCP clients launch, next to the app's own executable.
+      - target: lantern-mcp
+        embed: true
+        codeSign: true
+        copy:
+          destination: executables
     info:
       path: Mac/Info.plist
       properties:
@@ -99,6 +109,65 @@ targets:
         # Signed release builds sign every framework target, and signing needs an Info.plist.
         GENERATE_INFOPLIST_FILE: YES
         # Same rules as the package target: Swift 6, nothing implicitly on the main actor.
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+        SWIFT_APPROACHABLE_CONCURRENCY: NO
+        SKIP_INSTALL: YES
+
+  # The model below the window (requests to the app, mock rules), from the package's sources.
+  LanternHost:
+    type: framework.static
+    platform: macOS
+    sources:
+      - path: ../Sources/LanternHost
+        group: Packages
+    dependencies:
+      - target: LanternKit
+        embed: false
+    settings:
+      base:
+        PRODUCT_NAME: LanternHost
+        PRODUCT_BUNDLE_IDENTIFIER: dev.lantern.host
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+        SWIFT_APPROACHABLE_CONCURRENCY: NO
+        SKIP_INSTALL: YES
+
+  # The MCP server (protocol, tools, socket transport), from the package's sources like LanternKit.
+  LanternMCP:
+    type: framework.static
+    platform: macOS
+    sources:
+      - path: ../Sources/LanternMCP
+        group: Packages
+    dependencies:
+      - target: LanternKit
+        embed: false
+    settings:
+      base:
+        PRODUCT_NAME: LanternMCP
+        PRODUCT_BUNDLE_IDENTIFIER: dev.lantern.mcp
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+        SWIFT_APPROACHABLE_CONCURRENCY: NO
+        SKIP_INSTALL: YES
+
+  # `lantern-mcp`: what an MCP client starts. Relays stdio to the running app's socket.
+  lantern-mcp:
+    type: tool
+    platform: macOS
+    sources:
+      - path: ../Sources/lantern-mcp
+        group: Packages
+    dependencies:
+      - target: LanternMCP
+        embed: false
+      - target: LanternKit
+        embed: false
+    settings:
+      base:
+        PRODUCT_NAME: lantern-mcp
+        PRODUCT_BUNDLE_IDENTIFIER: dev.lantern.mcp.bridge
+        ENABLE_HARDENED_RUNTIME: YES
         SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
         SWIFT_APPROACHABLE_CONCURRENCY: NO
         SKIP_INSTALL: YES
