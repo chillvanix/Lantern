@@ -29,6 +29,8 @@ include(":protocol")
 // Frames over blocking streams, with coroutines. JVM, so it serves an Android socket and a
 // desktop TCP socket alike.
 include(":transport")
+// What a desktop host needs to reach Android apps: adb, socket discovery, the handshake.
+include(":host")
 // The Android SDK, and its no-op twin for release builds.
 include(":lantern")
 include(":lantern-no-op")

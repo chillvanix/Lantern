@@ -51,7 +51,9 @@ public class WireConnection(
     private val isClosed = AtomicBoolean(false)
 
     /**
-     * The peer's frames, in order. Collect it once.
+     * The peer's frames, in order. Collect it from one coroutine at a time; a collection
+     * that stops early (`first { … }` during a handshake) leaves the following frames for
+     * the next one.
      *
      * The next frame is read only after the collector has handled the previous one, so a
      * slow consumer slows the peer down (through the socket's own buffers) instead of
