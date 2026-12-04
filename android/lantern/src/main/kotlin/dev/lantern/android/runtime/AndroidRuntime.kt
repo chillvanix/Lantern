@@ -12,6 +12,8 @@ import dev.lantern.android.defaults.DataStoreRegistry
 import dev.lantern.android.defaults.DefaultsPlugin
 import dev.lantern.android.files.AndroidFileRoots
 import dev.lantern.android.files.FilesPlugin
+import dev.lantern.android.network.NetworkCapture
+import dev.lantern.android.network.NetworkPlugin
 import dev.lantern.protocol.LanternService
 import kotlin.uuid.Uuid
 
@@ -20,8 +22,9 @@ internal object AndroidRuntime {
     /**
      * @param dataStores the DataStores the app registered; they belong to the process and
      *   outlive this runtime.
+     * @param network what the app's HTTP hooks record into; it belongs to the process too.
      */
-    fun create(context: Context, dataStores: DataStoreRegistry): LanternRuntime {
+    fun create(context: Context, dataStores: DataStoreRegistry, network: NetworkCapture): LanternRuntime {
         val socketName = LanternService.androidSocketName(context.packageName, Process.myPid())
         val policy = PeerPolicy(appUid = Process.myUid())
         return LanternRuntime(
@@ -31,6 +34,7 @@ internal object AndroidRuntime {
             // docs/protocol.md §7 (defaults, network, logs, files, push) adds its plugin here.
             plugins = listOf(
                 DefaultsPlugin(AndroidPreferenceCatalog(context, dataStores)),
+                NetworkPlugin(network.recorder, network.mocks),
                 FilesPlugin(paths = { AndroidFileRoots.paths(context) }),
             ),
         )

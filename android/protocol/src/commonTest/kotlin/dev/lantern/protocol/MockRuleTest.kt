@@ -8,9 +8,11 @@ package dev.lantern.protocol
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.TimeSource
 import kotlin.uuid.Uuid
+import kotlinx.io.bytestring.ByteString
 
 /** The same cases as the Swift side's MockRuleTests: both SDKs must match the same requests. */
 class MockRuleTest {
@@ -71,5 +73,23 @@ class MockRuleTest {
         val start = TimeSource.Monotonic.markNow()
         assertFalse(matches(pattern, text))
         assertTrue(start.elapsedNow().inWholeSeconds < 1)
+    }
+
+    @Test
+    fun rulesSurviveTheWire() {
+        val rule = MockRule(
+            id = Uuid.random(),
+            name = "Empty cart",
+            method = "GET",
+            urlPattern = "https://a.test/cart",
+            statusCode = 204,
+            headers = listOf(HttpHeader("X", "1")),
+            body = ByteString(byteArrayOf(0, 1, 2)),
+            delay = 1.5,
+        )
+
+        val decoded = NetworkChannel.decodeHost(NetworkChannel.encodeHost(NetworkHostMessage.SetMocks(listOf(rule))))
+
+        assertEquals(listOf(rule), assertIs<NetworkHostMessage.SetMocks>(decoded).rules)
     }
 }

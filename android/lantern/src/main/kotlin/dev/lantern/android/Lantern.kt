@@ -11,6 +11,9 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import dev.lantern.android.defaults.DataStoreRegistry
 import dev.lantern.android.defaults.RegisteredDataStore
+import dev.lantern.android.network.NetworkCapture
+import dev.lantern.android.network.NetworkRecorder
+import dev.lantern.android.network.ResponseMocks
 import dev.lantern.android.runtime.AndroidRuntime
 import dev.lantern.android.runtime.BuildGuard
 import dev.lantern.android.runtime.Launcher
@@ -40,13 +43,19 @@ public object Lantern {
     private val dataStores = DataStoreRegistry()
 
     /**
+     * What the HTTP hooks record into. It lives as long as the process, like the hooks in the
+     * app's clients, and records only while Lantern runs.
+     */
+    internal val network = NetworkCapture(NetworkRecorder(), ResponseMocks(), isRunning = { launcher.isRunning })
+
+    /**
      * Starts listening for Lantern hosts. Safe to call more than once, from any thread.
      * Call it yourself only if you removed the AndroidX Startup initializer (see README).
      */
     @JvmStatic
     public fun start(context: Context) {
         val application = context.applicationContext
-        val result = launcher.start(BuildGuard.isDebuggable(application)) { AndroidRuntime.create(application, dataStores) }
+        val result = launcher.start(BuildGuard.isDebuggable(application)) { AndroidRuntime.create(application, dataStores, network) }
         if (result is StartResult.Refused) Log.w(LOG_TAG, "Lantern refused to start: ${result.reason}")
     }
 
