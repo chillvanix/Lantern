@@ -5,6 +5,7 @@
 
 import Foundation
 import LanternMCP
+import Observation
 
 /// Serves MCP while Lantern is open, so an agent can see and do what the window can.
 ///
@@ -12,9 +13,12 @@ import LanternMCP
 /// socket that only this user can open. No network port is opened. Each connection gets its
 /// own server; all of them work on the same workspace as the window. The socket file is left
 /// behind when the app quits; the next launch finds nothing listening there and replaces it.
-@MainActor
+@MainActor @Observable
 final class MCPHost {
-    private var listener: MCPSocketListener?
+    @ObservationIgnored private var listener: MCPSocketListener?
+    /// Why agents can't reach this copy of Lantern, when the server couldn't start. The Help
+    /// menu shows it next to the setup command, so the user learns it before an agent fails.
+    private(set) var failure: String?
 
     /// The bridge agents launch.
     static var bridgeURL: URL { Bundle.main.bundleURL.appending(path: "Contents/MacOS/lantern-mcp") }
@@ -31,10 +35,11 @@ final class MCPHost {
             listener = try MCPSocketListener { channel in
                 Task { await MCPServer.serve(channel, inspector: workspace, version: version) }
             }
+            failure = nil
         } catch {
             // A second copy of Lantern, or an unwritable Application Support: the window works
             // regardless, and the bridge tells the agent Lantern isn't reachable.
-            print("Lantern: MCP server not started: \(error.localizedDescription)")
+            failure = error.localizedDescription
         }
     }
 }
