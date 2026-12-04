@@ -6,8 +6,8 @@ Windows) look inside a running Android app, the Kotlin implementation of the
 through adb.
 
 > **Status.** The protocol (passing every golden fixture), the transport, the SDK's runtime
-> with its handshake, host-side discovery, and the first two inspectors — preferences and
-> files — are in place. Network, logs and push are built on the same runtime next.
+> with its handshake, host-side discovery, and three inspectors — preferences, network (with
+> response mocks) and files — are in place. Logs and push are built on the same runtime next.
 
 ## Setup
 
@@ -52,11 +52,34 @@ DataStore allows one instance per file in a process, so Lantern never opens a Da
 own: it writes through the app's instance, and the app sees every change at once. The SDK
 only compiles against DataStore; it never adds it to an app.
 
+### Recording HTTP
+
+Android has no process-wide hook like iOS's `URLProtocol`, so each HTTP client is given
+Lantern once, where the app builds it:
+
+```kotlin
+// OkHttp, and Retrofit with it
+val client = OkHttpClient.Builder()
+    .addInterceptor(authInterceptor)
+    .addLantern() // last: it records what the interceptors before it added
+    .build()
+
+// Ktor, on its OkHttp engine
+val ktor = HttpClient(OkHttp) { engine { config { addLantern() } } }
+
+// HttpURLConnection: wrap it before connecting, and use what comes back
+val connection = Lantern.track(URL(url).openConnection() as HttpURLConnection)
+```
+
+Both are in `lantern-no-op` too, where they leave the client alone. The SDK only compiles
+against OkHttp; it never adds it to an app.
+
 ## Inspectors
 
 | Inspector | Plugin | What a host sees and does |
 |---|---|---|
 | Preferences | `DefaultsPlugin` | Every `SharedPreferences` file and every DataStore Preferences file as a suite, with real types; live updates; edits with the type the host chose. |
+| Network | `NetworkPlugin` | Every request of the clients given Lantern: method, URL, headers (secrets redacted), status, timing, the first 1 MiB of each body, redirects and cancellations; response mocks that answer without the network. |
 | Files | `FilesPlugin` | The data directory (`files`, `cache`, `databases`, `shared_prefs`, `no_backup`, …), plus `@external`, `@media` and `@device-protected`: list, preview (8 MiB), download in 4 MiB chunks, delete. |
 
 **Preferences** (protocol §7.2, §10.2). The standard suite is the default `SharedPreferences`
@@ -76,6 +99,35 @@ DataStore) is refused with `failure`, and changes nothing.
   tests hold it to files the real DataStore writes.
 - `DefaultsPlugin` speaks only the protocol; each kind of store is a `PreferenceStore`, and
   `AndroidPreferenceCatalog` decides which store a suite name means.
+
+**Network** (protocol §7.3, §10.7). The recorder (`NetworkRecorder`) has the Swift SDK's
+limits: 1,000 transactions or 64 MiB of bodies, the first 1 MiB of each body, and the same
+redacted headers (`Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`,
+`X-API-Key`). The hooks only translate between an HTTP stack and the recorder:
+
+- **OkHttp and Ktor** go through one application interceptor (`LanternInterceptor`), the only
+  kind that may answer without the network. Bodies are captured as they stream past, not read
+  ahead: the request body as OkHttp writes it, the response body as the app reads it, so the
+  transaction ends with the app's last byte and memory stays at the prefix however large the
+  body. Redirects and authentication retries happen inside OkHttp; they come back as the
+  response's chain of `priorResponse`s and are recorded one transaction per hop, with
+  `redirectedTo` on each followed 3xx, as on iOS. A cancelled call (`Call.cancel()`, a
+  cancelled Ktor coroutine) is recorded as `cancelled`.
+- **HttpURLConnection** is wrapped (`Lantern.track`) rather than caught through
+  `URL.setURLStreamHandlerFactory`: that factory can be set once per process and libraries
+  take it, and the platform handlers it would have to delegate to are hidden classes. The
+  wrapper commits when the platform's connection would (connect, write, read), forwards
+  everything else, and records `disconnect()` before the response, or in the middle of the
+  body, as `cancelled`. The platform follows redirects out of sight, so the final URL is
+  kept in an `X-Lantern-Final-URL` header, the Swift SDK's convention for the same case.
+- **No `EventListener`.** The protocol carries a start date and a duration, which the
+  interceptor measures itself, and an OkHttp client has a single listener slot, which is the
+  app's.
+- **Mocks** (`ResponseMocks`) use `MockRule.matches` from `:protocol`, the matcher a desktop
+  host shares. Host data is clamped (status 100…599, delay 0…60 s), each host's rules leave
+  with it, and a matched request never reaches the network: the response is built in the
+  interceptor or the wrapper. A delay can be cancelled; it ends within 20 ms of the cancel.
+  A 3xx from a rule is delivered as is, not followed.
 
 **Files** (protocol §7.5, §10.3). Paths are relative; `SandboxPaths` is the one place that
 turns them into files. It resolves `..` and then every symbolic link, and refuses anything

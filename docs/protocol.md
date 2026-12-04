@@ -761,6 +761,32 @@ in Logcat within 2 seconds — for an app that also plants a `DebugTree`. A Timb
   builds.
 - It accepts connections only from the peers listed in §12.
 
+### 10.7 Network
+
+The channel is §7.3, with the Swift SDK's limits (§9). Android has no process-wide hook like
+`URLProtocol`, so an app hands Lantern each client: OkHttp (`OkHttpClient.Builder.addLantern()`,
+which also covers Retrofit and Ktor's OkHttp engine) and `HttpURLConnection` (`Lantern.track`).
+What a host sees differs from iOS only where the HTTP stacks differ:
+
+- **Redirects.** OkHttp follows redirects and authentication retries itself and reports them
+  afterwards; each hop is still a transaction of its own, `redirectedTo` set on a followed
+  3xx. `HttpURLConnection` follows them out of sight: one transaction, keeping the URL the app
+  asked for, with the final URL in a response header `X-Lantern-Final-URL` (the Swift SDK uses
+  the same header when it can't see the hops either).
+- **Headers** keep the order and repetitions they have on the wire; the Swift SDK sorts them by
+  name because `URLRequest` holds them in a dictionary. For OkHttp, `Content-Type` and
+  `Content-Length` of the request body are listed too, though OkHttp adds them after the app's
+  interceptors.
+- **Timing.** `startDate` is when the request reached Lantern's hook; `duration` ends with the
+  app's last byte of the response body, or when the app closed it. A response the app closes
+  before its end is `completed`, with `totalSize` set to the `Content-Length` it announced.
+- **Cancellation** (`Call.cancel()`, a cancelled Ktor coroutine, `disconnect()` before the
+  response or in the middle of its body) ends a transaction as `failed` with the
+  `errorDescription` `"cancelled"`, the same text iOS records.
+- **Mocks.** A rule answers in the hook, so a matched request never opens a connection. The
+  response has no reason phrase, gets `Content-Length` unless the rule sets it, leaves out a
+  header whose name the HTTP stack refuses, and a 3xx in a rule is delivered, not followed.
+
 ## 11. Hosts on Windows
 
 A Windows host speaks the same protocol. There are no iOS Simulators on Windows, so it skips
