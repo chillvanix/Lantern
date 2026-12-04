@@ -16,6 +16,8 @@ final class DefaultsStore {
     private(set) var lastUpdated: Date?
     /// Keys whose value changed in the last couple of seconds, for a highlight.
     private(set) var recentlyChanged: Set<String> = []
+    /// A change the app couldn't make (Android preferences can refuse one); shown as an alert.
+    var writeError: String?
 
     func select(suite: String?) {
         guard suite != self.suite else { return }
@@ -34,6 +36,9 @@ final class DefaultsStore {
             hasLoaded = true
             lastUpdated = .now
             flash(changed)
+        case .failure(let key, let failedSuite, let message):
+            guard failedSuite == suite else { return }
+            writeError = "“\(key)”: \(message)"
         }
     }
 

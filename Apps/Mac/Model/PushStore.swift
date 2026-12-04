@@ -111,7 +111,14 @@ final class PushStore {
 
     func apply(_ message: PushChannel.DeviceMessage) {
         switch message {
-        case .status(let status): self.status = status
+        case .status(let status):
+            self.status = status
+        case .delivery(let result):
+            // The app delivered a push it was sent with `deliver`; its id is the sent push's.
+            switch result.outcome {
+            case .messagingService, .localNotification: finish(result.id, with: .delivered)
+            case .failed(let reason): finish(result.id, with: .failed(reason))
+            }
         }
     }
 
