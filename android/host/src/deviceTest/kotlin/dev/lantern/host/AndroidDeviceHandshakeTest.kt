@@ -5,23 +5,17 @@
 
 package dev.lantern.host
 
+import dev.lantern.host.DemoDevice.Companion.DEMO_PACKAGE
 import dev.lantern.protocol.LanternService
 import dev.lantern.protocol.Platform
-import dev.lantern.transport.TcpWireSocket
-import dev.lantern.transport.WireConnection
-import java.io.File
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
-import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeSource
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 
 /**
  * A host on this machine and the demo app on a device or emulator, end to end, the way the
@@ -32,25 +26,23 @@ import kotlinx.coroutines.withContext
  * builds and passes the demo's APKs. Without ANDROID_SERIAL, the first device adb lists.
  */
 class AndroidDeviceHandshakeTest {
-    private val adb = Adb()
-    private val serial = System.getProperty("lantern.device") ?: adb.devices().first().serial
-    private val forwards = mutableListOf<Int>()
+    private val device = DemoDevice()
 
     @BeforeTest
     fun installTheDemo() {
-        install(System.getProperty("lantern.demo.debugApk"))
+        device.installDebugDemo()
     }
 
     @AfterTest
     fun removeForwards() {
-        forwards.forEach { adb.removeForward(serial, it) }
+        device.close()
     }
 
     @Test
     fun aHostCompletesTheHandshakeOverAdb() = runBlocking<Unit> {
-        val socket = launchAndFindSocket(DEMO_PACKAGE)
+        val socket = device.launchAndFindSocket()
 
-        val result = handshake(socket)
+        val result = device.connect(socket).use { HostHandshake.perform(it, hostName = "Lantern device test") }
 
         val info = assertIs<HandshakeResult.Connected>(result).appInfo
         assertEquals(DEMO_PACKAGE, info.bundleId)
@@ -60,14 +52,14 @@ class AndroidDeviceHandshakeTest {
         assertEquals(LanternService.PROTOCOL_VERSION, info.protocolVersion)
         assertTrue(info.systemVersion.matches(Regex("""\S+ \(API \d+\)""")), info.systemVersion)
         assertEquals("/data/user/0/$DEMO_PACKAGE", info.sandboxPath)
-        assertEquals(serial.startsWith("emulator-"), info.isSimulator)
+        assertEquals(device.serial.startsWith("emulator-"), info.isSimulator)
         assertTrue(info.icon != null)
     }
 
     @Test
     fun theSocketNameCarriesThePidOfTheRunningApp() {
-        val socket = launchAndFindSocket(DEMO_PACKAGE)
-        assertEquals(socket.pid.toString(), adb.run("-s", serial, "shell", "pidof", DEMO_PACKAGE).trim())
+        val socket = device.launchAndFindSocket()
+        assertEquals(socket.pid, device.pidOf(DEMO_PACKAGE))
     }
 
     /**
@@ -76,63 +68,20 @@ class AndroidDeviceHandshakeTest {
      */
     @Test
     fun aNonDebuggableAppNeverListens() {
-        install(System.getProperty("lantern.demo.nonDebuggableApk"))
+        device.install(System.getProperty("lantern.demo.nonDebuggableApk"))
         try {
-            launch(NON_DEBUGGABLE_PACKAGE)
-            waitUntil("the non-debuggable demo is running", 15.seconds) { pidOf(NON_DEBUGGABLE_PACKAGE) != null }
+            device.launch(NON_DEBUGGABLE_PACKAGE)
+            device.waitUntil("the non-debuggable demo is running", 15.seconds) { device.pidOf(NON_DEBUGGABLE_PACKAGE) != null }
             // Give a would-be listener the time the debuggable build needs, and then some.
             Thread.sleep(2_000)
-            val pid = checkNotNull(pidOf(NON_DEBUGGABLE_PACKAGE))
-            assertTrue(adb.lanternSockets(serial).none { it.pid == pid }, "A non-debuggable app must not listen")
+            val pid = checkNotNull(device.pidOf(NON_DEBUGGABLE_PACKAGE))
+            assertTrue(device.adb.lanternSockets(device.serial).none { it.pid == pid }, "A non-debuggable app must not listen")
         } finally {
-            adb.run("-s", serial, "uninstall", NON_DEBUGGABLE_PACKAGE)
-        }
-    }
-
-    // MARK: - Steps
-
-    private fun install(apk: String?) {
-        val file = File(checkNotNull(apk) { "Run through Gradle (:host:deviceTest), which passes the demo's APKs" })
-        check(file.isFile) { "No APK at $file" }
-        adb.run("-s", serial, "install", "-r", file.path, timeout = 120.seconds)
-    }
-
-    private fun launch(packageName: String) {
-        adb.run("-s", serial, "shell", "am", "start", "-W", "-n", "$packageName/dev.lantern.demo.MainActivity")
-    }
-
-    /** The app's pid, or `null` while it isn't running (`pidof` then fails). */
-    private fun pidOf(packageName: String): Int? =
-        runCatching { adb.run("-s", serial, "shell", "pidof", packageName).trim().toInt() }.getOrNull()
-
-    /** Starts the demo (if it isn't running) and waits for its socket. */
-    private fun launchAndFindSocket(packageName: String): AndroidAppSocket {
-        launch(packageName)
-        var found: AndroidAppSocket? = null
-        waitUntil("$packageName's Lantern socket", 15.seconds) {
-            val pid = pidOf(packageName)
-            found = adb.lanternSockets(serial).firstOrNull { it.packageName == packageName && it.pid == pid }
-            found != null
-        }
-        return checkNotNull(found)
-    }
-
-    private suspend fun handshake(socket: AndroidAppSocket): HandshakeResult {
-        val port = adb.forward(serial, socket).also { forwards += it }
-        val connection = withContext(Dispatchers.IO) { WireConnection(TcpWireSocket.connect("127.0.0.1", port)) }
-        return connection.use { HostHandshake.perform(it, hostName = "Lantern device test") }
-    }
-
-    private fun waitUntil(what: String, timeout: Duration, condition: () -> Boolean) {
-        val start = TimeSource.Monotonic.markNow()
-        while (!condition()) {
-            check(start.elapsedNow() < timeout) { "Timed out waiting for $what" }
-            Thread.sleep(200)
+            device.adb.run("-s", device.serial, "uninstall", NON_DEBUGGABLE_PACKAGE)
         }
     }
 
     private companion object {
-        const val DEMO_PACKAGE = "dev.lantern.demo"
         const val NON_DEBUGGABLE_PACKAGE = "dev.lantern.demo.nondebuggable"
     }
 }
