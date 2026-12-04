@@ -193,7 +193,21 @@ private struct DiscoveryFooter: View {
     private var androidAdvice: String? {
         let android = report(.android)
         if case .unavailable(let reason) = android.availability { return reason }
-        return android.notice
+        let advice = [android.notice, unresponsiveAppsAdvice].compactMap(\.self)
+        return advice.isEmpty ? nil : advice.joined(separator: "\n\n")
+    }
+
+    /// Android apps that listen but don't answer: frozen in the background, as Android does
+    /// with cached processes. Lantern keeps trying, less often, and connects once they wake.
+    private var unresponsiveAppsAdvice: String? {
+        let packages = Set(workspace.unresponsiveRoutes.routes.compactMap { route -> String? in
+            guard case .adb(_, let socketName) = route else { return nil }
+            return AndroidAppSocket(name: socketName)?.packageName
+        })
+        guard !packages.isEmpty else { return nil }
+        let names = packages.sorted().joined(separator: ", ")
+        return "\(names) \(packages.count == 1 ? "isn't" : "aren't") answering. Android pauses apps in the background: "
+            + "bring the app to the front and Lantern connects within half a minute."
     }
 
     private func report(_ kind: DiscoverySourceKind) -> DiscoveryReport {

@@ -32,6 +32,10 @@ final class Workspace {
     /// Like incompatible apps, their routes aren't connected to while they keep listening.
     private(set) var testRunRoutes: Set<AppRoute> = []
 
+    /// Routes that took a connection but whose app never said hello: an Android app frozen
+    /// in the background, typically. They are tried again less and less often.
+    private(set) var unresponsiveRoutes = UnresponsiveRoutes()
+
     /// The "Inspect a Simulator App" sheet.
     var isShowingSimulatorApps = false
 
@@ -40,8 +44,11 @@ final class Workspace {
 
     @ObservationIgnored private let sources: [any DiscoverySource]
     @ObservationIgnored private var links: [AppRoute: Link] = [:]
-    /// Routes whose connection is being set up (an adb forward takes a moment).
-    @ObservationIgnored private var opening: Set<AppRoute> = []
+    /// Connections being set up (an adb forward takes a moment), by route. ``stop()`` waits
+    /// for them, so none finishes after the sources released what they had set up.
+    @ObservationIgnored private var openings: [AppRoute: Task<Void, Never>] = [:]
+    /// Set by ``stop()``: the app is quitting and opens no more connections.
+    @ObservationIgnored private var isStopped = false
     /// An app just relaunched with Lantern: its session is selected when it connects.
     @ObservationIgnored private var expectedLaunch: (bundleID: String, udid: String, deadline: Date)?
     @ObservationIgnored private var scanTask: Task<Void, Never>?
@@ -69,10 +76,15 @@ final class Workspace {
     }
 
     /// Stops looking for apps and removes what discovery set up outside this process (adb
-    /// forwards), so quitting Lantern leaves nothing behind.
+    /// forwards), so quitting Lantern leaves nothing behind. Connections still being set up
+    /// are waited for first; the sources then release theirs too.
     func stop() async {
+        isStopped = true
         scanTask?.cancel()
         scanTask = nil
+        for opening in openings.values {
+            await opening.value
+        }
         await withTaskGroup(of: Void.self) { group in
             for source in sources {
                 group.addTask { await source.releaseAll() }
@@ -130,9 +142,9 @@ final class Workspace {
     // MARK: - Discovery
 
     /// Asks every source at once, so a slow one (adb waiting on a device) doesn't hold up
-    /// the others, then connects to whatever is new.
-    private func scan() async {
-        let linked = Set(links.keys).union(opening)
+    /// the others, then connects to whatever is new. Called by the scan loop, and by tests.
+    func scan() async {
+        let linked = Set(links.keys).union(openings.keys)
         let reports = await withTaskGroup(of: (Int, DiscoveryReport).self) { group in
             for (index, source) in sources.enumerated() {
                 group.addTask { (index, await source.scan(skipping: linked)) }
@@ -143,6 +155,7 @@ final class Workspace {
             }
             return reports
         }
+        guard !isStopped else { return }
         for (index, source) in sources.enumerated() {
             if let report = reports[index] { apply(report, from: source) }
         }
@@ -151,24 +164,26 @@ final class Workspace {
     private func apply(_ report: DiscoveryReport, from source: any DiscoverySource) {
         // Unchanged reports aren't stored again, so the footer doesn't redraw every scan.
         if discovery[source.kind] != report { discovery[source.kind] = report }
-        forgetIncompatible { route in route.source == source.kind && !report.listening.contains(route) }
+        forgetRoutes { route in route.source == source.kind && !report.listening.contains(route) }
         for route in report.listening where isNew(route) {
             open(route, via: source)
         }
     }
 
     private func isNew(_ route: AppRoute) -> Bool {
-        links[route] == nil && !opening.contains(route) && incompatibleApps[route] == nil && !testRunRoutes.contains(route)
+        links[route] == nil && openings[route] == nil && incompatibleApps[route] == nil && !testRunRoutes.contains(route)
+            && !unresponsiveRoutes.isWaiting(route, now: .now)
     }
 
     private func open(_ route: AppRoute, via source: any DiscoverySource) {
-        opening.insert(route)
-        Task { [weak self] in
+        openings[route] = Task { [weak self] in
             // A route that can't be reached now (the app just quit) is tried again only if
             // the next scan still reports it.
             let connection = try? await source.connection(to: route)
-            self?.opening.remove(route)
-            if let connection { self?.link(connection, at: route, from: source) }
+            guard let self else { return }
+            openings[route] = nil
+            // Once stopping, the source's release takes care of what it set up for this one.
+            if let connection, !isStopped { link(connection, at: route, from: source) }
         }
     }
 
@@ -187,6 +202,7 @@ final class Workspace {
     }
 
     private func adopt(_ link: Link, info: AppInfo) -> Session? {
+        unresponsiveRoutes.recordAnswer(at: link.route)
         if Self.isTestRun(info) {
             testRunRoutes.insert(link.route)
             return nil
@@ -211,11 +227,16 @@ final class Workspace {
         return session
     }
 
-    private func forgetIncompatible(where isGone: (AppRoute) -> Bool) {
+    /// Forgets what was learned about routes that stopped listening: an app that listens
+    /// there again is a new process, and gets a fresh connection at once.
+    private func forgetRoutes(where isGone: (AppRoute) -> Bool) {
         for route in incompatibleApps.keys where isGone(route) {
             incompatibleApps[route] = nil
         }
         testRunRoutes = testRunRoutes.filter { !isGone($0) }
+        if unresponsiveRoutes.routes.contains(where: isGone) {
+            unresponsiveRoutes.forget(where: isGone)
+        }
     }
 
     /// Xcode's test clones live in `~/Library/Developer/XCTestDevices/<udid>/` instead of
@@ -224,10 +245,14 @@ final class Workspace {
         info.isSimulator && info.sandboxPath.contains("/Library/Developer/XCTestDevices/")
     }
 
-    /// The next scan finds the app again if it's still there.
+    /// The next scan finds the app again if it's still there; one that never said hello
+    /// waits a while first (see ``UnresponsiveRoutes``).
     private func linkDidClose(_ link: Link) {
         guard links[link.route] === link else { return }
         links[link.route] = nil
+        if !link.receivedHello {
+            unresponsiveRoutes.recordSilence(at: link.route, now: .now)
+        }
     }
 
     /// When the selected app is relaunched from Xcode, jump to its new session.
