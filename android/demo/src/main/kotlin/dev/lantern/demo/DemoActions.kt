@@ -10,6 +10,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.util.Log
+import androidx.core.content.edit
 import java.io.File
 import java.util.UUID
 import kotlin.random.Random
@@ -32,7 +33,10 @@ class DemoActions(private val context: Context, private val api: DemoApi = DemoA
     fun addCartItem(): String {
         val cart = JSONArray(preferences.getString(CART_KEY, "[]"))
         cart.put(JSONObject().put("name", DRINKS.random()).put("quantity", Random.nextInt(1, 4)).put("addedAt", System.currentTimeMillis()))
-        preferences.edit().putString(CART_KEY, cart.toString()).putLong("cart.updatedAt", System.currentTimeMillis()).apply()
+        preferences.edit {
+            putString(CART_KEY, cart.toString())
+            putLong("cart.updatedAt", System.currentTimeMillis())
+        }
         Log.i(TAG_CART, "Cart now has ${cart.length()} items")
         return "Cart has ${cart.length()} items"
     }

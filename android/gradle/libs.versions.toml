@@ -8,26 +8,31 @@ kotlinx-coroutines = "1.11.0"
 kotlinx-serialization = "1.13.0"
 kotlinx-io = "0.9.3"
 androidx-startup = "1.2.0"
-androidx-activity = "1.12.4"
-# Compose BOMs from 2026.08 on need compileSdk 37; this is the newest that builds against 36.
-compose-bom = "2026.06.01"
+androidx-activity = "1.13.0"
+androidx-core = "1.18.0"
+# The newest Compose BOM that builds against API 37.0; from 2026.11 on it needs 37.1.
+compose-bom = "2026.09.00"
 androidx-test-runner = "1.7.0"
 androidx-test-junit = "1.3.0"
 
 # Android levels shared by every module. minSdk 26 (Android 8.0) is where notification
 # channels begin, which the push inspector needs; everything else the SDK uses
 # (LocalServerSocket, peer credentials, Process.getStartElapsedRealtime) is older.
+#
+# compileSdk follows what the AndroidX libraries need. targetSdk is a separate decision that
+# changes runtime behaviour, so it moves only once the demo was tried on that release: 36,
+# the newest the tests run on.
 android-minSdk = "26"
-android-compileSdk = "36"
+android-compileSdk = "37"
 android-targetSdk = "36"
 
 [libraries]
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinx-coroutines" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "kotlinx-coroutines" }
-kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "kotlinx-coroutines" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
 kotlinx-io-bytestring = { module = "org.jetbrains.kotlinx:kotlinx-io-bytestring", version.ref = "kotlinx-io" }
 androidx-startup = { module = "androidx.startup:startup-runtime", version.ref = "androidx-startup" }
+androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidx-core" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity" }
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
 compose-material3 = { module = "androidx.compose.material3:material3" }

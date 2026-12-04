@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -40,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
 import java.io.IOException
 import kotlinx.coroutines.launch
 
@@ -123,24 +125,36 @@ private fun LazyListScope.preferencesSection(actions: DemoActions, onResult: (St
         val preferences = actions.preferences
         var name by remember { mutableStateOf(preferences.getString("name", "Olena")!!) }
         var notifications by remember { mutableStateOf(preferences.getBoolean("notifications", true)) }
-        var roast by remember { mutableStateOf(preferences.getInt("roast", 3)) }
+        var roast by remember { mutableIntStateOf(preferences.getInt("roast", 3)) }
         var milk by remember { mutableStateOf(preferences.getString("milk", "oat")!!) }
 
         SectionCard("Preferences", "Each change is written to SharedPreferences; watch the host's Defaults tool.") {
             OutlinedTextField(
                 value = name,
-                onValueChange = { name = it; preferences.edit().putString("name", it).apply() },
+                onValueChange = {
+                    name = it
+                    preferences.edit { putString("name", it) }
+                },
                 label = { Text("Name") },
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Push notifications", Modifier.weight(1f))
-                Switch(notifications, onCheckedChange = { notifications = it; preferences.edit().putBoolean("notifications", it).apply() })
+                Switch(
+                    checked = notifications,
+                    onCheckedChange = {
+                        notifications = it
+                        preferences.edit { putBoolean("notifications", it) }
+                    },
+                )
             }
             Text("Roast level: $roast")
             Slider(
                 value = roast.toFloat(),
-                onValueChange = { roast = it.toInt(); preferences.edit().putInt("roast", roast).apply() },
+                onValueChange = {
+                    roast = it.toInt()
+                    preferences.edit { putInt("roast", roast) }
+                },
                 valueRange = 1f..5f,
                 steps = 3,
             )
@@ -148,7 +162,10 @@ private fun LazyListScope.preferencesSection(actions: DemoActions, onResult: (St
                 for (option in listOf("whole", "oat", "almond", "none")) {
                     FilterChip(
                         selected = milk == option,
-                        onClick = { milk = option; preferences.edit().putString("milk", option).apply() },
+                        onClick = {
+                            milk = option
+                            preferences.edit { putString("milk", option) }
+                        },
                         label = { Text(option.replaceFirstChar(Char::uppercase)) },
                     )
                 }
