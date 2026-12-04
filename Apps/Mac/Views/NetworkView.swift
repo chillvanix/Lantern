@@ -12,6 +12,14 @@ struct NetworkView: View {
     enum Filter: String, CaseIterable, Identifiable {
         case all = "All", failed = "Failed", pending = "Pending"
         var id: Self { self }
+
+        var outcome: TransactionQuery.Outcome? {
+            switch self {
+            case .all: nil
+            case .failed: .failed
+            case .pending: .pending
+            }
+        }
     }
 
     let session: Session
@@ -35,20 +43,8 @@ struct NetworkView: View {
     private var store: NetworkStore { session.network }
 
     private var rows: [HTTPTransaction] {
-        store.transactions
-            .filter { transaction in
-                switch filter {
-                case .all: true
-                case .failed: transaction.isFailure
-                case .pending: transaction.state == .pending
-                }
-            }
-            .filter { method == nil || $0.method == method }
-            .filter {
-                query.isEmpty || $0.url.localizedCaseInsensitiveContains(query)
-                    || ($0.graphQLOperation?.localizedCaseInsensitiveContains(query) ?? false)
-            }
-            .sorted(using: sortOrder)
+        let query = TransactionQuery(method: method, text: query, outcome: filter.outcome)
+        return store.transactions.filter(query.matches).sorted(using: sortOrder)
     }
 
     /// Longest finished request, for scaling the timing bars (capped so one 30 s timeout
