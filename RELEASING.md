@@ -39,6 +39,11 @@ or locally:
 SIGN=1 NOTARY_PROFILE=lantern-notary Scripts/release.sh 0.2.0
 ```
 
+A release build carries Lantern's agent for Android apps without the SDK, which Gradle builds
+from `android/` (`Scripts/build-android-agent.sh`), so the Mac that builds it needs JDK 21 and the
+Android SDK (`ANDROID_HOME`, or Android Studio's default location). The release fails without them
+rather than ship a Lantern that can't start the agent.
+
 Without signing secrets the workflow still publishes, with an unsigned DMG.
 
 ## Install (for users)
