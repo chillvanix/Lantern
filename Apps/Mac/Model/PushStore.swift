@@ -98,6 +98,9 @@ final class PushStore {
         }
     }
 
+    /// How many callers wait in ``outcome(of:)``; for tests.
+    var outcomeWaiterCount: Int { outcomeWaiters.values.reduce(0) { $0 + $1.count } }
+
     private func resumeWaiters(for id: SentPush.ID, with result: SentPush.Result) {
         guard result != .sending else { return }
         for waiter in outcomeWaiters.removeValue(forKey: id) ?? [] {
