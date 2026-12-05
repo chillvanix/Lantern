@@ -41,7 +41,8 @@ shows up in its sidebar.
 ### Without the SDK
 
 Any debuggable app can be inspected without adding anything to it: Lantern's agent puts the
-SDK into the app's process and restarts it (Android 10 or newer). See
+SDK into the app's process and restarts it (Android 10 or newer). On the Mac, that is
+**Inspect an Android App…** in Lantern; from a terminal, the CLI below. See
 [docs/android-no-sdk.md](../docs/android-no-sdk.md) for how it works and exactly what it covers.
 
 ```bash

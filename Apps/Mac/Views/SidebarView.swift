@@ -54,9 +54,12 @@ struct SidebarView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
-                    Button("Inspect Simulator App…") { workspace.isShowingSimulatorApps = true }
-                        .controlSize(.small)
-                        .padding(.top, 4)
+                    HStack {
+                        Button("Inspect Simulator App…") { workspace.isShowingSimulatorApps = true }
+                        Button("Inspect Android App…") { workspace.isShowingAndroidApps = true }
+                    }
+                    .controlSize(.small)
+                    .padding(.top, 4)
                 }
                 .padding()
             }
@@ -162,6 +165,15 @@ private struct DiscoveryFooter: View {
                 }
                 .buttonStyle(.borderless)
                 .help("Inspect a Simulator app without the SDK (⇧⌘L)")
+                Button {
+                    workspace.isShowingAndroidApps = true
+                } label: {
+                    AndroidHead()
+                        .fill(style: FillStyle(eoFill: true))
+                        .frame(width: 13, height: 8)
+                }
+                .buttonStyle(.borderless)
+                .help("Inspect an Android app without the SDK (⌥⇧⌘L)")
             }
         }
         .font(.caption)

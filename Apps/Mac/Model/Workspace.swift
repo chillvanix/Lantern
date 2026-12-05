@@ -16,8 +16,14 @@ import Observation
 ///   do Mac apps using the SDK).
 /// - **USB** — usbmuxd's cabled iOS devices, through which the same ports are probed.
 /// - **Android** — adb's devices and emulators, and the Lantern sockets on each.
+///
+/// Main-actor isolated, so `Sendable`: the MCP server's connections hold it from other
+/// threads and call into it on the main actor (`Workspace+Inspector.swift`). Implied by the
+/// isolation, but the compiler wants it stated here, in the class's own file, for the
+/// `LanternInspector` conformance declared in another one.
 @MainActor @Observable
-final class Workspace {
+// swiftlint:disable:next redundant_sendable
+final class Workspace: Sendable {
     private(set) var sessions: [Session] = []
     var selection: Session.ID?
     /// What each source found at its latest scan, for the sidebar's footer.
@@ -38,6 +44,8 @@ final class Workspace {
 
     /// The "Inspect a Simulator App" sheet.
     var isShowingSimulatorApps = false
+    /// The "Inspect an Android App" sheet.
+    var isShowingAndroidApps = false
 
     /// Response mock rules for every app, pushed to its live sessions when they change.
     let mocks: MockStore
@@ -49,8 +57,8 @@ final class Workspace {
     @ObservationIgnored private var openings: [AppRoute: Task<Void, Never>] = [:]
     /// Set by ``stop()``: the app is quitting and opens no more connections.
     @ObservationIgnored private var isStopped = false
-    /// An app just relaunched with Lantern: its session is selected when it connects.
-    @ObservationIgnored private var expectedLaunch: (bundleID: String, udid: String, deadline: Date)?
+    /// An app just started with Lantern: its session is selected when it connects.
+    @ObservationIgnored private var expectedLaunch: (bundleID: String, target: LaunchTarget, deadline: Date)?
     @ObservationIgnored private var scanTask: Task<Void, Never>?
     private let recentLimit = 12
     private let scanInterval: Duration = .seconds(1.5)
@@ -122,7 +130,37 @@ final class Workspace {
     /// Relaunches a Simulator app with libLanternInject.dylib and selects it once it connects.
     func relaunchWithLantern(_ bundleID: String, on udid: String) async throws {
         try await SimulatorLauncher.relaunchWithLantern(bundleID, on: udid, interceptsAllSessions: SimulatorLauncher.interceptsAllSessions)
-        expectedLaunch = (bundleID, udid, .now.addingTimeInterval(20))
+        expectLaunch(of: bundleID, on: .simulator(udid: udid))
+    }
+
+    /// Starts Lantern's agent in an Android app built without the SDK, by restarting the app
+    /// with it or by attaching it to the running process, and selects the app once it connects.
+    func startLantern(inAndroidApp packageName: String, on serial: String, attaching: Bool) async throws {
+        let launcher = try await AndroidAgent.launcher()
+        if attaching {
+            try await launcher.attach(packageName, on: serial)
+        } else {
+            try await launcher.relaunch(packageName, on: serial)
+        }
+        expectLaunch(of: packageName, on: .android(serial: serial))
+    }
+
+    private func expectLaunch(of bundleID: String, on target: LaunchTarget) {
+        expectedLaunch = (bundleID, target, .now.addingTimeInterval(20))
+    }
+
+    /// Waits for an app on a device to connect after `date`, for callers that started it and
+    /// want its session. Discovery itself polls, so a short poll here adds no lag.
+    func connectedSession(bundleID: String, on target: LaunchTarget, after date: Date, timeout: Duration = .seconds(15)) async -> Session? {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            let session = liveSessions.first { session in
+                session.bundleID == bundleID && session.runs(on: target) && (session.connectedSince ?? .distantPast) >= date
+            }
+            if let session { return session }
+            guard (try? await Task.sleep(for: .milliseconds(250))) != nil else { return nil }
+        }
+        return nil
     }
 
     func remove(_ ids: Set<Session.ID>) {
@@ -219,7 +257,7 @@ final class Workspace {
         sessions.insert(session, at: 0)
         followRelaunch(of: session)
         if let expected = expectedLaunch, expected.deadline > .now,
-           expected.bundleID == info.bundleID, expected.udid == info.simulatorUDID {
+           expected.bundleID == info.bundleID, session.runs(on: expected.target) {
             selection = session.id
             expectedLaunch = nil
         }

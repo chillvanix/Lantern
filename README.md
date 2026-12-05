@@ -5,24 +5,27 @@
 <h1 align="center">Lantern</h1>
 
 <p align="center">
-  <b>Look inside your running iOS app from your Mac.</b><br>
-  User defaults, network traffic, logs and the sandbox file system — live, editable.<br>
-  In the Simulator with zero code changes; on an iPhone with two lines of setup.
+  <b>Look inside your running iOS or Android app from your Mac.</b><br>
+  Preferences, network traffic, response mocks, logs, files and push — live, editable.<br>
+  In a Simulator or on a debuggable Android build with zero code changes; on a device with two lines of setup.
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white" alt="Swift 6">
+  <img src="https://img.shields.io/badge/Kotlin-2.5-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin 2.5">
   <img src="https://img.shields.io/badge/iOS-18%2B-blue" alt="iOS 18+">
+  <img src="https://img.shields.io/badge/Android-8%2B-3DDC84?logo=android&logoColor=white" alt="Android 8+">
   <img src="https://img.shields.io/badge/macOS-15%2B-blue" alt="macOS 15+">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT">
 </p>
 
 ---
 
-Lantern has two parts:
+Lantern has three parts:
 
-- **The Mac app** — finds every inspectable app in a Simulator or on a device connected by cable, and shows what's inside. In a Simulator it can inspect **any app as it is**: pick it, and Lantern relaunches it with the inspector inside.
-- **The SDK** — a small Swift package for your app's debug builds, needed on a physical device. It listens on the device's loopback interface and answers questions about the app.
+- **The Mac app** — finds every inspectable app in a Simulator, on an iPhone connected by cable, and on Android devices and emulators through adb, and shows what's inside. It can also inspect **apps as they are**: pick a Simulator app, or a debuggable Android app, and Lantern starts it with the inspector inside.
+- **The Swift SDK** — a small Swift package for your app's debug builds, needed on a physical iPhone. It listens on the device's loopback interface and answers questions about the app.
+- **The Android SDK** — the same in Kotlin, for debug builds of Android apps. It listens on an abstract Unix socket that only adb (and the app) may connect to. See [Android](#android).
 
 <!-- Screenshots: run the Mac app with the `-demo` launch argument for the sample data. -->
 <p align="center">
@@ -31,15 +34,20 @@ Lantern has two parts:
 
 ## Features
 
-| | |
-|---|---|
-| **Defaults** | Every key in `UserDefaults` with its real type (`Bool` vs `Int` vs `Double` stay distinct). Updates live as the app writes. Edit, add or delete values; booleans toggle right in the table. App Group suites (widgets, extensions) are found from the app's entitlements. |
-| **Network** | Every `URLSession` request — including sessions the app builds itself. Status, timing, size, headers, pretty-printed and coloured JSON, image previews, one-click **copy as cURL**. |
-| **Mocks** | Answer requests with your own response, like Charles's Map Local: right-click a request › **Mock This Response…**, change the status, headers or body, add a delay. URL patterns with `*`, per-app rules that survive relaunches, and the network is never asked. Works for `URLSession`, Alamofire and Moya, with or without the SDK. |
-| **Logs** | One console for `Lantern.log(...)`, the app's `os.Logger` / `NSLog` output, and everything printed to stdout/stderr — `print()`, swift-log, Kermit in KMP apps. Filter by level, category, source; follow mode. |
-| **Push** | Send push notifications to a Simulator app without a backend: a payload editor with templates (alert, deep link, silent, actions, rich, time-sensitive, threads), size and `aps` validation, and the real delivery path via `simctl push` — banner, `willPresent`, `didReceive`, even launching a terminated app on tap. See what's in the app's Notification Center and its permission state. Physical devices (via APNs) are on the roadmap. |
-| **Files** | Browse the sandbox and App Group containers, preview JSON / images / property lists / text / hex, save files to your Mac, delete them. On a Simulator, reveal the container in Finder. |
-| **Overview** | App, device and connection at a glance, with counters that jump to the right tool. |
+Every inspector works for iOS and Android apps alike, in the same window and over the same wire
+protocol; each platform's column says what it covers there.
+
+| | On both platforms | iOS | Android |
+|---|---|---|---|
+| **Defaults** | Live as the app writes, with real types (`Bool`, `Int` and `Double` stay distinct). Edit, add or delete values; booleans toggle right in the table. | `UserDefaults`, and App Group suites (widgets, extensions) found from the app's entitlements. | Every `SharedPreferences` file and DataStore Preferences file, with `Long`, `Float` and `Set<String>` kept as such. A DataStore is editable once the app registers it. |
+| **Network** | Status, timing, size, headers, pretty-printed and coloured JSON, image previews, redirects hop by hop, one-click **copy as cURL**. | Every `URLSession` request, including sessions the app builds itself; Alamofire and Moya. | OkHttp (and Retrofit, Ktor, Coil on it) and `HttpURLConnection` clients given Lantern. |
+| **Mocks** | Answer requests with your own response, like Charles's Map Local: right-click a request › **Mock This Response…**, change the status, headers or body, add a delay. URL patterns with `*`, per-app rules that survive relaunches; the network is never asked. | `URLSession`, Alamofire and Moya, with or without the SDK. | OkHttp, Ktor and `HttpURLConnection`; OkHttp also without the SDK. |
+| **Logs** | One console, filtered by level, category and source; follow mode; `Lantern.log(...)` lines with their file and line. | `os.Logger` / `NSLog`, and stdout/stderr: `print()`, swift-log, Kermit in KMP apps. | The app's own Logcat (`android.util.Log`, native logging), `System.out`/`System.err`, and Timber, each line once. |
+| **Push** | A payload editor with templates (alert, deep link, silent, actions, rich, time-sensitive, threads), checks as you type, and the real delivery path, no backend needed. Shows the app's delivered notifications and permission state. | APNs payloads through `simctl push` to a Simulator app: banner, `willPresent`, `didReceive`, even launching a terminated app on tap. Physical devices (APNs) are on the roadmap. | FCM messages, delivered by the app itself to its `FirebaseMessagingService`, or as a notification built the way Firebase builds one. `POST_NOTIFICATIONS` state and notification channels. |
+| **Files** | Browse, preview JSON / images / property lists / text / hex, save files to your Mac, delete them. | The sandbox and App Group containers; on a Simulator, reveal the container in Finder. | The data directory, and external, media and device-protected storage. |
+| **Without the SDK** | Pick an installed app and Lantern starts it with the inspector inside; nothing in the project changes. | Any Simulator app, debug or release: the SDK inserted as a library. | Any debuggable app on Android 10+, emulator or device: the SDK brought in by a JVMTI agent. |
+| **Overview** | App, device and connection at a glance, with counters that jump to the right tool. | ✓ | ✓ |
+| **Agents (MCP)** | An MCP server for Claude Code and other agents: everything above, readable and actionable through 27 tools. See [For AI agents](#for-ai-agents-mcp). | ✓ | ✓ |
 
 Sessions survive disconnects, so after a crash the logs and requests leading up to it stay readable. When you relaunch from Xcode, Lantern follows you to the new session.
 
@@ -140,6 +148,55 @@ The monitor only observes: your `Session` still performs every request, so `Serv
 
 To **mock** Alamofire or Moya responses, turn on `interceptsAllSessions` instead (see the pinning note below): Lantern then sits inside their sessions too. Keeping the monitor is fine; it skips requests Lantern already intercepted, so nothing is listed twice. Any other stack built on `URLSession` tasks reports them the same way with `Lantern.track(_:)`; one that isn't uses `Lantern.recordRequest(_:)` / `recordResponse(_:…)`.
 
+### Android
+
+**With the SDK.** Add it to debug builds, and its no-op twin to release builds:
+
+```kotlin
+// app/build.gradle.kts
+debugImplementation("dev.lantern:lantern:0.5.0")         // starts itself with the app process
+releaseImplementation("dev.lantern:lantern-no-op:0.5.0") // the same API, doing nothing
+```
+
+That is the whole setup for preferences, logs, files and push: AndroidX Startup starts Lantern
+before `Application.onCreate`, and no permission is added. Start an emulator or connect a device
+with USB debugging on, and the app shows up in Lantern's sidebar. (The artifacts aren't on Maven
+Central yet; inside this repository use `project(":lantern")` and `project(":lantern-no-op")`.)
+
+Android has no process-wide hook like `URLProtocol`, so each HTTP client is given Lantern once,
+where the app builds it; DataStores the host may edit are registered the same way:
+
+```kotlin
+val client = OkHttpClient.Builder().addLantern().build()               // OkHttp, Retrofit, Coil
+val ktor = HttpClient(OkHttp) { engine { config { addLantern() } } }   // Ktor on OkHttp
+val connection = Lantern.track(url.openConnection() as HttpURLConnection)
+
+Lantern.registerDataStore("settings", context.settings)               // editable DataStore
+Lantern.log("Payment declined", LogLevel.Error, category = "Checkout") // with File.kt:42
+Timber.plant(Timber.DebugTree(), LanternTree())                        // Timber, with call sites
+```
+
+Everything above also exists in `lantern-no-op`, where it does nothing. [android/README.md](android/README.md) covers each inspector in depth.
+
+**Without the SDK.** In the Mac app, click **Inspect an Android App…** (⌥⇧⌘L), pick the device
+and the app, and **Relaunch with Lantern**. Any debuggable app works (a debug build type, on
+Android 10 or newer), on an emulator or a device: nothing in the project changes.
+
+Under the hood: the Mac app carries Lantern's agent (`lantern-agent.apk`: the SDK as dex, and a
+JVMTI agent for each ABI). It checks the app first (installed, debuggable, an ABI the agent has),
+copies the agent into the app's own `code_cache` through `run-as`, and restarts the app with
+`am start --attach-agent-bind`. The agent starts the SDK just before `Application.onCreate` and
+adds Lantern's interceptor to every OkHttp client the app builds. **Attach** joins the running
+app instead, without a restart, but misses OkHttp clients it built before. If the app embeds the
+SDK, the agent stays off and the app's own setup wins. [docs/android-no-sdk.md](docs/android-no-sdk.md)
+has the exact adb sequence and the design.
+
+What it doesn't reach, compared with the SDK: `HttpURLConnection` (a wrapper would break apps'
+`HttpsURLConnection` casts), OkHttp 3, Cronet, WebView and native networking; editing a
+DataStore (that needs `Lantern.registerDataStore`, a line of app code); and call sites on log
+lines. Apps that aren't debuggable are listed but can't be started: ART attaches agents only to
+debuggable apps, and a store build never is.
+
 ### Configuration
 
 ```swift
@@ -174,6 +231,18 @@ A mock rule answers matching requests in place of the server, inside the app: th
 
 What a rule reaches is what Lantern intercepts: `URLSession.shared`, sessions passed to `Lantern.instrument(_:)`, and with `interceptsAllSessions` (on by default without the SDK) every session, Alamofire and Moya included. Requests reported through `LanternMonitor` / `Lantern.track(_:)` are only observed and can't be mocked. The demo's **Mock playground** makes the same request four ways (`URLSession.shared`, a custom session, Alamofire, Moya) to try this on.
 
+## For AI agents (MCP)
+
+Lantern is also an [MCP](https://modelcontextprotocol.io) server, so an agent can look inside the running app the way you do in the window: find the failing request and read its body, check a default, search the logs around a crash, mock a 503 and watch how the app copes, send a push, start a Simulator app or a debuggable Android app with Lantern inside (`simulator_relaunch_with_lantern`, `android_relaunch_with_lantern`). Every tool works for iOS and Android sessions alike.
+
+```bash
+claude mcp add lantern -- /Applications/Lantern.app/Contents/MacOS/lantern-mcp
+```
+
+(**Help › Copy MCP Setup Command for Claude Code** copies the line with your app's path.) Lantern must be open: `lantern-mcp` is a small bridge from the agent's stdio to the running app, over a Unix socket only your user can open; no network port is involved. Actions run without confirmation dialogs in Lantern, and the window shows their effects as they happen.
+
+[docs/mcp.md](docs/mcp.md) has the setup for other clients and the full tool catalog: names, arguments and result shapes, which every Lantern host implements identically.
+
 ## Security
 
 A debugging backdoor is still a backdoor, so Lantern is built to be safe to leave wired up.
@@ -182,9 +251,13 @@ A debugging backdoor is still a backdoor, so Lantern is built to be safe to leav
 
 **No Wi-Fi, on purpose.** Lantern never advertises itself on the network. A wireless mode would need Info.plist keys and a local-network permission prompt in every app that adopts it — and a listener the whole café can see. A cable is a fair price for neither.
 
-**It won't ship.** `Lantern.start()` is a no-op in App Store builds, always. Release, TestFlight, Ad Hoc and Enterprise builds need an explicit `allowsReleaseBuilds: true` (for a staging target), and it never starts inside Xcode Previews or test hosts.
+**It won't ship.** `Lantern.start()` is a no-op in App Store builds, always. Release, TestFlight, Ad Hoc and Enterprise builds need an explicit `allowsReleaseBuilds: true` (for a staging target), and it never starts inside Xcode Previews or test hosts. On Android the SDK refuses to start unless the app is debuggable (`FLAG_DEBUGGABLE`, which a Play Store build can't have), with no override, and release builds take `lantern-no-op`, which contains no inspector at all. The agent for apps without the SDK runs only in debuggable apps too: ART won't attach it to any other.
+
+**Android: no port, and only adb may knock.** The Android SDK listens on an abstract Unix socket, not a TCP port, and needs no `INTERNET` permission for it. Any process on the device could reach such a socket, so the SDK checks the connecting process's user id before reading a byte: only adb's shell, root and the app itself get in. The Mac reaches it through `adb forward`, which it removes when the connection ends.
 
 **Nothing before a handshake.** After connecting, the host must say hello with its protocol version. Until it does, the app sends nothing and ignores every command; after 3 seconds it hangs up. A version mismatch gets an explicit `incompatible` reply, and the Mac shows which side to update.
+
+**Agents reach it only as you.** The MCP server listens on a Unix socket in `~/Library/Application Support/Lantern/` with mode `0600`, and checks each connection's user id; a web page or another user's process can't reach it, which a localhost port couldn't promise.
 
 **Mocks can't outlive the Mac.** Mock rules exist only in memory, per connected host, and are dropped the moment that host disconnects; the app never stores them. Statuses and delays are clamped to sane ranges.
 
@@ -215,12 +288,13 @@ The repository is a Swift package plus two apps:
 |---|---|
 | `Sources/LanternKit` | Wire protocol and transport, shared by both sides: `Envelope`, typed `Channel`s, `PlistValue`, `WireConnection` / `WireListener` on Network.framework, a usbmuxd client. Internal: the SDK depends on it, and the Mac app compiles the same sources as its own framework target, so both sides always speak the same protocol. |
 | `Sources/Lantern` | The SDK: runtime, plugins, `URLProtocol` interception, log capture. |
+| `Sources/LanternHost` | The Mac app's model below the UI, shared by the window and the MCP tools: the `DiscoverySource`s that find apps (loopback, usbmuxd, and adb for Android devices and emulators), requests that wait for the app's answer (`AppConnection`, `ReplyRouter`), the response mock store with its checks, the push payload checks, and `AndroidAgentLauncher`, which starts Lantern's agent in Android apps over adb. A package target, so `swift test` covers it. |
+| `Sources/LanternMCP` | The MCP server: JSON-RPC, the tool catalog over a narrow `LanternInspector` seam, the Unix-socket transport, and the `lantern-mcp` bridge (`Sources/lantern-mcp`). Built into the Mac app like LanternKit; no product, so app developers never see it. |
 | `Inject` | `libLanternInject.dylib`: the SDK's sources (symlinked) built for the Simulator under other module names, plus a constructor that starts it. `Scripts/build-inject.sh` builds it; the Mac app carries it gzipped in `Resources` (an iOS binary as nested code fails Gatekeeper) and unpacks it to Application Support. |
-| `Sources/LanternHost` | The Mac app's model below the window: the `DiscoverySource`s that find apps (loopback, usbmuxd, and adb for Android devices and emulators) and the push payload checks. Built into the app like LanternKit, and covered by `swift test`. |
 | `Apps/Mac` | The Mac app (SwiftUI, Observation). |
-| `Apps/MacTests` | The Mac app's model, tested inside the app: the workspace with fake discovery sources and a fake app on loopback, the push route, and a session with a real Android app when one is running. |
+| `Apps/MacTests` | The Mac app's model, tested inside the app: the workspace with fake discovery sources and a fake app on loopback, the push route, and, when a device is running, a session with a real Android app and one started through the agent. |
 | `Apps/Demo` | *Brew*, a small iOS app that exercises every inspector. |
-| `android` | The Android side, a Gradle build: the protocol in Kotlin (checked against the same fixtures), the Android SDK, host-side adb discovery, the agent that brings the SDK into apps built without it ([docs/android-no-sdk.md](docs/android-no-sdk.md)), and the Android *Brew* (with and without the SDK). See [android/README.md](android/README.md). |
+| `android` | The Android side, a Gradle build: the protocol in Kotlin (checked against the same fixtures), the Android SDK and its no-op twin, host-side adb discovery for JVM hosts, the agent that brings the SDK into apps built without it ([docs/android-no-sdk.md](docs/android-no-sdk.md)), and the Android *Brew* (with and without the SDK). `Scripts/build-android-agent.sh` builds the agent into the Mac app. See [android/README.md](android/README.md). |
 
 The wire protocol is specified for any language in [docs/protocol.md](docs/protocol.md):
 framing, handshake, every message's exact JSON, limits, and discovery on iOS and Android.
@@ -259,6 +333,7 @@ are tested against the same files.
 | Logging | `os.Logger`, `OSLog`, `NSLog`, `print`, swift-log, CocoaLumberjack's `os_log` logger, Kermit. |
 | Storage | `UserDefaults` / `@AppStorage` (incl. App Groups), files of any kind. Databases are shown as files. |
 | Not in Xcode Previews or test hosts | `Lantern.start()` does nothing there (set `runsInTests` to override), so previews never show up as phantom apps. |
+| Android | Android 8 (API 26)+ with the SDK; Android 10 (API 29)+ without it. Emulators and devices over USB (adb). OkHttp 4 and 5, Retrofit, Ktor (OkHttp engine), `HttpURLConnection`; Logcat, Timber; `SharedPreferences`, DataStore Preferences; Firebase Messaging. |
 
 ### Known limitations
 
@@ -275,10 +350,18 @@ are tested against the same files.
 - Inspecting without the SDK works in iOS Simulators only (a library can't be inserted into an app on a device). **Relaunch with Lantern** detaches the app from Xcode's debugger; the scheme variable doesn't. Apple's own apps are skipped.
 - Still wrap `import` and `start()` in `#if DEBUG`: the release guard is a safety net, not a reason to link the SDK into release builds.
 
+On Android:
+
+- Each HTTP client needs `addLantern()` (or `Lantern.track` for `HttpURLConnection`) once; there is no process-wide hook. A connection used through its original reference instead of the one `Lantern.track` returned isn't recorded.
+- OkHttp records redirect hops without their response bodies (OkHttp discards them before an interceptor sees the chain), and an `HttpURLConnection` the app drops without reading or closing it stays pending until the garbage collector finds it.
+- A DataStore can be edited only once the app registers it (DataStore allows one instance per file); unregistered DataStore files are read-only, and typed (Proto) DataStores aren't shown.
+- Without the SDK: Android 10+, debuggable apps only, the device's current user only (`run-as`), and OkHttp 4/5 only; `HttpURLConnection`, Cronet, WebView and native networking aren't recorded. Hosts can't tell an agent-started app from one with the SDK: the protocol has no field for it.
+- Stdout from native code (`printf`) goes nowhere on Android, so it isn't captured; `__android_log_print` lines are.
+
 ## Development
 
 ```bash
-swift test                       # framing, loopback isolation, usbmuxd, interception, plugins
+swift test                       # framing, loopback isolation, usbmuxd, interception, plugins, MCP
 cd Apps && xcodegen generate     # creates Lantern.xcodeproj (LanternMac, LanternDemo, LanternDemoNoSDK)
 open Lantern.xcodeproj
 xcodebuild test -project Lantern.xcodeproj -scheme LanternMac -destination 'platform=macOS'   # the Mac app's model
@@ -295,7 +378,15 @@ cd Apps && TEST_RUNNER_LANTERN_ANDROID_SERIAL=emulator-5554 xcodebuild test -pro
     -scheme LanternMac -destination 'platform=macOS' -only-testing:LanternMacTests/AndroidSessionTests
 ```
 
-Both check every channel the app serves. The Android SDK serves preferences and files so far; the model test lists the others it found missing, and `TEST_RUNNER_LANTERN_ANDROID_REQUIRE_ALL_CHANNELS=1` makes each a failure, for when the SDK serves them all.
+Both check every channel the app serves, with data the test makes the app produce; `TEST_RUNNER_LANTERN_ANDROID_REQUIRE_ALL_CHANNELS=1` makes a channel the app doesn't serve a failure.
+
+The SDK-free path has its own device test: the Mac app starts *Brew NoSDK* (an app with no Lantern code) through the agent it carries, and checks that the session goes live and fills with what the app does at launch. The Mac app is built with the agent whenever a JDK and the Android SDK are installed (`LANTERN_SKIP_ANDROID_AGENT=1` skips it in Debug builds; Release builds require it).
+
+```bash
+cd android && ./gradlew :demo-nosdk:installDebug :demo-nosdk:installNonDebuggable
+cd Apps && TEST_RUNNER_LANTERN_ANDROID_SERIAL=emulator-5554 xcodebuild test -project Lantern.xcodeproj \
+    -scheme LanternMac -destination 'platform=macOS' -only-testing:LanternMacTests/AndroidAgentTests
+```
 
 Run `LanternDemo` in a Simulator and `LanternMac` on your Mac. Pass `-demo` to the Mac app for sample data (an iOS and an Android demo app). `LanternDemoNoSDK` is the same demo without the package (*Brew NoSDK*): run it once, then **Relaunch with Lantern** to try the no-SDK path.
 
@@ -306,7 +397,7 @@ Run `LanternDemo` in a Simulator and `LanternMac` on your Mac. Pass `-demo` to t
 - Keychain inspector
 - SQLite / SwiftData table browser
 - Breakpoints and response rewrites (edit a real response on its way to the app)
-- Android SDK in Kotlin: the protocol, the runtime, the handshake over `adb forward` and all five inspectors (preferences, network with response mocks, logs, files, push with delivery) are in [android](android), and debuggable apps without the SDK can be inspected through a JVMTI agent ([docs/android-no-sdk.md](docs/android-no-sdk.md)); next are publishing the artifacts and a Mac/Windows button for the agent
+- Android: publish `lantern` and `lantern-no-op` to Maven Central; an `AppInfo` field that tells a host an app runs the agent rather than the SDK
 - Signed, notarised Mac app releases
 
 ## License

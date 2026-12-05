@@ -12,12 +12,13 @@ struct LogsView: View {
     enum Source: CaseIterable, Identifiable {
         case all, app, system, output
 
-        func matches(_ origin: LogEntry.Origin) -> Bool {
+        /// `nil` for all of them.
+        var logSource: LogSource? {
             switch self {
-            case .all: true
-            case .app: origin == .lantern || origin == .timber
-            case .system: origin == .osLog || origin == .logcat
-            case .output: origin == .standardOutput
+            case .all: nil
+            case .app: .app
+            case .system: .system
+            case .output: .output
             }
         }
 
@@ -46,13 +47,8 @@ struct LogsView: View {
     private var store: LogStore { session.logs }
 
     private var rows: [LogEntry] {
-        store.entries.filter { entry in
-            levels.contains(entry.level)
-                && source.matches(entry.origin)
-                && (category == nil || entry.category == category)
-                && (query.isEmpty || entry.message.localizedCaseInsensitiveContains(query)
-                    || entry.category.localizedCaseInsensitiveContains(query))
-        }
+        let query = LogQuery(levels: levels, source: source.logSource, category: category, text: query)
+        return store.entries.filter(query.matches)
     }
 
     var body: some View {
@@ -185,7 +181,7 @@ private struct LogRow: View {
                     .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
-            } else if entry.origin == .osLog {
+            } else if entry.origin.source == .system {
                 Text(entry.subsystem)
                     .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(.tertiary)

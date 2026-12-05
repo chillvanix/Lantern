@@ -1,0 +1,150 @@
+//
+//  Lantern — https://github.com/chillvanix/Lantern
+//  Copyright © 2026 Ivan Basai. Licensed under the MIT License.
+//
+
+import Foundation
+import LanternHost
+import LanternKit
+import Testing
+
+@Suite("Mock rule checks")
+struct MockRuleCheckTests {
+    @Test(arguments: [
+        (MockRule(urlPattern: " \n"), "The URL pattern is empty."),
+        (MockRule(urlPattern: "*", statusCode: 99), "Status must be 100–599."),
+        (MockRule(urlPattern: "*", statusCode: 600), "Status must be 100–599."),
+        (MockRule(urlPattern: "*", delay: -1), "The delay can't be negative."),
+    ])
+    func refusesRulesThatCantWork(rule: MockRule, problem: String) {
+        #expect(rule.validationProblem == problem)
+    }
+
+    @Test func acceptsAPlainRule() {
+        #expect(MockRule(urlPattern: "https://api.test/*", statusCode: 204, delay: 0.5).validationProblem == nil)
+    }
+
+    @Test func normalisesLikeTheEditor() {
+        let rule = MockRule(name: "  Menu down ", method: " get ", urlPattern: "  https://api.test/menu \n", delay: 600)
+
+        let normalized = rule.normalized()
+
+        #expect(normalized.name == "Menu down")
+        #expect(normalized.method == "GET")
+        #expect(normalized.urlPattern == "https://api.test/menu")
+        #expect(normalized.delay == MockRule.maximumDelay)
+        #expect(normalized.id == rule.id)
+    }
+
+    @Test func labelsAJSONBodyOnlyWhenNothingElseDoes() {
+        let json = MockRule(urlPattern: "*", body: Data(#"{"ok":true}"#.utf8)).normalized()
+        #expect(json.headers == [HTTPHeader(name: "Content-Type", value: "application/json")])
+
+        let text = MockRule(urlPattern: "*", body: Data("plain words".utf8)).normalized()
+        #expect(text.headers.isEmpty)
+
+        let labelled = MockRule(urlPattern: "*", headers: [HTTPHeader(name: "content-type", value: "text/json")], body: Data("[]".utf8))
+        #expect(labelled.normalized().headers == labelled.headers)
+    }
+
+    @Test func recreatesARecordedResponse() {
+        let transaction = HTTPTransaction(
+            url: "https://api.test/todos?page=2#top", method: "GET", state: .completed, statusCode: 404,
+            responseHeaders: [
+                HTTPHeader(name: "Content-Length", value: "12"),
+                HTTPHeader(name: "Set-Cookie", value: HTTPHeader.redactedValue),
+                HTTPHeader(name: "X-Request-ID", value: "abc"),
+            ]
+        )
+
+        let rule = MockRule(recreating: transaction)
+
+        #expect(rule.urlPattern == "https://api.test/todos", "without the query, every page matches")
+        #expect(rule.method == "GET" && rule.statusCode == 404)
+        #expect(rule.headers == [HTTPHeader(name: "X-Request-ID", value: "abc")])
+    }
+}
+
+@Suite("Mock store")
+@MainActor
+struct MockStoreTests {
+    private let store = MockStore(fileURL: nil)
+    private let app = "coffee.brew"
+
+    @Test func savedRulesAreCheckedAndNormalised() throws {
+        let saved = try store.saveChecked([MockRule(method: "post", urlPattern: " https://api.test/order ")], for: app)
+
+        #expect(saved.first?.method == "POST")
+        #expect(store.rules(for: app) == saved)
+    }
+
+    @Test func savingIsAllOrNothing() throws {
+        var first = MockRule(urlPattern: "https://api.test/a")
+        let broken = MockRule(urlPattern: "https://api.test/b", statusCode: 42)
+        store.save(first, for: app)
+        store.save(broken, for: app)
+        first.isEnabled = false
+
+        #expect(throws: InvalidMockRule.self) { try store.saveChecked([first, broken], for: app) }
+
+        #expect(store.rules(for: app).allSatisfy { $0.isEnabled }, "the valid rule wasn't changed either")
+    }
+
+    @Test func savingReplacesInPlaceAndAppendsNewRules() throws {
+        var first = MockRule(urlPattern: "https://api.test/a")
+        let second = MockRule(urlPattern: "https://api.test/b")
+        store.save(first, for: app)
+        store.save(second, for: app)
+        first.statusCode = 500
+        let third = MockRule(urlPattern: "https://api.test/c")
+
+        try store.saveChecked([first, third], for: app)
+
+        #expect(store.rules(for: app).map(\.id) == [first.id, second.id, third.id])
+        #expect(store.rules(for: app).first?.statusCode == 500)
+    }
+
+    @Test func reportsEachChangeOnce() throws {
+        var changes: [String] = []
+        store.onChange = { changes.append($0) }
+
+        try store.saveChecked([MockRule(urlPattern: "a"), MockRule(urlPattern: "b")], for: app)
+        store.setAllEnabled(false, for: app)
+
+        #expect(changes == [app, app], "one push of the list to the app per change, not per rule")
+    }
+
+    @Test(arguments: [
+        // SwiftUI's convention: the destination is an offset in the list before the move.
+        (IndexSet([0]), 3, ["b", "c", "a"]),
+        (IndexSet([2]), 0, ["c", "a", "b"]),
+        (IndexSet([0, 2]), 2, ["b", "a", "c"]),
+        (IndexSet([1]), 1, ["a", "b", "c"]),
+    ])
+    func movesLikeASwiftUIList(source: IndexSet, destination: Int, expected: [String]) {
+        for pattern in ["a", "b", "c"] { store.save(MockRule(urlPattern: pattern), for: app) }
+
+        store.move(from: source, to: destination, for: app)
+
+        #expect(store.rules(for: app).map(\.urlPattern) == expected)
+    }
+
+    @Test func deletingTheLastRuleForgetsTheApp() {
+        let rule = MockRule(urlPattern: "*")
+        store.save(rule, for: app)
+
+        store.delete([rule.id], for: app)
+
+        #expect(store.rulesByApp[app] == nil)
+    }
+
+    @Test func rulesSurviveARestart() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "lantern-mocks-\(UUID().uuidString)/mocks.json")
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let rule = MockRule(name: "Down", urlPattern: "https://api.test/*", statusCode: 503, body: Data("{}".utf8), delay: 2)
+
+        MockStore(fileURL: file).save(rule, for: app)
+
+        #expect(MockStore(fileURL: file).rules(for: app) == [rule])
+    }
+}

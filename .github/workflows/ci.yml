@@ -80,6 +80,10 @@ jobs:
     name: Tests and apps
     runs-on: macos-26
     timeout-minutes: 45
+    env:
+      # The Android jobs build and test the agent; building it here too would fetch the NDK
+      # for a Debug app whose Android-agent test needs a device anyway.
+      LANTERN_SKIP_ANDROID_AGENT: "1"
     steps:
       - uses: actions/checkout@v7
       - name: Select newest Xcode
