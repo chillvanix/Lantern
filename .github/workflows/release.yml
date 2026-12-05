@@ -29,6 +29,13 @@ jobs:
       - name: Tools
         run: brew install xcodegen xcbeautify
 
+      # Release builds carry Lantern's Android agent (Scripts/build-android-agent.sh), which
+      # Gradle builds with JDK 21 and the runner's preinstalled Android SDK.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
       - name: Import Developer ID certificate
         if: ${{ env.HAS_CERT == 'true' }}
         env:

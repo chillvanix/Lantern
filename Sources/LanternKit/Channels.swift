@@ -24,6 +24,9 @@ public extension PluginID {
 ///
 /// Until the host's hello arrives the app sends nothing and ignores every other message,
 /// so port probes and stray local processes never see any data.
+///
+/// These messages are how two versions find out they disagree, so their shape never
+/// changes: fields may be added (optional), never removed or retyped.
 public enum AppChannel: Channel {
     public static let id = PluginID.app
 
@@ -95,13 +98,17 @@ public struct AppInfo: Codable, Sendable, Hashable {
     public var isInjected: Bool?
     /// See ``AppCapability``. `nil` from SDKs before 0.5.
     public var capabilities: [String]?
+    /// The operating system the app runs on. Every protocol 3 app sends it; it is optional
+    /// so that a host can still read an older app's hello far enough to say it's too old.
+    public var platform: Platform?
 
     public init(
         sessionID: UUID, appName: String, bundleID: String, appVersion: String, buildNumber: String,
         deviceName: String, deviceModel: String, systemName: String, systemVersion: String,
         isSimulator: Bool, launchDate: Date, sandboxPath: String, sdkVersion: String,
         protocolVersion: Int, plugins: [PluginID], icon: Data?, simulatorUDID: String? = nil,
-        locale: String? = nil, timeZone: String? = nil, isInjected: Bool? = nil, capabilities: [String]? = nil
+        locale: String? = nil, timeZone: String? = nil, isInjected: Bool? = nil, capabilities: [String]? = nil,
+        platform: Platform? = nil
     ) {
         self.sessionID = sessionID
         self.appName = appName
@@ -124,16 +131,52 @@ public struct AppInfo: Codable, Sendable, Hashable {
         self.timeZone = timeZone
         self.isInjected = isInjected
         self.capabilities = capabilities
+        self.platform = platform
     }
+}
+
+/// The operating system an app runs on. A string on the wire and open-ended like
+/// ``PluginID``: a host meeting a platform it doesn't know still shows the app.
+public struct Platform: RawRepresentable, Hashable, Codable, Sendable, ExpressibleByStringLiteral {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(stringLiteral value: String) { self.rawValue = value }
+
+    /// iPhone and iPad apps, including iPad apps running on a Mac with Apple silicon.
+    public static let iOS: Platform = "ios"
+    /// Mac apps, Mac Catalyst apps among them.
+    public static let macOS: Platform = "macos"
+    public static let tvOS: Platform = "tvos"
+    public static let visionOS: Platform = "visionos"
+    public static let android: Platform = "android"
+
+    /// What a host calls a virtual device of this platform.
+    public var virtualDeviceName: String { self == .android ? "Emulator" : "Simulator" }
+}
+
+/// Things an app can do beyond the plugins it lists, for hosts to check before offering them.
+public enum AppCapability {
+    /// Understands `NetworkChannel.HostMessage.setMocks`.
+    public static let responseMocks = "network.mocks"
+    /// Delivers a push itself on `PushChannel.HostMessage.deliver` (Android, where the
+    /// host has nothing like `simctl push`).
+    public static let pushDelivery = "push.deliver"
 }
 
 // MARK: - User Defaults
 
+/// An app's key-value preferences. A *suite* is one store of them:
+///
+/// - Apple: `nil` is `UserDefaults.standard`; a name is a `UserDefaults(suiteName:)`
+///   suite, an App Group's among them.
+/// - Android: `nil` is the default `SharedPreferences` file (`<package>_preferences`); a
+///   name is another `shared_prefs/<name>.xml` file, and `datastore/<name>` is the Jetpack
+///   DataStore file `datastore/<name>.preferences_pb`. The `/` can't clash with a
+///   `SharedPreferences` name, which Android forbids to contain one.
 public enum DefaultsChannel: Channel {
     public static let id = PluginID.defaults
 
     public enum HostMessage: Codable, Sendable {
-        /// `suite == nil` means `UserDefaults.standard`.
         case fetch(suite: String?)
         case set(key: String, value: PlistValue, suite: String?)
         case remove(key: String, suite: String?)
@@ -141,6 +184,9 @@ public enum DefaultsChannel: Channel {
 
     public enum DeviceMessage: Codable, Sendable {
         case snapshot(DefaultsSnapshot)
+        /// A `set` or `remove` the app couldn't carry out, e.g. a value of a kind the store
+        /// can't hold or a DataStore write that failed. Apple's `UserDefaults` never fails.
+        case failure(key: String, suite: String?, message: String)
     }
 }
 
@@ -304,13 +350,21 @@ public enum LogLevel: Int, Codable, Sendable, CaseIterable, Comparable {
 }
 
 public struct LogEntry: Codable, Sendable, Hashable, Identifiable {
+    /// Where the SDK picked the entry up, which is not always where it was written: a
+    /// line is captured once, by the first of these that sees it.
     public enum Origin: String, Codable, Sendable {
         /// `Lantern.log(...)`
         case lantern
         /// Captured from the unified logging system (`os.Logger`, `NSLog`).
         case osLog
-        /// Written to stdout/stderr: `print()`, swift-log's default handler, Kermit.
+        /// Written to stdout/stderr: `print()`, swift-log's default handler, Kermit;
+        /// on Android, `System.out` / `System.err`.
         case standardOutput
+        /// Read from Android's Logcat for the app's own process: `android.util.Log`,
+        /// native `__android_log_print`, and libraries that log through either.
+        case logcat
+        /// Handed to the SDK's `Timber.Tree`. Such a line is not read from Logcat again.
+        case timber
     }
 
     public var id: UUID
@@ -343,7 +397,11 @@ public struct LogEntry: Codable, Sendable, Hashable, Identifiable {
 public enum FilesChannel: Channel {
     public static let id = PluginID.files
 
-    /// Paths are relative to the app's sandbox root; `""` is the root itself.
+    /// Paths are relative to the app's sandbox root; `""` is the root itself. Other roots
+    /// appear as folders named `@<root>` at the top: an App Group's container
+    /// (`@group.com.example`) on Apple platforms; on Android, where the sandbox is
+    /// `dataDir`, the app-specific external storage (`@external`, `@media`) and
+    /// device-protected storage (`@device-protected`).
     public enum HostMessage: Codable, Sendable {
         case list(path: String)
         /// The first 8 MB, for previews.
@@ -407,89 +465,6 @@ public struct FileContents: Codable, Sendable, Hashable {
         self.path = path
         self.data = data
         self.totalSize = totalSize
-    }
-}
-
-// MARK: - Push
-
-/// Notification state inside the app. Sending is done by the host (`simctl push` for
-/// Simulators); this channel reports what the app allows and what actually arrived.
-public enum PushChannel: Channel {
-    public static let id = PluginID.push
-
-    public enum HostMessage: Codable, Sendable {
-        case refresh
-        /// Removes everything from Notification Center for this app.
-        case clearDelivered
-    }
-
-    public enum DeviceMessage: Codable, Sendable {
-        case status(PushStatus)
-    }
-}
-
-public struct PushStatus: Codable, Sendable, Hashable {
-    public enum Authorization: String, Codable, Sendable {
-        case notDetermined, denied, authorized, provisional, ephemeral, unknown
-
-        public var title: String {
-            switch self {
-            case .notDetermined: "Not asked yet"
-            case .denied: "Denied"
-            case .authorized: "Allowed"
-            case .provisional: "Provisional"
-            case .ephemeral: "Ephemeral"
-            case .unknown: "Unknown"
-            }
-        }
-    }
-
-    public var authorization: Authorization
-    public var alertsEnabled: Bool
-    public var badgesEnabled: Bool
-    public var soundsEnabled: Bool
-    public var isRegisteredForRemoteNotifications: Bool
-    /// What is in Notification Center right now, newest first.
-    public var delivered: [DeliveredNotification]
-
-    public init(
-        authorization: Authorization, alertsEnabled: Bool, badgesEnabled: Bool, soundsEnabled: Bool,
-        isRegisteredForRemoteNotifications: Bool, delivered: [DeliveredNotification]
-    ) {
-        self.authorization = authorization
-        self.alertsEnabled = alertsEnabled
-        self.badgesEnabled = badgesEnabled
-        self.soundsEnabled = soundsEnabled
-        self.isRegisteredForRemoteNotifications = isRegisteredForRemoteNotifications
-        self.delivered = delivered
-    }
-}
-
-public struct DeliveredNotification: Codable, Sendable, Hashable, Identifiable {
-    public var id: String
-    public var date: Date
-    public var title: String
-    public var subtitle: String
-    public var body: String
-    public var categoryIdentifier: String
-    public var threadIdentifier: String
-    /// `userInfo` as JSON (the whole push payload for remote notifications).
-    public var userInfoJSON: String?
-    public var isRemote: Bool
-
-    public init(
-        id: String, date: Date, title: String, subtitle: String, body: String, categoryIdentifier: String,
-        threadIdentifier: String, userInfoJSON: String?, isRemote: Bool
-    ) {
-        self.id = id
-        self.date = date
-        self.title = title
-        self.subtitle = subtitle
-        self.body = body
-        self.categoryIdentifier = categoryIdentifier
-        self.threadIdentifier = threadIdentifier
-        self.userInfoJSON = userInfoJSON
-        self.isRemote = isRemote
     }
 }
 

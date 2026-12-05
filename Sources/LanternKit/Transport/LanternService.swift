@@ -8,7 +8,7 @@ import Network
 
 /// Port and protocol constants shared by the SDK and the Mac app.
 public enum LanternService {
-    public static let protocolVersion = 2
+    public static let protocolVersion = 3
     public static let sdkVersion = "0.4.1"
 
     /// Loopback ports the SDK tries in order. Simulators share the Mac's loopback, so

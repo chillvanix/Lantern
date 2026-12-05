@@ -123,13 +123,7 @@ struct SimulatorAppsView: View {
             if let image = icons[app.id] {
                 Image(nsImage: image).resizable().interpolation(.high)
             } else {
-                let tint = Palette.color(for: app.bundleID)
-                ZStack {
-                    LinearGradient(colors: [tint.opacity(0.85), tint], startPoint: .top, endPoint: .bottom)
-                    Text(String(app.name.prefix(1)).uppercased())
-                        .font(.system(size: 16, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
-                }
+                MonogramTile(name: app.name, seed: app.bundleID)
             }
         }
         .frame(width: 32, height: 32)

@@ -34,7 +34,8 @@ struct FilesView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PathBar(path: store.path, sandboxPath: session.info?.sandboxPath, isSimulator: session.info?.isSimulator ?? false, download: store.download) {
+            PathBar(path: store.path, sandboxPath: session.info?.sandboxPath, canReveal: session.info?.sandboxIsOnThisMac ?? false,
+                    download: store.download) {
                 session.openDirectory($0)
             }
             Table(rows, selection: $selection, sortOrder: $sortOrder) {
@@ -187,7 +188,8 @@ struct FilesView: View {
 private struct PathBar: View {
     let path: String
     let sandboxPath: String?
-    let isSimulator: Bool
+    /// The sandbox is a folder on this Mac (a Simulator app), so Finder can show it.
+    let canReveal: Bool
     let download: FileStore.Download?
     let onSelect: (String) -> Void
 
@@ -210,7 +212,7 @@ private struct PathBar: View {
             }
             Spacer()
             // App Group containers live elsewhere on disk; only the sandbox can be revealed.
-            if isSimulator, let sandboxPath, !path.hasPrefix("@") {
+            if canReveal, let sandboxPath, !path.hasPrefix("@") {
                 let url = URL(filePath: sandboxPath).appending(path: path)
                 Button {
                     NSWorkspace.shared.activateFileViewerSelecting([url])

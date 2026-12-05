@@ -48,8 +48,23 @@ enum AppInfoProvider {
             locale: Locale.current.identifier,
             timeZone: TimeZone.current.identifier,
             isInjected: isInjected,
-            capabilities: plugins.contains(.network) ? [AppCapability.responseMocks] : []
+            capabilities: plugins.contains(.network) ? [AppCapability.responseMocks] : [],
+            platform: platform
         )
+    }
+
+    /// The OS this build runs on. Mac Catalyst counts as macOS: its sandbox, defaults and
+    /// files are a Mac app's.
+    static var platform: Platform {
+        #if targetEnvironment(macCatalyst) || os(macOS)
+        .macOS
+        #elseif os(tvOS)
+        .tvOS
+        #elseif os(visionOS)
+        .visionOS
+        #else
+        .iOS
+        #endif
     }
 }
 

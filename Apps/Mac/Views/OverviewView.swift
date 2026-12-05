@@ -4,6 +4,7 @@
 //
 
 import AppKit
+import LanternHost
 import LanternKit
 import SwiftUI
 
@@ -61,7 +62,7 @@ private struct Header: View {
                     if let info = session.info {
                         Badge(text: "v\(info.appVersion) (\(info.buildNumber))", color: .lantern)
                         Badge(text: "\(info.systemName) \(info.systemVersion)", color: .blue)
-                        if info.isSimulator { Badge(text: "Simulator", color: .purple) }
+                        if info.isSimulator { Badge(text: info.deviceKind, color: .purple) }
                     }
                     StatusBadgeLabel(status: session.status)
                 }
@@ -225,14 +226,13 @@ private struct DeviceCard: View {
     let session: Session
 
     var body: some View {
-        let isMac = session.info?.systemName == "macOS"
-        InfoCard(title: "Device", symbol: isMac ? "laptopcomputer" : "iphone", tint: .blue) {
+        InfoCard(title: "Device", symbol: session.info?.deviceSymbol ?? "iphone", tint: .blue) {
             if let info = session.info {
                 InfoTable(rows: [
                     .init(label: "Name", value: info.deviceName),
                     .init(label: "Model", value: info.deviceModel, monospaced: true),
                     .init(label: "System", value: "\(info.systemName) \(info.systemVersion)"),
-                    .init(label: "Kind", value: info.isSimulator ? "Simulator" : (isMac ? "Mac" : "Physical device")),
+                    .init(label: "Kind", value: info.deviceKind),
                 ] + optionalRows(info))
             }
         }
@@ -278,7 +278,7 @@ private struct ConnectionCard: View {
     private var rows: [InfoTable.Row] {
         var rows: [InfoTable.Row] = [.init(label: "Status", value: statusText)]
         if let route = session.route {
-            rows.append(.init(label: "Transport", value: "\(route.title) · loopback"))
+            rows.append(.init(label: "Transport", value: route.detail, monospaced: route.source == .android))
         }
         if let since = session.connectedSince {
             rows.append(.init(label: "Connected at", value: since.formatted(date: .omitted, time: .standard)))
@@ -307,7 +307,7 @@ private struct SandboxCard: View {
         InfoCard(title: "Sandbox", symbol: "shippingbox.fill", tint: .orange) {
             if let info = session.info {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(info.isSimulator ? "The app's container, on this Mac." : "The app's container on the device.")
+                    Text(location(of: info))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                     Text(Self.abbreviated(info.sandboxPath))
@@ -339,7 +339,13 @@ private struct SandboxCard: View {
     }
 
     private func canReveal(_ info: AppInfo) -> Bool {
-        info.isSimulator && FileManager.default.fileExists(atPath: info.sandboxPath)
+        info.sandboxIsOnThisMac && FileManager.default.fileExists(atPath: info.sandboxPath)
+    }
+
+    private func location(of info: AppInfo) -> String {
+        if info.sandboxIsOnThisMac { return "The app's container, on this Mac." }
+        if info.platform == .android { return "The app's data directory on the \(info.deviceKind.lowercased())." }
+        return "The app's container on the device."
     }
 
     /// `/Users/me/Library/…` → `~/Library/…`

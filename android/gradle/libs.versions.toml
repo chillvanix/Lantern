@@ -1,0 +1,74 @@
+# One place for every version the Android build uses. Kotlin, AGP and the kotlinx libraries
+# move together: a library built for a newer Kotlin than the compiler won't load.
+
+[versions]
+agp = "9.5.3"
+kotlin = "2.5.0"
+kotlinx-coroutines = "1.11.0"
+kotlinx-serialization = "1.13.0"
+kotlinx-io = "0.9.3"
+androidx-startup = "1.2.0"
+androidx-activity = "1.13.0"
+androidx-core = "1.18.0"
+# The SDK only compiles against DataStore: an app that uses it brings its own copy.
+androidx-datastore = "1.3.0"
+# Likewise for OkHttp: the SDK compiles against it, an app that uses it brings its own.
+okhttp = "5.5.1"
+ktor = "3.6.2"
+# Likewise for Timber: only the optional LanternTree refers to it.
+timber = "5.0.1"
+# Never a dependency of the SDK, which hands pushes to Firebase through Firebase's own intent:
+# only the demo and the tests that play an app with Firebase Messaging bring it.
+firebase-messaging = "26.0.2"
+# The newest Compose BOM that builds against API 37.0; from 2026.11 on it needs 37.1.
+compose-bom = "2026.09.00"
+androidx-test-runner = "1.7.0"
+androidx-test-junit = "1.3.0"
+
+# Android levels shared by every module. minSdk 26 (Android 8.0) is where notification
+# channels begin, which the push inspector needs; everything else the SDK uses
+# (LocalServerSocket, peer credentials, Process.getStartElapsedRealtime) is older.
+#
+# compileSdk follows what the AndroidX libraries need. targetSdk is a separate decision that
+# changes runtime behaviour, so it moves only once the demo was tried on that release: 36,
+# the newest the tests run on.
+android-minSdk = "26"
+android-compileSdk = "37"
+android-targetSdk = "36"
+# Lantern's agent (:agent) needs Android 10: `am start --attach-agent-bind` arrived with it.
+android-agentMinSdk = "29"
+# The native agent's toolchain: pinned, so every machine and CI build the same library.
+android-ndk = "28.2.13676358"
+cmake = "3.31.6"
+
+[libraries]
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinx-coroutines" }
+kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "kotlinx-coroutines" }
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
+kotlinx-io-bytestring = { module = "org.jetbrains.kotlinx:kotlinx-io-bytestring", version.ref = "kotlinx-io" }
+androidx-startup = { module = "androidx.startup:startup-runtime", version.ref = "androidx-startup" }
+androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidx-core" }
+androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity" }
+androidx-datastore-preferences = { module = "androidx.datastore:datastore-preferences", version.ref = "androidx-datastore" }
+androidx-datastore-preferences-core = { module = "androidx.datastore:datastore-preferences-core", version.ref = "androidx-datastore" }
+okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
+okhttp-mockwebserver = { module = "com.squareup.okhttp3:mockwebserver3", version.ref = "okhttp" }
+ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
+timber = { module = "com.jakewharton.timber:timber", version.ref = "timber" }
+firebase-messaging = { module = "com.google.firebase:firebase-messaging", version.ref = "firebase-messaging" }
+compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
+compose-material3 = { module = "androidx.compose.material3:material3" }
+androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidx-test-runner" }
+androidx-test-junit = { module = "androidx.test.ext:junit", version.ref = "androidx-test-junit" }
+kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
+# Android modules run JUnit 4; plain Kotlin modules get the right variant on their own.
+kotlin-test-junit = { module = "org.jetbrains.kotlin:kotlin-test-junit", version.ref = "kotlin" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+android-library = { id = "com.android.library", version.ref = "agp" }
+android-kotlin-multiplatform-library = { id = "com.android.kotlin.multiplatform.library", version.ref = "agp" }
+kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

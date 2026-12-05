@@ -1,0 +1,22 @@
+{
+  "set" : {
+    "key" : "recentSearches",
+    "value" : {
+      "type" : "array",
+      "value" : [
+        {
+          "type" : "string",
+          "value" : "flat white"
+        },
+        {
+          "type" : "integer",
+          "value" : 2
+        },
+        {
+          "type" : "bool",
+          "value" : false
+        }
+      ]
+    }
+  }
+}

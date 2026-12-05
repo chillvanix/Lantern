@@ -7,15 +7,13 @@ import Foundation
 
 /// Delivers a push payload to an app in a booted Simulator with `xcrun simctl push`.
 /// The notification goes through the real system path: banner, `willPresent`,
-/// `didReceive`, launching a terminated app on tap.
+/// `didReceive`, launching a terminated app on tap. The payload is checked beforehand
+/// with `PushPayloadFormat.apns`.
 enum SimulatorPush {
     struct Failure: LocalizedError {
         let message: String
         var errorDescription: String? { message }
     }
-
-    /// APNs' limit for a regular push; simctl doesn't enforce it, real devices will.
-    static let maximumPayloadSize = 4096
 
     static func send(_ payload: Data, bundleID: String, simulatorUDID: String) async throws {
         let file = FileManager.default.temporaryDirectory.appending(path: "lantern-push-\(UUID().uuidString).apns")
@@ -26,21 +24,6 @@ enum SimulatorPush {
         guard result.status == 0 else {
             throw Failure(message: explain(result.output, status: result.status))
         }
-    }
-
-    /// Checks a payload before sending: valid JSON object with an `aps` dictionary.
-    static func validate(_ text: String) -> Result<Data, Failure> {
-        let data = Data(text.utf8)
-        guard let object = try? JSONSerialization.jsonObject(with: data) else {
-            return .failure(Failure(message: "Not valid JSON"))
-        }
-        guard let payload = object as? [String: Any] else {
-            return .failure(Failure(message: "The payload must be a JSON object"))
-        }
-        guard payload["aps"] is [String: Any] else {
-            return .failure(Failure(message: "Missing the \"aps\" dictionary"))
-        }
-        return .success(data)
     }
 
     private static func explain(_ output: String, status: Int32) -> String {

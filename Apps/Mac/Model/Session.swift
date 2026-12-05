@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import LanternHost
 import LanternKit
 import Observation
 
@@ -61,7 +62,7 @@ final class Session: Identifiable {
     let id: UUID
     private(set) var info: AppInfo?
     private(set) var status: Status = .connecting
-    private(set) var route: Link.Route?
+    private(set) var route: AppRoute?
     private(set) var connectedSince: Date?
     let isDemo: Bool
     var tool: Tool = .overview
@@ -70,19 +71,22 @@ final class Session: Identifiable {
     let network = NetworkStore()
     let logs = LogStore()
     let files = FileStore()
-    let push = PushStore()
+    let push: PushStore
     /// Shared by every session (set by the workspace); rules are kept per bundle ID.
     @ObservationIgnored var mockStore: MockStore?
     /// The app couldn't be sent its mock rules (they're over the message size limit).
     private(set) var mocksError: String?
 
     @ObservationIgnored private var link: Link?
-    @ObservationIgnored private var demoDevice: DemoDevice?
+    @ObservationIgnored private(set) var demoDevice: DemoDevice?
+    /// Requests waiting for the app's answer (the `AppConnection` requests).
+    @ObservationIgnored let replies = ReplyRouter()
 
     init(info: AppInfo) {
         self.id = info.sessionID
         self.info = info
         self.isDemo = false
+        self.push = PushStore(format: Self.pushFormat(for: info))
         push.restoreDraft(for: info.bundleID)
     }
 
@@ -90,6 +94,7 @@ final class Session: Identifiable {
     init(demo device: DemoDevice, mockStore: MockStore? = nil) {
         self.id = device.info.sessionID
         self.isDemo = true
+        self.push = PushStore(format: Self.pushFormat(for: device.info))
         self.mockStore = mockStore
         self.demoDevice = device
         device.attach(to: self)
@@ -102,6 +107,11 @@ final class Session: Identifiable {
     var deviceName: String { info?.deviceName ?? "Unknown Device" }
     var systemDescription: String { info.map { "\($0.systemName) \($0.systemVersion)" } ?? "" }
     var hasLiveLink: Bool { link != nil }
+    /// Apps from before protocol 3 don't say; they are all Apple apps, and nearly all iOS.
+    var platform: Platform { info?.platform ?? .iOS }
+    var isAndroid: Bool { platform == .android }
+    /// Whether messages sent now reach an app: a live link, or the in-memory demo device.
+    var isReachable: Bool { isDemo || hasLiveLink }
 
     // MARK: - Connection
 
@@ -118,23 +128,23 @@ final class Session: Identifiable {
         guard link === self.link else { return }
         self.link = nil
         status = .disconnected(reason: reason)
+        replies.failAll(with: SessionError.disconnected(appName: appName))
     }
 
     func disconnect() {
         link?.cancel()
     }
 
+    /// Sends a message from the window; a failure is shown as an alert.
     func send<C: Channel>(_ channel: C.Type, _ message: C.HostMessage) {
-        guard let envelope = try? Envelope(channel, host: message) else { return }
-        // The app drops the connection on host messages over its limit; don't send one.
-        guard envelope.body.count < WireFrame.maximumHostMessageLength - 1_024 else {
-            files.actionError = "That change is too large to send to the app (limit \(Format.bytes(WireFrame.maximumHostMessageLength)))."
-            return
+        do {
+            deliver(try Envelope(checked: channel, host: message))
+        } catch {
+            files.actionError = error.localizedDescription
         }
-        deliver(envelope)
     }
 
-    private func deliver(_ envelope: Envelope) {
+    func deliver(_ envelope: Envelope) {
         if let demoDevice {
             demoDevice.receive(envelope)
         } else {
@@ -144,6 +154,8 @@ final class Session: Identifiable {
 
     /// Routes a device message to the store that owns its plugin.
     func receive(_ envelope: Envelope) {
+        // An answer only the request that asked for it should see.
+        if replies.deliver(envelope) { return }
         do {
             switch envelope.plugin {
             case .app:
@@ -173,6 +185,21 @@ final class Session: Identifiable {
             }
         } catch {
             print("Lantern: could not decode \(envelope.plugin.rawValue) message: \(error)")
+        }
+    }
+}
+
+// MARK: - Requests
+
+/// Gives the session the requests that wait for the app's answer (`fetchDefaults`,
+/// `listDirectory`, …), which the MCP tools use.
+extension Session: AppConnection {
+    /// Deletes a file or folder. The answer is the caller's, but when the window is showing
+    /// the folder it was in, the window sees the item go too.
+    func removeFile(_ path: String) async throws {
+        let parent = try await removeItem(at: path)
+        if files.listing?.path == parent.path {
+            files.apply(.listing(parent))
         }
     }
 }
@@ -222,42 +249,6 @@ extension Session {
         send(FilesChannel.self, .delete(path: path))
     }
 
-    /// Whether pushes can be sent: Simulators only, for now. Works while the app isn't
-    /// running too (that's how to test a cold start from a notification tap).
-    var canSendPush: Bool { isDemo || info?.simulatorUDID != nil }
-
-    func sendPush(_ text: String) {
-        let id = push.record(text)
-        if let demoDevice {
-            demoDevice.simulatePush(text)
-            push.finish(id, with: .delivered)
-            return
-        }
-        guard let info, let udid = info.simulatorUDID else {
-            push.finish(id, with: .failed("Only Simulator apps can receive pushes from Lantern for now."))
-            return
-        }
-        switch SimulatorPush.validate(text) {
-        case .failure(let failure):
-            push.finish(id, with: .failed(failure.message))
-        case .success(let payload):
-            Task {
-                do {
-                    try await SimulatorPush.send(payload, bundleID: info.bundleID, simulatorUDID: udid)
-                    push.finish(id, with: .delivered)
-                    // Give Notification Center a moment, then ask the app what arrived.
-                    try? await Task.sleep(for: .seconds(1))
-                    send(PushChannel.self, .refresh)
-                } catch {
-                    push.finish(id, with: .failed(error.localizedDescription))
-                }
-            }
-        }
-    }
-
-    func refreshPushStatus() { send(PushChannel.self, .refresh) }
-    func clearDeliveredNotifications() { send(PushChannel.self, .clearDelivered) }
-
     func clearNetwork() { send(NetworkChannel.self, .clear) }
 
     // MARK: Response mocks
@@ -269,7 +260,7 @@ extension Session {
 
     /// Sends this app's rules; the app replaces whatever it had.
     func pushMocks() {
-        guard supportsMocks, isDemo || hasLiveLink else { return }
+        guard supportsMocks, isReachable else { return }
         let message = NetworkChannel.HostMessage.setMocks(mocks)
         guard let envelope = try? Envelope(NetworkChannel.self, host: message) else { return }
         guard envelope.body.count < WireFrame.maximumHostMessageLength - 1_024 else {

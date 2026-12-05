@@ -1,0 +1,11 @@
+{
+  "incompatible" : {
+    "_0" : {
+      "appName" : "Brew",
+      "appProtocolVersion" : 2,
+      "bundleID" : "coffee.brew.ios",
+      "hostProtocolVersion" : 3,
+      "sdkVersion" : "0.4.1"
+    }
+  }
+}

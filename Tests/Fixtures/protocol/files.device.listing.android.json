@@ -1,0 +1,64 @@
+{
+  "listing" : {
+    "_0" : {
+      "items" : [
+        {
+          "childCount" : 7,
+          "isDirectory" : true,
+          "modified" : 1796377259000,
+          "name" : "cache",
+          "path" : "cache",
+          "size" : 0
+        },
+        {
+          "childCount" : 2,
+          "isDirectory" : true,
+          "modified" : 1796377258000,
+          "name" : "databases",
+          "path" : "databases",
+          "size" : 0
+        },
+        {
+          "childCount" : 1,
+          "isDirectory" : true,
+          "modified" : 1796377257000,
+          "name" : "files",
+          "path" : "files",
+          "size" : 0
+        },
+        {
+          "childCount" : 2,
+          "isDirectory" : true,
+          "modified" : 1796377256000,
+          "name" : "shared_prefs",
+          "path" : "shared_prefs",
+          "size" : 0
+        },
+        {
+          "childCount" : 0,
+          "isDirectory" : true,
+          "modified" : 1796377255000,
+          "name" : "@device-protected",
+          "path" : "@device-protected",
+          "size" : 0
+        },
+        {
+          "childCount" : 2,
+          "isDirectory" : true,
+          "modified" : 1796377254000,
+          "name" : "@external",
+          "path" : "@external",
+          "size" : 0
+        },
+        {
+          "childCount" : 0,
+          "isDirectory" : true,
+          "name" : "@media",
+          "path" : "@media",
+          "size" : 0
+        }
+      ],
+      "path" : ""
+    }
+  }
+}

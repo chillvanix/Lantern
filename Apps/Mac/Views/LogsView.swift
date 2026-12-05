@@ -7,17 +7,31 @@ import LanternKit
 import SwiftUI
 
 struct LogsView: View {
-    enum Source: String, CaseIterable, Identifiable {
-        case all = "All", app = "Lantern.log", system = "os_log", output = "print"
+    /// Who wrote a line, in the terms of the app's platform: the app's own logging
+    /// (Lantern.log, and Timber on Android), the system log (os_log / Logcat), stdout.
+    enum Source: CaseIterable, Identifiable {
+        case all, app, system, output
 
-        func matches(_ origin: LogEntry.Origin) -> Bool {
+        /// `nil` for all of them.
+        var logSource: LogSource? {
             switch self {
-            case .all: true
-            case .app: origin == .lantern
-            case .system: origin == .osLog
-            case .output: origin == .standardOutput
+            case .all: nil
+            case .app: .app
+            case .system: .system
+            case .output: .output
             }
         }
+
+        func title(on platform: Platform?) -> String {
+            let isAndroid = platform == .android
+            return switch self {
+            case .all: "All"
+            case .app: isAndroid ? "Lantern.log & Timber" : "Lantern.log"
+            case .system: isAndroid ? "Logcat" : "os_log"
+            case .output: isAndroid ? "System.out" : "print"
+            }
+        }
+
         var id: Self { self }
     }
 
@@ -33,13 +47,8 @@ struct LogsView: View {
     private var store: LogStore { session.logs }
 
     private var rows: [LogEntry] {
-        store.entries.filter { entry in
-            levels.contains(entry.level)
-                && source.matches(entry.origin)
-                && (category == nil || entry.category == category)
-                && (query.isEmpty || entry.message.localizedCaseInsensitiveContains(query)
-                    || entry.category.localizedCaseInsensitiveContains(query))
-        }
+        let query = LogQuery(levels: levels, source: source.logSource, category: category, text: query)
+        return store.entries.filter(query.matches)
     }
 
     var body: some View {
@@ -95,7 +104,7 @@ struct LogsView: View {
             }
             Divider().frame(height: 16).padding(.horizontal, 4)
             Picker("Source", selection: $source) {
-                ForEach(Source.allCases) { Text($0.rawValue).tag($0) }
+                ForEach(Source.allCases) { Text($0.title(on: session.info?.platform)).tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -172,7 +181,7 @@ private struct LogRow: View {
                     .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
-            } else if entry.origin == .osLog {
+            } else if entry.origin.source == .system {
                 Text(entry.subsystem)
                     .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(.tertiary)

@@ -1,0 +1,12 @@
+{
+  "delivery" : {
+    "_0" : {
+      "id" : "C0000000-0000-4000-8000-000000000001",
+      "outcome" : {
+        "messagingService" : {
+          "className" : "coffee.brew.push.BrewMessagingService"
+        }
+      }
+    }
+  }
+}

@@ -45,11 +45,11 @@ extension PlistValue.Kind {
     var color: Color {
         switch self {
         case .string: .orange
-        case .integer, .double: .blue
+        case .integer, .double, .long, .float: .blue
         case .bool: .purple
         case .date: .green
         case .data: .gray
-        case .array: .teal
+        case .array, .stringSet: .teal
         case .dictionary: .indigo
         }
     }
@@ -84,7 +84,7 @@ enum Palette {
     }
 }
 
-enum Format {
+nonisolated enum Format {
     static func bytes(_ count: Int) -> String {
         ByteCountFormatter.string(fromByteCount: Int64(count), countStyle: .file)
     }
@@ -132,27 +132,12 @@ enum Format {
 
 extension HTTPTransaction {
     var components: URLComponents? { URLComponents(string: url) }
-    var host: String { components?.host ?? url }
     var pathAndQuery: String {
         guard let components else { return "" }
         let path = components.percentEncodedPath.isEmpty ? "/" : components.percentEncodedPath
         return components.percentEncodedQuery.map { "\(path)?\($0)" } ?? path
     }
 
-    var isFailure: Bool { state == .failed || (statusCode ?? 0) >= 400 }
-
-    /// "GetMenu" for GraphQL requests — every one of them hits the same `/graphql` URL,
-    /// so the operation is what tells rows apart. Read from `operationName`, or from the
-    /// first `query|mutation|subscription Name` in the document.
-    var graphQLOperation: String? {
-        guard let data = requestBody?.data,
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let query = json["query"] as? String else { return nil }
-        if let name = json["operationName"] as? String, !name.isEmpty { return name }
-        let pattern = #"\b(query|mutation|subscription)\s+([A-Za-z_][A-Za-z0-9_]*)"#
-        guard let match = query.range(of: pattern, options: .regularExpression) else { return nil }
-        return query[match].split(whereSeparator: \.isWhitespace).last.map(String.init)
-    }
     var responseSize: Int { responseBody?.totalSize ?? 0 }
 
     var statusColor: Color {
@@ -175,23 +160,6 @@ extension HTTPTransaction {
     // Non-optional sort keys for `Table`.
     var sortStatus: Int { state == .failed ? 1_000 : statusCode ?? -1 }
     var sortDuration: TimeInterval { duration ?? .infinity }
-
-    var curlCommand: String {
-        var parts = ["curl"]
-        if method != "GET" { parts.append("-X \(shellQuoted(method))") }
-        parts.append(shellQuoted(url))
-        for header in requestHeaders {
-            parts.append("-H \(shellQuoted("\(header.name): \(header.value)"))")
-        }
-        if let body = requestBody, let text = String(data: body.data, encoding: .utf8) {
-            parts.append("--data-raw \(shellQuoted(text))")
-        }
-        return parts.joined(separator: " \\\n  ")
-    }
-
-    private func shellQuoted(_ string: String) -> String {
-        "'" + string.replacingOccurrences(of: "'", with: "'\\''") + "'"
-    }
 }
 
 extension DefaultsEntry {
@@ -203,7 +171,7 @@ extension PlistValue {
     var displayText: String {
         switch self {
         case .date(let date): date.formatted(date: .abbreviated, time: .standard)
-        case .array, .dictionary:
+        case .array, .dictionary, .stringSet:
             // JSONSerialization raises an Objective-C exception (which `try?` can't catch)
             // on anything it can't encode, so check first.
             JSONSerialization.isValidJSONObject(jsonObject)
@@ -219,18 +187,21 @@ extension FileItem {
     var sortModified: Date { modified ?? .distantPast }
     var fileExtension: String { (name as NSString).pathExtension.lowercased() }
 
-    /// A top-level App Group container (`@group.com.app`).
-    var isAppGroup: Bool { path.hasPrefix("@") && !path.contains("/") }
+    /// A storage root besides the sandbox, listed at its top: an App Group container
+    /// (`@group.com.app`), or an Android app's external storage (`@external`, …).
+    var isExtraRoot: Bool { path.hasPrefix("@") && !path.contains("/") }
 
-    var displayName: String { isAppGroup ? String(name.dropFirst()) : name }
+    var displayName: String { isExtraRoot ? String(name.dropFirst()) : name }
 
     var kind: String {
-        if isAppGroup { return "App Group" }
+        // Apple requires App Group identifiers to start with "group.".
+        if isExtraRoot { return path.hasPrefix("@group.") ? "App Group" : "Storage" }
         if isSymbolicLink == true { return "Alias" }
         if isDirectory { return "Folder" }
         switch fileExtension {
         case "json": return "JSON"
         case "plist": return "Property List"
+        case "xml": return "XML"
         case "png", "jpg", "jpeg", "heic", "gif", "webp": return "Image"
         case "sqlite", "sqlite3", "db", "store": return "Database"
         case "txt", "log", "md": return "Text"
@@ -240,12 +211,12 @@ extension FileItem {
     }
 
     var symbol: String {
-        if isAppGroup { return "square.stack.3d.up.fill" }
+        if isExtraRoot { return "square.stack.3d.up.fill" }
         if isSymbolicLink == true { return "arrow.up.right.square" }
         if isDirectory { return "folder.fill" }
         switch kind {
         case "JSON": return "curlybraces"
-        case "Property List": return "list.bullet.rectangle"
+        case "Property List", "XML": return "list.bullet.rectangle"
         case "Image": return "photo"
         case "Database": return "cylinder.split.1x2"
         case "Text": return "doc.text"
@@ -254,7 +225,7 @@ extension FileItem {
     }
 
     var tint: Color {
-        if isAppGroup { return .teal }
+        if isExtraRoot { return .teal }
         if isDirectory { return .lantern }
         switch kind {
         case "JSON": return .purple
@@ -278,6 +249,10 @@ extension PlistValue {
         case .data(let value): value.base64EncodedString()
         case .array(let values): values.map(\.jsonObject)
         case .dictionary(let values): values.mapValues(\.jsonObject)
+        case .long(let value): value
+        // Through its shortest decimal text, so 0.1f shows as 0.1 and not 0.10000000149011612.
+        case .float(let value): Self.jsonNumber(Double(value.description) ?? Double(value))
+        case .stringSet(let values): values.sorted()
         }
     }
 

@@ -25,12 +25,20 @@ actor PushPlugin: DevicePlugin {
 
     func receive(_ envelope: Envelope, from peer: PeerID) async {
         guard let message = try? envelope.hostMessage(of: PushChannel.self) else { return }
-        #if !os(tvOS) // tvOS has no Notification Center, only badges.
-        if case .clearDelivered = message {
+        switch message {
+        case .refresh:
+            break
+        case .clearDelivered:
+            #if !os(tvOS) // tvOS has no Notification Center, only badges.
             UNUserNotificationCenter.current().removeAllDeliveredNotifications()
             try? await Task.sleep(for: .milliseconds(200))
+            #endif
+        case .deliver(let delivery):
+            // Hosts send this only to apps listing `AppCapability.pushDelivery`; Apple apps
+            // get their pushes from the host (`simctl push`). Say so rather than stay silent.
+            let reason = "This app gets pushes from the host (simctl push); it doesn't deliver them itself."
+            await hub?.send(PushChannel.self, .delivery(PushDeliveryResult(id: delivery.id, outcome: .failed(reason: reason))), to: peer)
         }
-        #endif
         await hub?.send(PushChannel.self, .status(await Self.currentStatus()))
     }
 
