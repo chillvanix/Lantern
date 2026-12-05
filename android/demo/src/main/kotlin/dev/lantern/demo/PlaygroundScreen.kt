@@ -51,9 +51,9 @@ import kotlinx.coroutines.launch
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PlaygroundScreen(actions: DemoActions, isLanternRunning: Boolean) {
+fun PlaygroundScreen(actions: DemoActions, isLanternRunning: Boolean, openedFromPush: String?) {
     val scope = rememberCoroutineScope()
-    var lastResult by remember { mutableStateOf<String?>(null) }
+    var lastResult by remember(openedFromPush) { mutableStateOf(openedFromPush) }
     var isBusy by remember { mutableStateOf(false) }
 
     /** Runs [work] off the UI, shows its result, and turns a network failure into a line too. */
@@ -94,11 +94,14 @@ fun PlaygroundScreen(actions: DemoActions, isLanternRunning: Boolean) {
             section("HTTP clients", "One request per client Lantern records. Mock a todo's URL from the host to see which answered.") {
                 for (stack in HttpStack.entries) ActionButton(stack.title) { perform { actions.todo(stack) } }
             }
-            section("Logs", "Logcat, System.out and Log.wtf, each with its own level.") {
+            section("Logs", "Logcat, System.out and System.err, Lantern.log and Timber, each with its own level — and each line once.") {
                 ActionButton("Log.i") { lastResult = actions.logInfo(actions.preferences.getString("name", "Olena")!!) }
                 ActionButton("Log.e with a stack trace") { lastResult = actions.logError() }
                 ActionButton("println()") { lastResult = actions.printLine() }
+                ActionButton("System.err") { lastResult = actions.printError() }
                 ActionButton("Log.wtf") { lastResult = actions.logFault() }
+                ActionButton("Lantern.log") { lastResult = actions.logThroughLantern() }
+                ActionButton("Timber") { lastResult = actions.logThroughTimber() }
             }
             section("Files", "In the app's data directory and external storage: browse, preview and download them.") {
                 ActionButton("Save a receipt") { perform(actions::saveReceipt) }
@@ -190,11 +193,26 @@ private fun LazyListScope.notificationsSection(actions: DemoActions, onResult: (
         val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             onResult(if (granted) "Notifications allowed" else "Notifications refused")
         }
-        SectionCard("Notifications", "A notification on the app's own channel, as the push inspector sees it.") {
+        var throughFirebase by remember { mutableStateOf(actions.deliversThroughFirebase) }
+        SectionCard(
+            "Notifications",
+            "Send pushes from the host's Push tool. Through Firebase they reach BrewMessagingService; " +
+                "without it, Lantern shows them as notifications for the app.",
+        ) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 ActionButton("Ask for permission") { permission.launch(Manifest.permission.POST_NOTIFICATIONS) }
             }
             ActionButton("Post an order notification") { onResult(actions.postOrderNotification()) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Pushes go through Firebase", Modifier.weight(1f))
+                Switch(
+                    checked = throughFirebase,
+                    onCheckedChange = {
+                        actions.deliversThroughFirebase = it
+                        throughFirebase = it
+                    },
+                )
+            }
         }
     }
 }

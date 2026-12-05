@@ -4,7 +4,8 @@
   Copyright © 2026 Ivan Basai. Licensed under the MIT License.
 
   Nothing here is for Lantern: the SDK adds its own startup entry. INTERNET and
-  POST_NOTIFICATIONS are what the demo's own buttons need.
+  POST_NOTIFICATIONS are what the demo's own buttons need; the messaging service and the
+  RATE_ORDER action are what an app with Firebase Messaging declares.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
@@ -12,16 +13,36 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
+        android:name=".BrewApplication"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- The click_action of the "Click Action" push template. -->
+            <intent-filter>
+                <action android:name="dev.lantern.demo.RATE_ORDER" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
+
+        <service
+            android:name=".BrewMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <!-- Brew has no Firebase project, so it never asks FCM for a token. -->
+        <meta-data
+            android:name="firebase_messaging_auto_init_enabled"
+            android:value="false" />
     </application>
 </manifest>
