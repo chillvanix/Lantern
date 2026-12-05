@@ -34,6 +34,32 @@ struct PlistValueTests {
         #expect(try WireCoding.decoder.decode(PlistValue.self, from: data) == value)
     }
 
+    /// The regression behind `defaults_set` timing out on dates with fractional seconds.
+    @Test func dateWithMillisecondsIsEquivalentAfterJSONRoundTrip() throws {
+        let sent = try Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse("2026-05-01T12:00:00.123Z")
+        let value = PlistValue.dictionary(["at": .array([.date(sent)])])
+        let received = try WireCoding.decoder.decode(PlistValue.self, from: WireCoding.encoder.encode(value))
+
+        #expect(received != value, "the wire shifts the date; if this starts passing, isEquivalent may be unneeded")
+        #expect(received.isEquivalent(to: value))
+    }
+
+    @Test func equivalenceStillTellsValuesApart() {
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(!PlistValue.date(date).isEquivalent(to: .date(date + 0.002)))
+        #expect(!PlistValue.integer(1).isEquivalent(to: .double(1)))
+        #expect(!PlistValue.array([.bool(true)]).isEquivalent(to: .array([.bool(true), .bool(true)])))
+        #expect(!PlistValue.dictionary(["a": .string("x")]).isEquivalent(to: .dictionary(["b": .string("x")])))
+        #expect(PlistValue.double(.nan).isEquivalent(to: .double(.nan)))
+    }
+
+    @Test func snapshotContainsAnEquivalentEntry() {
+        let date = Date(timeIntervalSince1970: 1_800_000_000.123_2)
+        let snapshot = DefaultsSnapshot(suite: nil, entries: [DefaultsEntry(key: "at", value: .date(date))], availableSuites: [])
+        #expect(snapshot.contains("at", equivalentTo: .date(date + 0.000_1)))
+        #expect(!snapshot.contains("other", equivalentTo: .date(date)))
+    }
+
     @Test(arguments: [
         ("42", PlistValue.Kind.integer, PlistValue.integer(42)),
         ("3,5", .double, .double(3.5)),

@@ -45,15 +45,22 @@ extension Session {
         info?.capabilities?.contains(AppCapability.pushDelivery) == true
     }
 
-    func sendPush(_ text: String) {
+    /// Sends a push and keeps it in the Sent list, where its result arrives later; returns
+    /// its id, for callers that wait for that result (``PushStore/outcome(of:)``).
+    @discardableResult
+    func sendPush(_ text: String) -> SentPush.ID {
         let id = push.record(text)
         guard let route = pushRoute else {
-            return push.finish(id, with: .failed("Lantern can send pushes to Simulator and Android apps only."))
+            push.finish(id, with: .failed("Lantern can send pushes to Simulator and Android apps only."))
+            return id
         }
         let payload: Data
         switch push.format.validate(text) {
-        case .failure(let problem): return push.finish(id, with: .failed(problem.message))
-        case .success(let data): payload = data
+        case .failure(let problem):
+            push.finish(id, with: .failed(problem.message))
+            return id
+        case .success(let data):
+            payload = data
         }
         switch route {
         case .app:
@@ -64,6 +71,7 @@ extension Session {
             demoDevice?.simulatePush(text)
             push.finish(id, with: .delivered(nil))
         }
+        return id
     }
 
     func refreshPushStatus() { send(PushChannel.self, .refresh) }

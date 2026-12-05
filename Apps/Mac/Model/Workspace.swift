@@ -16,8 +16,14 @@ import Observation
 ///   do Mac apps using the SDK).
 /// - **USB** — usbmuxd's cabled iOS devices, through which the same ports are probed.
 /// - **Android** — adb's devices and emulators, and the Lantern sockets on each.
+///
+/// Main-actor isolated, so `Sendable`: the MCP server's connections hold it from other
+/// threads and call into it on the main actor (`Workspace+Inspector.swift`). Implied by the
+/// isolation, but the compiler wants it stated here, in the class's own file, for the
+/// `LanternInspector` conformance declared in another one.
 @MainActor @Observable
-final class Workspace {
+// swiftlint:disable:next redundant_sendable
+final class Workspace: Sendable {
     private(set) var sessions: [Session] = []
     var selection: Session.ID?
     /// What each source found at its latest scan, for the sidebar's footer.
@@ -123,6 +129,20 @@ final class Workspace {
     func relaunchWithLantern(_ bundleID: String, on udid: String) async throws {
         try await SimulatorLauncher.relaunchWithLantern(bundleID, on: udid, interceptsAllSessions: SimulatorLauncher.interceptsAllSessions)
         expectedLaunch = (bundleID, udid, .now.addingTimeInterval(20))
+    }
+
+    /// Waits for an app on a Simulator to connect after `date`, for callers that relaunched it
+    /// and want its session. Discovery itself polls, so a short poll here adds no lag.
+    func connectedSession(bundleID: String, simulatorUDID: String, after date: Date, timeout: Duration = .seconds(15)) async -> Session? {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            let session = liveSessions.first { session in
+                session.bundleID == bundleID && session.info?.simulatorUDID == simulatorUDID && (session.connectedSince ?? .distantPast) >= date
+            }
+            if let session { return session }
+            guard (try? await Task.sleep(for: .milliseconds(250))) != nil else { return nil }
+        }
+        return nil
     }
 
     func remove(_ ids: Set<Session.ID>) {

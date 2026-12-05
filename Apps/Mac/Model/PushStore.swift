@@ -37,6 +37,8 @@ final class PushStore {
     }
 
     @ObservationIgnored private var draftKey = "push.draft"
+    /// Callers waiting for a sent push to be answered (``outcome(of:)``).
+    @ObservationIgnored private var outcomeWaiters: [SentPush.ID: [CheckedContinuation<SentPush.Result, Never>]] = [:]
 
     init(format: PushPayloadFormat = .apns) {
         self.format = format
@@ -70,13 +72,37 @@ final class PushStore {
     func record(_ payload: String) -> SentPush.ID {
         let push = SentPush(date: .now, payload: payload, summary: format.summary(of: payload), result: .sending)
         sent.insert(push, at: 0)
-        if sent.count > 100 { sent.removeLast() }
+        if sent.count > 100 {
+            let dropped = sent.removeLast()
+            resumeWaiters(for: dropped.id, with: .failed("Dropped from the Sent list before it was answered."))
+        }
         return push.id
     }
 
     func finish(_ id: SentPush.ID, with result: SentPush.Result) {
         guard let index = sent.firstIndex(where: { $0.id == id }) else { return }
         sent[index].result = result
+        resumeWaiters(for: id, with: result)
+    }
+
+    /// How a sent push ended, once it has: at once for one already answered, otherwise when
+    /// ``finish(_:with:)`` or ``expire(_:reason:)`` settles it. Every route settles its push
+    /// (an app that never confirms is expired), so the wait is bounded.
+    func outcome(of id: SentPush.ID) async -> SentPush.Result {
+        guard let push = sent.first(where: { $0.id == id }) else {
+            return .failed("Lantern has no record of that push.")
+        }
+        guard push.result == .sending else { return push.result }
+        return await withCheckedContinuation { continuation in
+            outcomeWaiters[id, default: []].append(continuation)
+        }
+    }
+
+    private func resumeWaiters(for id: SentPush.ID, with result: SentPush.Result) {
+        guard result != .sending else { return }
+        for waiter in outcomeWaiters.removeValue(forKey: id) ?? [] {
+            waiter.resume(returning: result)
+        }
     }
 
     /// Fails a push that is still waiting for the app's answer; one already answered stays as it is.

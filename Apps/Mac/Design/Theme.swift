@@ -84,7 +84,7 @@ enum Palette {
     }
 }
 
-enum Format {
+nonisolated enum Format {
     static func bytes(_ count: Int) -> String {
         ByteCountFormatter.string(fromByteCount: Int64(count), countStyle: .file)
     }
@@ -132,27 +132,12 @@ enum Format {
 
 extension HTTPTransaction {
     var components: URLComponents? { URLComponents(string: url) }
-    var host: String { components?.host ?? url }
     var pathAndQuery: String {
         guard let components else { return "" }
         let path = components.percentEncodedPath.isEmpty ? "/" : components.percentEncodedPath
         return components.percentEncodedQuery.map { "\(path)?\($0)" } ?? path
     }
 
-    var isFailure: Bool { state == .failed || (statusCode ?? 0) >= 400 }
-
-    /// "GetMenu" for GraphQL requests — every one of them hits the same `/graphql` URL,
-    /// so the operation is what tells rows apart. Read from `operationName`, or from the
-    /// first `query|mutation|subscription Name` in the document.
-    var graphQLOperation: String? {
-        guard let data = requestBody?.data,
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let query = json["query"] as? String else { return nil }
-        if let name = json["operationName"] as? String, !name.isEmpty { return name }
-        let pattern = #"\b(query|mutation|subscription)\s+([A-Za-z_][A-Za-z0-9_]*)"#
-        guard let match = query.range(of: pattern, options: .regularExpression) else { return nil }
-        return query[match].split(whereSeparator: \.isWhitespace).last.map(String.init)
-    }
     var responseSize: Int { responseBody?.totalSize ?? 0 }
 
     var statusColor: Color {
@@ -175,23 +160,6 @@ extension HTTPTransaction {
     // Non-optional sort keys for `Table`.
     var sortStatus: Int { state == .failed ? 1_000 : statusCode ?? -1 }
     var sortDuration: TimeInterval { duration ?? .infinity }
-
-    var curlCommand: String {
-        var parts = ["curl"]
-        if method != "GET" { parts.append("-X \(shellQuoted(method))") }
-        parts.append(shellQuoted(url))
-        for header in requestHeaders {
-            parts.append("-H \(shellQuoted("\(header.name): \(header.value)"))")
-        }
-        if let body = requestBody, let text = String(data: body.data, encoding: .utf8) {
-            parts.append("--data-raw \(shellQuoted(text))")
-        }
-        return parts.joined(separator: " \\\n  ")
-    }
-
-    private func shellQuoted(_ string: String) -> String {
-        "'" + string.replacingOccurrences(of: "'", with: "'\\''") + "'"
-    }
 }
 
 extension DefaultsEntry {
