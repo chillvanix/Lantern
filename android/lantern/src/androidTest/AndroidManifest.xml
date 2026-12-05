@@ -4,12 +4,22 @@
   Copyright © 2026 Ivan Basai. Licensed under the MIT License.
 
   The test APK only: the network tests talk to a MockWebServer on this device's loopback,
-  in plain HTTP, which takes the INTERNET permission and cleartext traffic. The SDK itself
-  asks for neither.
+  in plain HTTP, which takes the INTERNET permission and cleartext traffic. The push tests
+  play an app with Firebase Messaging, whose service is declared here. The SDK itself asks
+  for none of this.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <application android:usesCleartextTraffic="true" />
+    <application android:usesCleartextTraffic="true">
+        <service
+            android:name="dev.lantern.android.push.RecordingMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+    </application>
 </manifest>

@@ -5,6 +5,7 @@
 
 package dev.lantern.android.runtime
 
+import android.app.Application
 import android.content.Context
 import android.os.Process
 import dev.lantern.android.defaults.AndroidPreferenceCatalog
@@ -18,6 +19,8 @@ import dev.lantern.android.logs.LogsPlugin
 import dev.lantern.android.logs.OwnProcessLogcat
 import dev.lantern.android.network.NetworkCapture
 import dev.lantern.android.network.NetworkPlugin
+import dev.lantern.android.push.AndroidNotifications
+import dev.lantern.android.push.PushPlugin
 import dev.lantern.protocol.LanternService
 import kotlin.uuid.Uuid
 
@@ -43,6 +46,7 @@ internal object AndroidRuntime {
                 NetworkPlugin(network.recorder, network.mocks),
                 LogsPlugin(logs, LogcatTail(OwnProcessLogcat(Process.myPid()), logs.logcatCursor)),
                 FilesPlugin(paths = { AndroidFileRoots.paths(context) }),
+                PushPlugin(AndroidNotifications(context.applicationContext as Application)),
             ),
         )
     }

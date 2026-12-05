@@ -18,6 +18,8 @@ android {
     defaultConfig {
         minSdk = libs.versions.android.minSdk.get().toInt()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Kept in apps that shrink their debug builds: what the SDK reaches by reflection.
+        consumerProguardFiles("consumer-rules.pro")
         buildConfigField("String", "SDK_VERSION", "\"${providers.gradleProperty("lantern.sdkVersion").get()}\"")
     }
 
@@ -39,6 +41,13 @@ android {
     testOptions {
         // android.util.Log in code under JVM tests returns 0 instead of throwing.
         unitTests.isReturnDefaultValues = true
+        // The push templates hosts offer for Android apps, which every one must be a payload
+        // the SDK delivers (PushTemplatesTest).
+        unitTests.all { test ->
+            val templates = rootProject.layout.projectDirectory.file("../Tests/Fixtures/push/android-templates.json")
+            test.inputs.file(templates).withPropertyName("pushTemplates").withPathSensitivity(PathSensitivity.RELATIVE)
+            test.systemProperty("lantern.pushTemplates", templates.asFile.absolutePath)
+        }
     }
 }
 
@@ -75,4 +84,6 @@ dependencies {
     androidTestImplementation(libs.okhttp)
     androidTestImplementation(libs.okhttp.mockwebserver)
     androidTestImplementation(libs.timber)
+    // To play an app with Firebase Messaging: pushes must reach its FirebaseMessagingService.
+    androidTestImplementation(libs.firebase.messaging)
 }
