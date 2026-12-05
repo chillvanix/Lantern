@@ -118,11 +118,16 @@ struct DefaultsView: View {
         }
     }
 
+    /// Android's default preferences are the `<package>_preferences` file (docs/protocol.md §7.2).
+    private var standardSuiteName: String {
+        session.isAndroid ? "\(session.bundleID)_preferences" : "Standard"
+    }
+
     private var filterBar: some View {
         HStack(spacing: 10) {
             Menu {
                 Picker("Suite", selection: Binding(get: { store.suite }, set: { session.selectSuite($0) })) {
-                    Text("Standard").tag(String?.none)
+                    Text(standardSuiteName).tag(String?.none)
                     if !store.availableSuites.isEmpty {
                         Divider()
                         ForEach(store.availableSuites, id: \.self) { Text($0).tag(Optional($0)) }
@@ -130,7 +135,7 @@ struct DefaultsView: View {
                 }
                 .pickerStyle(.inline)
             } label: {
-                Label(store.suite ?? "Standard", systemImage: "tray.full")
+                Label(store.suite ?? standardSuiteName, systemImage: "tray.full")
             }
             .menuStyle(.borderlessButton)
             .fixedSize()

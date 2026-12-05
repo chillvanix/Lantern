@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import LanternHost
 import LanternKit
 
 /// One connection attempt to a place an app might be listening. It becomes part of a
@@ -11,28 +12,7 @@ import LanternKit
 /// or shown, and if no hello comes the link is dropped.
 @MainActor
 final class Link {
-    enum Route: Hashable {
-        /// A loopback port on this Mac: Simulator apps and Mac apps.
-        case simulator(port: UInt16)
-        /// A loopback port on a cabled device, through usbmuxd.
-        case usb(deviceID: Int, port: UInt16)
-
-        var title: String {
-            switch self {
-            case .simulator: "This Mac"
-            case .usb: "USB"
-            }
-        }
-
-        var symbol: String {
-            switch self {
-            case .simulator: "desktopcomputer"
-            case .usb: "cable.connector"
-            }
-        }
-    }
-
-    let route: Route
+    let route: AppRoute
     let connection: WireConnection
     private(set) weak var session: Session?
     private(set) var receivedHello = false
@@ -47,7 +27,7 @@ final class Link {
     private var eventsTask: Task<Void, Never>?
     private var helloTimeout: Task<Void, Never>?
 
-    init(route: Route, connection: WireConnection) {
+    init(route: AppRoute, connection: WireConnection) {
         self.route = route
         self.connection = connection
     }

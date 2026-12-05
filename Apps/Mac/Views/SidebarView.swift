@@ -3,6 +3,7 @@
 //  Copyright © 2026 Ivan Basai. Licensed under the MIT License.
 //
 
+import LanternHost
 import LanternKit
 import SwiftUI
 
@@ -49,7 +50,7 @@ struct SidebarView: View {
                         .symbolEffect(.variableColor.iterative.reversing, options: .repeating)
                     Text("No apps yet")
                         .font(.headline)
-                    Text("Run an app with Lantern in a Simulator\nor on a device connected by cable.")
+                    Text("Run an app with Lantern in a Simulator, an\nAndroid emulator, or on a device connected by cable.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -85,9 +86,8 @@ private struct SessionRow: View {
                     }
                 }
                 HStack(spacing: 4) {
-                    if let route = session.route {
-                        Image(systemName: route.symbol).help(route.title)
-                    }
+                    PlatformMark(session: session)
+                        .help(session.route?.title ?? "")
                     Text([session.deviceName, session.systemDescription].filter { !$0.isEmpty }.joined(separator: " · "))
                         .lineLimit(1)
                 }
@@ -133,8 +133,10 @@ private struct IncompatibleRow: View {
     }
 }
 
+/// Where Lantern looks for apps, and what it found there.
 private struct DiscoveryFooter: View {
     @Environment(Workspace.self) private var workspace
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -145,6 +147,13 @@ private struct DiscoveryFooter: View {
                     .symbolEffect(.pulse, options: .repeating)
                 Text(sourcesText)
                     .lineLimit(1)
+                    .help(deviceNames)
+                if let advice = androidAdvice {
+                    // Quiet on purpose: most people never inspect an Android app.
+                    Button { openSettings() } label: { Image(systemName: "info.circle") }
+                        .buttonStyle(.borderless)
+                        .help(advice)
+                }
                 Spacer()
                 Button {
                     workspace.isShowingSimulatorApps = true
@@ -161,10 +170,47 @@ private struct DiscoveryFooter: View {
         .padding(.bottom, 10)
     }
 
+    /// "Simulator · 1 USB · 2 Android", short enough for the sidebar; the tooltip names them.
     private var sourcesText: String {
-        let usb = workspace.usbDeviceCount
-        let devices = usb == 0 ? "no USB devices" : usb == 1 ? "1 USB device" : "\(usb) USB devices"
+        var parts = ["Simulator"]
+        let usb = report(.usb).devices.count
+        let android = report(.android).devices.count
+        if usb > 0 { parts.append("\(usb) USB") }
+        if android > 0 { parts.append("\(android) Android") }
+        if usb == 0 && android == 0 { parts.append("no devices") }
         let tests = workspace.testRunRoutes.count
-        return "Simulator · \(devices)" + (tests == 0 ? "" : " · \(tests) test run\(tests == 1 ? "" : "s") hidden")
+        if tests > 0 { parts.append("\(tests) test run\(tests == 1 ? "" : "s") hidden") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Every device by name, for the tooltip.
+    private var deviceNames: String {
+        let names = report(.usb).devices + report(.android).devices
+        return names.isEmpty ? "No devices connected" : names.joined(separator: "\n")
+    }
+
+    /// Why no Android app can appear (adb is missing), or what would let more appear.
+    private var androidAdvice: String? {
+        let android = report(.android)
+        if case .unavailable(let reason) = android.availability { return reason }
+        let advice = [android.notice, unresponsiveAppsAdvice].compactMap(\.self)
+        return advice.isEmpty ? nil : advice.joined(separator: "\n\n")
+    }
+
+    /// Android apps that listen but don't answer: frozen in the background, as Android does
+    /// with cached processes. Lantern keeps trying, less often, and connects once they wake.
+    private var unresponsiveAppsAdvice: String? {
+        let packages = Set(workspace.unresponsiveRoutes.routes.compactMap { route -> String? in
+            guard case .adb(_, let socketName) = route else { return nil }
+            return AndroidAppSocket(name: socketName)?.packageName
+        })
+        guard !packages.isEmpty else { return nil }
+        let names = packages.sorted().joined(separator: ", ")
+        return "\(names) \(packages.count == 1 ? "isn't" : "aren't") answering. Android pauses apps in the background: "
+            + "bring the app to the front and Lantern connects within half a minute."
+    }
+
+    private func report(_ kind: DiscoverySourceKind) -> DiscoveryReport {
+        workspace.discovery[kind] ?? DiscoveryReport()
     }
 }
