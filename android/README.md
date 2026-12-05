@@ -38,6 +38,16 @@ Lantern.start(this) // in Application.onCreate
 Then connect the device or start an emulator, open Lantern on the Mac or PC, and the app
 shows up in its sidebar.
 
+### Without the SDK
+
+Any debuggable app can be inspected without adding anything to it: Lantern's agent puts the
+SDK into the app's process and restarts it (Android 10 or newer). See
+[docs/android-no-sdk.md](../docs/android-no-sdk.md) for how it works and exactly what it covers.
+
+```bash
+./gradlew -q :host:agent --args="relaunch com.example.app"   # or list, attach <package>
+```
+
 ### Editing a DataStore
 
 Lantern shows Jetpack DataStore Preferences files without any setup, read-only. To edit one
@@ -264,6 +274,8 @@ flowchart LR
 | `:lantern` | Android library | The SDK: `Lantern`, its AndroidX Startup initializer, the runtime, the plugin interface, `ChangeBuffer`, and the inspectors (`defaults`, `network`, `logs`, `files`, `push`). |
 | `:lantern-no-op` | Android library | The SDK's public API, empty, for release builds. |
 | `:demo` | Android app | *Brew*, a button for everything Lantern inspects (the twin of `Apps/Demo`). |
+| `:agent` | Android app, never installed | Lantern's agent for apps without the SDK: a JVMTI agent in C++ that starts the SDK (`:lantern`, unchanged) inside any debuggable app. Its APK is the bundle hosts push. |
+| `:demo-nosdk` | Android app | *Brew NoSDK*, an app with no Lantern code (the twin of `Apps/DemoNoSDK`), to try the agent on. |
 
 Dependencies point one way: `:lantern` and `:host` → `:transport` → `:protocol`. Nothing in
 `:protocol` or `:transport` knows about Android; the SDK reaches the platform only through
@@ -319,9 +331,15 @@ Requirements: JDK 17 or newer, the Android SDK (platform 37), and `ANDROID_HOME`
 ANDROID_SERIAL=emulator-5554 ./gradlew :lantern:connectedDebugAndroidTest   # SDK on a device
 ANDROID_SERIAL=emulator-5554 ./gradlew :host:deviceTest                     # host ↔ demo over adb
 ./gradlew :demo:installDebug                           # Brew on the device
+./gradlew -q :host:agent --args="relaunch dev.lantern.demo.nosdk"           # the agent, by hand
 ```
 
 `:host:deviceTest` installs the demo, finds its socket, forwards a port to it with adb and
 completes the handshake from your machine; then it edits the demo's DataStore, reads its
 files, and sends it a push, whose log lines come back once each, the way a host does. It also installs a `nonDebuggable` build of the
-demo, which contains the real SDK, and checks that it never listens.
+demo, which contains the real SDK, and checks that it never listens. `AndroidAgentDeviceTest`
+relaunches Brew NoSDK with the agent and reads its preferences, Logcat and OkHttp calls, and
+checks the agent's refusals (an app that isn't debuggable; an app with the SDK, which wins).
+
+Building `:agent` needs the NDK and CMake versions of the version catalog (AGP installs them
+when missing) and a JDK, whose `include/jvmti.h` the native build compiles against.
