@@ -8,9 +8,9 @@ import AppKit
 import LanternKit
 import SwiftUI
 
-/// `Lantern -snapshot <tool|welcome|readme|simulator> <out.png> [dark|light] [select]` renders the whole
-/// window for the demo session into a PNG, offscreen, and exits. `select` preselects the
-/// first row so inspectors show. Used to check layouts and to produce README images
+/// `Lantern -snapshot <tool|welcome|readme|simulator> <out.png> [dark|light] [select] [android]` renders
+/// the whole window for the demo session into a PNG, offscreen, and exits. `select` preselects the
+/// first row so inspectors show; `android` uses the Android demo app. Used to check layouts and to produce README images
 /// without touching the screen.
 enum Snapshot {
     struct Request {
@@ -18,6 +18,7 @@ enum Snapshot {
         let output: URL
         let scheme: ColorScheme
         let selectsFirstRow: Bool
+        let platform: Platform
     }
 
     static var request: Request? {
@@ -28,7 +29,8 @@ enum Snapshot {
             target: arguments[index + 1],
             output: URL(filePath: arguments[index + 2]),
             scheme: rest.contains("light") ? .light : .dark,
-            selectsFirstRow: rest.contains("select")
+            selectsFirstRow: rest.contains("select"),
+            platform: rest.contains("android") ? .android : .iOS
         )
     }
 
@@ -41,7 +43,7 @@ enum Snapshot {
         // Never the user's saved rules: snapshots show (and may change) only these.
         let workspace = Workspace(mocks: MockStore(fileURL: nil))
         if request.target != "welcome" && request.target != "simulator" {
-            workspace.openDemo()
+            workspace.openDemo(platform: request.platform)
             workspace.selectedSession?.tool = Tool(rawValue: request.target) ?? .overview
         }
         if request.target == "readme" { return renderReadmeImage(workspace, request) }
@@ -107,7 +109,7 @@ enum Snapshot {
     /// `readme`: just the Overview content, without window chrome, at 2x — the README image.
     @MainActor
     private static func renderReadmeImage(_ workspace: Workspace, _ request: Request) {
-        workspace.openDemo()
+        workspace.openDemo(platform: request.platform)
         let deadline = Date.now.addingTimeInterval(1.5)
         while Date.now < deadline { RunLoop.main.run(until: Date.now.addingTimeInterval(0.05)) }
         guard let session = workspace.selectedSession else { print("No demo session"); exit(1) }

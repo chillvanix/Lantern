@@ -9,12 +9,16 @@ import LanternKit
 
 /// A fake device that speaks the real protocol: it answers host messages the way the SDK
 /// would, keeps state in memory, and produces a little live traffic. Powers "Explore the
-/// demo" and the `-demo` launch argument (used for screenshots).
+/// demo" and the `-demo` launch argument (used for screenshots). Its content and its
+/// platform's rules come from a ``DemoProfile``: Brew on an iPhone Simulator, or Brew on
+/// an Android emulator.
 @MainActor
 final class DemoDevice {
     let info: AppInfo
+    private let profile: DemoProfile
     private weak var session: Session?
-    private var defaults: [String: PlistValue]
+    /// Preferences by suite; `nil` is the standard one.
+    private var suites: [String?: [String: PlistValue]]
     private var transactions: [HTTPTransaction]
     private var logs: [LogEntry]
     private var files: [String: DemoFile]
@@ -22,22 +26,14 @@ final class DemoDevice {
     private var delivered: [DeliveredNotification] = []
     private var mocks: [MockRule] = []
 
-    init() {
+    init(platform: Platform = .iOS) {
         let launch = Date.now.addingTimeInterval(-372)
-        info = AppInfo(
-            sessionID: UUID(), appName: "Brew", bundleID: "coffee.brew.ios", appVersion: "2.4.0", buildNumber: "318",
-            deviceName: "iPhone 17 Pro", deviceModel: "iPhone18,1", systemName: "iOS", systemVersion: "26.1",
-            isSimulator: true, launchDate: launch,
-            sandboxPath: "~/Library/Developer/CoreSimulator/Devices/5A1B…/data/Containers/Data/Application/9E2C…",
-            sdkVersion: LanternService.sdkVersion, protocolVersion: LanternService.protocolVersion,
-            plugins: [.defaults, .network, .logs, .files, .push], icon: DemoArt.appIcon(),
-            simulatorUDID: "5A1B77C2-9E2C-4F3A-8B1D-2C6E0F4A9D31", locale: "en_US", timeZone: "America/Los_Angeles",
-            capabilities: [AppCapability.responseMocks], platform: .iOS
-        )
-        defaults = DemoContent.defaults(launch: launch)
-        transactions = DemoContent.transactions(launch: launch)
-        logs = DemoContent.logs(launch: launch)
-        files = DemoContent.files()
+        profile = platform == .android ? .android(launch: launch) : .iOS(launch: launch)
+        info = profile.info
+        suites = profile.suites
+        transactions = profile.transactions
+        logs = profile.logs
+        files = profile.files
     }
 
     func attach(to session: Session) {
@@ -61,12 +57,20 @@ final class DemoDevice {
         case .defaults:
             guard let message = try? envelope.hostMessage(of: DefaultsChannel.self) else { return }
             switch message {
-            case .fetch(let suite): reply(DefaultsChannel.self, .snapshot(snapshot(suite: suite)))
-            case .set(let key, let value, _): defaults[key] = value
-            case .remove(let key, _): defaults[key] = nil
+            case .fetch(let suite):
+                reply(DefaultsChannel.self, .snapshot(snapshot(suite: suite)))
+            case .set(let key, let value, let suite):
+                // As the Android SDK would: a value the store can't hold changes nothing.
+                if let refusal = profile.refusal(value, suite) {
+                    reply(DefaultsChannel.self, .failure(key: key, suite: suite, message: refusal))
+                    return
+                }
+                suites[suite, default: [:]][key] = value
+                reply(DefaultsChannel.self, .snapshot(snapshot(suite: suite)), after: .milliseconds(120))
+            case .remove(let key, let suite):
+                suites[suite]?[key] = nil
+                reply(DefaultsChannel.self, .snapshot(snapshot(suite: suite)), after: .milliseconds(120))
             }
-            if case .fetch = message { return }
-            reply(DefaultsChannel.self, .snapshot(snapshot(suite: nil)), after: .milliseconds(120))
         case .network:
             switch try? envelope.hostMessage(of: NetworkChannel.self) {
             case .clear:
@@ -81,8 +85,15 @@ final class DemoDevice {
             logs = []
             reply(LogsChannel.self, .cleared)
         case .push:
-            if case .clearDelivered? = try? envelope.hostMessage(of: PushChannel.self) { delivered = [] }
-            reply(PushChannel.self, .status(pushStatus))
+            switch try? envelope.hostMessage(of: PushChannel.self) {
+            case .deliver(let delivery)?:
+                deliver(delivery)
+            case .clearDelivered?:
+                delivered = []
+                reply(PushChannel.self, .status(pushStatus))
+            case .refresh?, nil:
+                reply(PushChannel.self, .status(pushStatus))
+            }
         case .files:
             guard let message = try? envelope.hostMessage(of: FilesChannel.self) else { return }
             switch message {
@@ -121,7 +132,7 @@ final class DemoDevice {
                 userInfoJSON: compact, isRemote: true
             ), at: 0)
         }
-        let entry = LogEntry(level: .info, subsystem: "coffee.brew.ios", category: "Push",
+        let entry = LogEntry(level: .info, subsystem: info.bundleID, category: "Push",
                              message: "Received push: \(alert["title"] as? String ?? "no alert")", origin: .lantern,
                              location: "AppDelegate.swift:48")
         logs.append(entry)
@@ -129,16 +140,43 @@ final class DemoDevice {
         reply(PushChannel.self, .status(pushStatus), after: .milliseconds(600))
     }
 
+    /// `push.deliver`, as the Android SDK answers it when the app has no Firebase: the
+    /// message becomes a notification Lantern posts for the app (docs/protocol.md §10.5).
+    private func deliver(_ delivery: PushDelivery) {
+        guard info.capabilities?.contains(AppCapability.pushDelivery) == true else {
+            reply(PushChannel.self, .delivery(PushDeliveryResult(id: delivery.id, outcome: .failed(reason: "This app doesn't deliver pushes itself."))))
+            return
+        }
+        let message = (try? JSONSerialization.jsonObject(with: Data(delivery.payloadJSON.utf8))) as? [String: Any] ?? [:]
+        let notification = message["notification"] as? [String: Any] ?? [:]
+        let android = (message["android"] as? [String: Any])?["notification"] as? [String: Any] ?? [:]
+        let data = message["data"] as? [String: String] ?? [:]
+        let tag = android["tag"] as? String
+        let notificationID = "\(tag ?? "lantern"):\(delivered.count + 1)"
+        if let tag { delivered.removeAll { $0.id.hasPrefix(tag + ":") } }
+        let userInfo = (try? JSONSerialization.data(withJSONObject: data, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) }
+        delivered.insert(DeliveredNotification(
+            id: notificationID, date: .now,
+            title: notification["title"] as? String ?? "", subtitle: "", body: notification["body"] as? String ?? "",
+            categoryIdentifier: "", threadIdentifier: "", userInfoJSON: userInfo, isRemote: true,
+            channelID: android["channel_id"] as? String ?? "lantern_push"
+        ), at: 0)
+        reply(PushChannel.self, .delivery(PushDeliveryResult(id: delivery.id, outcome: .localNotification(notificationID: notificationID))),
+              after: .milliseconds(250))
+        reply(PushChannel.self, .status(pushStatus), after: .milliseconds(300))
+    }
+
     private var pushStatus: PushStatus {
         PushStatus(authorization: .authorized, alertsEnabled: true, badgesEnabled: true, soundsEnabled: true,
-                   isRegisteredForRemoteNotifications: true, delivered: delivered)
+                   isRegisteredForRemoteNotifications: true, delivered: delivered,
+                   notificationPermission: profile.notificationPermission)
     }
 
     // MARK: - Live traffic
 
     private func produceTraffic() {
         tick += 1
-        let entry = DemoContent.liveLog(tick)
+        let entry = profile.liveLog(tick)
         logs.append(entry)
         reply(LogsChannel.self, .append([entry]))
 
@@ -166,7 +204,8 @@ final class DemoDevice {
             reply(NetworkChannel.self, .update([request]))
         }
         if tick.isMultiple(of: 6) {
-            defaults["order.lastStatusCheck"] = .date(.now)
+            let heartbeat = profile.heartbeat(.now)
+            suites[nil, default: [:]][heartbeat.key] = heartbeat.value
             reply(DefaultsChannel.self, .snapshot(snapshot(suite: nil)))
         }
     }
@@ -186,15 +225,9 @@ final class DemoDevice {
     }
 
     private func snapshot(suite: String?) -> DefaultsSnapshot {
-        let suites = ["group.coffee.brew.shared"]
-        guard suite == nil else {
-            return DefaultsSnapshot(suite: suite, entries: [
-                DefaultsEntry(key: "widget.favoriteDrink", value: .string("Flat White")),
-                DefaultsEntry(key: "widget.lastRefresh", value: .date(.now.addingTimeInterval(-90))),
-            ], availableSuites: suites)
-        }
-        let entries = defaults.map { DefaultsEntry(key: $0.key, value: $0.value) }.sorted { $0.key < $1.key }
-        return DefaultsSnapshot(suite: nil, entries: entries, availableSuites: suites)
+        let entries = (suites[suite] ?? [:]).map { DefaultsEntry(key: $0.key, value: $0.value) }.sorted { $0.key < $1.key }
+        let available = suites.keys.compactMap(\.self).sorted()
+        return DefaultsSnapshot(suite: suite, entries: entries, availableSuites: available)
     }
 
     private func listing(_ path: String) -> FilesChannel.DeviceMessage {
@@ -234,7 +267,54 @@ extension HTTPBody {
 
 // MARK: - Content
 
-private enum DemoContent {
+/// Everything that makes a demo device an iPhone or an Android phone.
+struct DemoProfile {
+    let info: AppInfo
+    /// Preferences by suite; `nil` is the standard one.
+    let suites: [String?: [String: PlistValue]]
+    let transactions: [HTTPTransaction]
+    let logs: [LogEntry]
+    let files: [String: DemoFile]
+    let notificationPermission: NotificationPermission?
+    /// One line of live logging per tick.
+    let liveLog: (Int) -> LogEntry
+    /// A preference the app updates every few ticks, so the Defaults tool shows a change.
+    let heartbeat: (Date) -> (key: String, value: PlistValue)
+    /// Why the app's store would refuse a value in a suite, or `nil` when it takes it.
+    let refusal: (PlistValue, String?) -> String?
+
+    static func iOS(launch: Date) -> DemoProfile {
+        let bundleID = "coffee.brew.ios"
+        return DemoProfile(
+            info: AppInfo(
+                sessionID: UUID(), appName: "Brew", bundleID: bundleID, appVersion: "2.4.0", buildNumber: "318",
+                deviceName: "iPhone 17 Pro", deviceModel: "iPhone18,1", systemName: "iOS", systemVersion: "26.1",
+                isSimulator: true, launchDate: launch,
+                sandboxPath: "~/Library/Developer/CoreSimulator/Devices/5A1B…/data/Containers/Data/Application/9E2C…",
+                sdkVersion: LanternService.sdkVersion, protocolVersion: LanternService.protocolVersion,
+                plugins: [.defaults, .network, .logs, .files, .push], icon: DemoArt.appIcon(),
+                simulatorUDID: "5A1B77C2-9E2C-4F3A-8B1D-2C6E0F4A9D31", locale: "en_US", timeZone: "America/Los_Angeles",
+                capabilities: [AppCapability.responseMocks], platform: .iOS
+            ),
+            suites: [
+                nil: DemoContent.defaults(launch: launch),
+                "group.coffee.brew.shared": [
+                    "widget.favoriteDrink": .string("Flat White"),
+                    "widget.lastRefresh": .date(.now.addingTimeInterval(-90)),
+                ],
+            ],
+            transactions: DemoContent.transactions(launch: launch, client: "Brew/2.4.0 (iPhone; iOS 26.1)", platform: "ios"),
+            logs: DemoContent.logs(launch: launch),
+            files: DemoContent.files(),
+            notificationPermission: nil,
+            liveLog: { DemoContent.liveLog($0, subsystem: bundleID, origin: .lantern, file: "OrderTracker.swift") },
+            heartbeat: { ("order.lastStatusCheck", .date($0)) },
+            refusal: { _, _ in nil }
+        )
+    }
+}
+
+enum DemoContent {
     static func defaults(launch: Date) -> [String: PlistValue] {
         [
             "onboarding.completed": .bool(true),
@@ -266,7 +346,7 @@ private enum DemoContent {
         ]
     }
 
-    static func transactions(launch: Date) -> [HTTPTransaction] {
+    static func transactions(launch: Date, client: String, platform: String) -> [HTTPTransaction] {
         let api = "https://api.brew.coffee/v2"
         var items: [HTTPTransaction] = []
         func add(
@@ -278,7 +358,7 @@ private enum DemoContent {
                 requestHeaders: [
                     HTTPHeader(name: "Accept", value: "application/json"),
                     HTTPHeader(name: "Authorization", value: "Bearer eyJhbGciOiJIUzI1NiJ9.…"),
-                    HTTPHeader(name: "User-Agent", value: "Brew/2.4.0 (iPhone; iOS 26.1)"),
+                    HTTPHeader(name: "User-Agent", value: client),
                 ] + (request.map { [HTTPHeader(name: "Content-Type", value: $0.contentType ?? "")] } ?? []),
                 requestBody: request,
                 state: error != nil ? .failed : (status == nil ? .pending : .completed),
@@ -294,7 +374,7 @@ private enum DemoContent {
             ))
         }
 
-        add("GET", "\(api)/config?platform=ios&version=2.4.0", at: 1.2, status: 200, duration: 0.142, response: .json(#"""
+        add("GET", "\(api)/config?platform=\(platform)&version=2.4.0", at: 1.2, status: 200, duration: 0.142, response: .json(#"""
         {"minimumVersion":"2.1.0","features":{"newCheckout":true,"loyaltyV2":false},"supportEmail":"help@brew.coffee","maintenance":null}
         """#))
         add("POST", "\(api)/auth/refresh", at: 1.5, status: 200, duration: 0.231,
@@ -371,7 +451,7 @@ private enum DemoContent {
         }
     }
 
-    static func liveLog(_ tick: Int) -> LogEntry {
+    static func liveLog(_ tick: Int, subsystem: String, origin: LogEntry.Origin, file: String) -> LogEntry {
         let messages: [(LogLevel, String, String)] = [
             (.debug, "Orders", "Polling order status (every 8 s)"),
             (.info, "Location", "Courier position updated"),
@@ -380,8 +460,8 @@ private enum DemoContent {
             (.warning, "Network", "Slow response: 912 ms for /orders/ord_51k2m/status"),
         ]
         let (level, category, message) = messages[tick % messages.count]
-        return LogEntry(level: level, subsystem: "coffee.brew.ios", category: category, message: message, origin: .lantern,
-                        location: "OrderTracker.swift:\(60 + tick % 9)")
+        return LogEntry(level: level, subsystem: subsystem, category: category, message: message, origin: origin,
+                        location: "\(file):\(60 + tick % 9)")
     }
 
     static func liveRequest(_ tick: Int) -> HTTPTransaction {
@@ -422,7 +502,7 @@ private enum DemoContent {
 }
 
 /// Generated artwork so the demo needs no bundled assets.
-private enum DemoArt {
+enum DemoArt {
     static func appIcon() -> Data? {
         render(size: 256) { rect in
             let path = NSBezierPath(roundedRect: rect, xRadius: 56, yRadius: 56)
