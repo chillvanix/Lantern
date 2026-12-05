@@ -39,6 +39,11 @@ android {
         compose = true
     }
 
+    lint {
+        // Timber's check: Brew logs through android.util.Log on purpose, to show Logcat lines.
+        disable += "LogNotTimber"
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -61,4 +66,10 @@ dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.material3)
     implementation(libs.kotlinx.coroutines.android)
+    // The HTTP clients the network inspector records, next to the platform's HttpURLConnection.
+    implementation(libs.okhttp)
+    implementation(libs.ktor.client.okhttp)
+    // What many apps log and receive pushes with; Lantern shows both.
+    implementation(libs.timber)
+    implementation(libs.firebase.messaging)
 }

@@ -1,0 +1,76 @@
+[
+  {
+    "id": "alert",
+    "title": "Alert",
+    "note": "A notification message: Firebase calls onMessageReceived while the app is in the foreground and shows it in the shade otherwise.",
+    "payload": {
+      "notification": { "title": "Your order is ready", "body": "Flat White ×2 is waiting at the counter." }
+    }
+  },
+  {
+    "id": "badge",
+    "title": "Badge Count",
+    "note": "Android has no badge-only push: the launcher shows the count of a notification. notification_count sets it; most launchers show a dot.",
+    "payload": {
+      "notification": { "title": "3 new rewards", "body": "Stamps are waiting on your loyalty card." },
+      "android": { "notification": { "notification_count": 3 } }
+    }
+  },
+  {
+    "id": "deeplink",
+    "title": "Deep Link",
+    "note": "data entries reach onMessageReceived as RemoteMessage.data; tapping the notification opens the launch activity with them as intent extras.",
+    "payload": {
+      "notification": { "title": "Order #51K2M", "body": "Tap to track your courier." },
+      "data": { "deeplink": "brew://orders/ord_51k2m", "orderId": "ord_51k2m" }
+    }
+  },
+  {
+    "id": "silent",
+    "title": "Data Only (Silent)",
+    "note": "No notification member: only the app's FirebaseMessagingService sees it, in onMessageReceived, foreground or not. An app without Firebase can't receive it.",
+    "payload": {
+      "data": { "sync": "orders" },
+      "android": { "priority": "high" }
+    }
+  },
+  {
+    "id": "actions",
+    "title": "Click Action",
+    "note": "FCM can't add action buttons; the app adds them in onMessageReceived. click_action opens the activity that filters for this intent action.",
+    "payload": {
+      "notification": { "title": "Rate your coffee", "body": "How was the Flat White?" },
+      "android": { "notification": { "click_action": "dev.lantern.demo.RATE_ORDER" } }
+    }
+  },
+  {
+    "id": "rich",
+    "title": "Image",
+    "note": "Shown as a big picture; Firebase downloads at most 1 MiB, within 5 seconds, or shows the notification without it.",
+    "payload": {
+      "notification": {
+        "title": "New seasonal drink",
+        "body": "Pumpkin spice is back.",
+        "image": "https://picsum.photos/seed/brew/600/400"
+      }
+    }
+  },
+  {
+    "id": "time-sensitive",
+    "title": "High Priority",
+    "note": "High priority wakes the app at once. How loud it is depends on the channel the app created: from Android 8, the channel's importance decides.",
+    "payload": {
+      "notification": { "title": "Courier is outside", "body": "Your order is at the door." },
+      "android": { "priority": "high", "notification": { "channel_id": "orders", "notification_priority": "PRIORITY_MAX" } }
+    }
+  },
+  {
+    "id": "thread",
+    "title": "Replace by Tag",
+    "note": "FCM has no grouping: a notification with the same tag replaces the earlier one, as a chat shows its latest message.",
+    "payload": {
+      "notification": { "title": "Olena", "body": "Your cortado is on its way ☕️" },
+      "android": { "notification": { "tag": "chat-olena" } }
+    }
+  }
+]
