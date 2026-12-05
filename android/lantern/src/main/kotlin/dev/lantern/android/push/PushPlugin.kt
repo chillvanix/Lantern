@@ -99,8 +99,8 @@ internal class PushPlugin(
         hub = null
     }
 
-    override suspend fun peerDidConnect(peer: PeerId) {
-        scope.launch { hub?.send(PushChannel, PushDeviceMessage.Status(system.status()), to = peer) }
+    override suspend fun peerDidConnect(peer: PeerId): Unit = withContext(confined) {
+        hub?.send(PushChannel, PushDeviceMessage.Status(system.status()), to = peer)
     }
 
     override suspend fun receive(envelope: Envelope, from: PeerId) {
