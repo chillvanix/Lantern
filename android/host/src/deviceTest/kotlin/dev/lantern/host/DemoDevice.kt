@@ -43,6 +43,11 @@ class DemoDevice : AutoCloseable {
     /** Starts the app (if it isn't running) and waits for its socket. */
     fun launchAndFindSocket(packageName: String = DEMO_PACKAGE): AndroidAppSocket {
         launch(packageName)
+        return findSocket(packageName)
+    }
+
+    /** Waits for the socket of [packageName]'s running process, however the app was started. */
+    fun findSocket(packageName: String): AndroidAppSocket {
         var found: AndroidAppSocket? = null
         waitUntil("$packageName's Lantern socket", 15.seconds) {
             val pid = pidOf(packageName)

@@ -71,6 +71,13 @@ public class Adb(private val executable: String = locate(), private val runner: 
         run("-s", serial, "forward", "--remove", "tcp:$port")
     }
 
+    /**
+     * Runs [command] in the device's shell and returns what it printed. The command is one
+     * string, which the device's `sh` parses: quote what it must not split.
+     */
+    public fun shell(serial: String, command: String, timeout: Duration = 30.seconds): String =
+        run("-s", serial, "shell", command, timeout = timeout)
+
     /** Runs `adb <arguments>` and returns what it printed. */
     public fun run(vararg arguments: String, timeout: Duration = 30.seconds): String {
         val command = listOf(executable) + arguments

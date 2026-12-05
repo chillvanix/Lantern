@@ -76,7 +76,7 @@ internal class LanternInterceptor(private val capture: NetworkCapture) : Interce
             val response = chain.proceed(outgoing)
             val lastHop = recordHops(id, response)
             recorder.recordRequestBody(lastHop, bodySentWith(response.request))
-            recorder.receive(lastHop, response.code, response.headers)
+            recorder.receive(lastHop, response.code, response.headers.pairs())
             return recordBody(lastHop, response)
         }
 
@@ -90,7 +90,7 @@ internal class LanternInterceptor(private val capture: NetworkCapture) : Interce
             val headers = mockHeaders(rule)
             val contentType = headers["Content-Type"]
             val body = rule.body.toByteArray()
-            recorder.receive(id, rule.statusCode, headers)
+            recorder.receive(id, rule.statusCode, headers.pairs())
             recorder.finish(id, BodyCapture.of(body, recorder.maximumBodySize).toHttpBody(contentType))
             return Response.Builder()
                 .request(request)
@@ -115,7 +115,7 @@ internal class LanternInterceptor(private val capture: NetworkCapture) : Interce
                 val next = hops.getOrNull(index + 1)?.request ?: response.request
                 val endedAt = Instant.fromEpochMilliseconds(hop.receivedResponseAtMillis)
                 recorder.recordRequestBody(id, bodySentWith(hop.request))
-                recorder.receive(id, hop.code, hop.headers)
+                recorder.receive(id, hop.code, hop.headers.pairs())
                 recorder.finishHop(id, redirectedTo = next.url.toString().takeIf { hop.isRedirect }, endDate = endedAt)
                 id = recorder.begin(next.method, next.url.toString(), next.recordedHeaders(), startDate = endedAt)
             }
@@ -176,8 +176,15 @@ private fun Request.recordedHeaders(): List<Pair<String, String>> {
         if (header("Content-Type") == null) body.contentType()?.let { add("Content-Type" to it.toString()) }
         if (header("Content-Length") == null && body.contentLength() >= 0) add("Content-Length" to body.contentLength().toString())
     }
-    return headers.toList() + derived
+    return headers.pairs() + derived
 }
+
+/**
+ * The headers as pairs of Lantern's own, read by index. Iterating [Headers] would hand over
+ * OkHttp's `kotlin.Pair`s, which come from the app's copy of the Kotlin library; the agent
+ * (docs/android-no-sdk.md) runs Lantern on a copy of its own, and the two can't be mixed.
+ */
+private fun Headers.pairs(): List<Pair<String, String>> = List(size) { index -> name(index) to value(index) }
 
 /** Whether a body may follow these headers at all (RFC 9110 §6.4.1); OkHttp's own check is internal. */
 private val Response.hasBody: Boolean
