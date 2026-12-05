@@ -218,6 +218,7 @@ The repository is a Swift package plus two apps:
 | `Inject` | `libLanternInject.dylib`: the SDK's sources (symlinked) built for the Simulator under other module names, plus a constructor that starts it. `Scripts/build-inject.sh` builds it; the Mac app carries it gzipped in `Resources` (an iOS binary as nested code fails Gatekeeper) and unpacks it to Application Support. |
 | `Apps/Mac` | The Mac app (SwiftUI, Observation). |
 | `Apps/Demo` | *Brew*, a small iOS app that exercises every inspector. |
+| `android` | The Android side, a Gradle build: the protocol in Kotlin (checked against the same fixtures), the Android SDK, host-side adb discovery, and the Android *Brew*. See [android/README.md](android/README.md). |
 
 The wire protocol is specified for any language in [docs/protocol.md](docs/protocol.md):
 framing, handshake, every message's exact JSON, limits, and discovery on iOS and Android.
@@ -278,6 +279,8 @@ cd Apps && xcodegen generate     # creates Lantern.xcodeproj (LanternMac, Lanter
 open Lantern.xcodeproj
 ```
 
+For the Android side, `cd android && ./gradlew build` (see [android/README.md](android/README.md)).
+
 Run `LanternDemo` in a Simulator and `LanternMac` on your Mac. Pass `-demo` to the Mac app for sample data. `LanternDemoNoSDK` is the same demo without the package (*Brew NoSDK*): run it once, then **Relaunch with Lantern** to try the no-SDK path.
 
 ## Roadmap
@@ -287,7 +290,7 @@ Run `LanternDemo` in a Simulator and `LanternMac` on your Mac. Pass `-demo` to t
 - Keychain inspector
 - SQLite / SwiftData table browser
 - Breakpoints and response rewrites (edit a real response on its way to the app)
-- Android SDK in Kotlin (same protocol, already specified: an abstract local socket reached with `adb forward` instead of usbmuxd)
+- Android SDK in Kotlin: the protocol, the runtime, the handshake over `adb forward` and all five inspectors (preferences, network with response mocks, logs, files, push with delivery) are in [android](android); next is publishing the artifacts
 - Signed, notarised Mac app releases
 
 ## License

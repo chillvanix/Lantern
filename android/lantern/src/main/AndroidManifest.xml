@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Lantern — https://github.com/chillvanix/Lantern
+  Copyright © 2026 Ivan Basai. Licensed under the MIT License.
+
+  Lantern starts with the app process through AndroidX Startup. An app that prefers to call
+  Lantern.start itself removes the initializer with tools:node="remove" (see README).
+  No permissions: the SDK listens on a local socket, not the network.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application>
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="dev.lantern.android.LanternInitializer"
+                android:value="androidx.startup" />
+        </provider>
+    </application>
+</manifest>
