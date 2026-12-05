@@ -24,6 +24,9 @@ struct ContentView: View {
         .sheet(isPresented: $workspace.isShowingSimulatorApps) {
             SimulatorAppsView()
         }
+        .sheet(isPresented: $workspace.isShowingAndroidApps) {
+            AndroidAppsView()
+        }
     }
 }
 

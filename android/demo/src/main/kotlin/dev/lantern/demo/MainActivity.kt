@@ -6,6 +6,7 @@
 package dev.lantern.demo
 
 import android.os.Build
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -17,6 +18,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalContext
 import dev.lantern.android.Lantern
 
@@ -32,11 +34,28 @@ class MainActivity : ComponentActivity() {
         // Where an app creates its DataStore, it hands it to Lantern so that a host can edit it.
         Lantern.registerDataStore(BrewDataStores.SETTINGS, applicationContext.brewSettings)
         val actions = DemoActions(applicationContext)
+        openedFromPush.value = describePush(intent)
         setContent {
             BrewTheme {
-                PlaygroundScreen(actions, isLanternRunning = Lantern.isRunning)
+                PlaygroundScreen(actions, isLanternRunning = Lantern.isRunning, openedFromPush = openedFromPush.value)
             }
         }
+    }
+
+    /** A tapped push notification opens this activity again (singleTop) with the push's data. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openedFromPush.value = describePush(intent)
+    }
+
+    private val openedFromPush = mutableStateOf<String?>(null)
+
+    /** What a push's data says, for the screen: its `data` entries arrive as the intent's extras. */
+    private fun describePush(intent: Intent): String? {
+        val extras = intent.extras ?: return null
+        val data = extras.keySet().filterNot { it.startsWith("google.") || it.startsWith("gcm.") || it == "from" || it == "collapse_key" }
+        if (data.isEmpty()) return null
+        return "Opened from a push: " + data.sorted().joinToString { "$it=${extras.getString(it)}" }
     }
 }
 

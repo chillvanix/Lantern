@@ -113,6 +113,49 @@ public indirect enum PlistValue: Hashable, Sendable {
     }
 }
 
+// MARK: - Comparing across the wire
+
+extension PlistValue {
+    /// Whether two values are the same as far as the wire can tell, which `==` is too strict
+    /// for once a value has been to the app and back:
+    ///
+    /// - Dates travel as milliseconds since 1970 in a `Double` (``WireCoding``), and the
+    ///   conversions on the way rarely return the same `Date` bit for bit:
+    ///   `2026-05-01T12:00:00.123Z` comes back about 100 ns later. Dates are compared at the
+    ///   wire's resolution, to the millisecond.
+    /// - NaN, which a `Double` default can hold, is not equal to itself.
+    ///
+    /// Containers compare element by element under the same rules.
+    public func isEquivalent(to other: PlistValue) -> Bool {
+        switch (self, other) {
+        case let (.date(lhs), .date(rhs)):
+            return Self.wireMilliseconds(lhs) == Self.wireMilliseconds(rhs)
+        case let (.double(lhs), .double(rhs)):
+            return lhs == rhs || (lhs.isNaN && rhs.isNaN)
+        case let (.array(lhs), .array(rhs)):
+            return lhs.count == rhs.count && zip(lhs, rhs).allSatisfy { $0.isEquivalent(to: $1) }
+        case let (.dictionary(lhs), .dictionary(rhs)):
+            return lhs.count == rhs.count && lhs.allSatisfy { key, value in
+                rhs[key].map(value.isEquivalent) ?? false
+            }
+        default:
+            return self == other
+        }
+    }
+
+    private static func wireMilliseconds(_ date: Date) -> Double {
+        (date.timeIntervalSince1970 * 1_000).rounded()
+    }
+}
+
+extension DefaultsSnapshot {
+    /// Whether the snapshot holds `key` with a value equivalent to `value` (see
+    /// ``PlistValue/isEquivalent(to:)``), e.g. to confirm a write reached the app.
+    public func contains(_ key: String, equivalentTo value: PlistValue) -> Bool {
+        entries.contains { $0.key == key && $0.value.isEquivalent(to: value) }
+    }
+}
+
 // MARK: - Codable
 
 extension PlistValue: Codable {

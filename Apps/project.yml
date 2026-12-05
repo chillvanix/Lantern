@@ -41,6 +41,14 @@ targets:
         embed: false # static: linked into the app binary, nothing to copy
       - target: LanternHost
         embed: false
+      - target: LanternMCP
+        embed: false
+      # The stdio bridge MCP clients launch, next to the app's own executable.
+      - target: lantern-mcp
+        embed: true
+        codeSign: true
+        copy:
+          destination: executables
     info:
       path: Mac/Info.plist
       properties:
@@ -84,6 +92,19 @@ targets:
           DEST="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/libLanternInject.dylib.gz"
           mkdir -p "$(dirname "$DEST")"
           gzip -9 -n -c "$LIB" > "$DEST.tmp" && mv -f "$DEST.tmp" "$DEST"
+      # lantern-agent.apk, which "Inspect an Android App…" pushes into apps built without the
+      # SDK (docs/android-no-sdk.md). Built by Gradle from ../android; an archive of dex and
+      # Android (ELF) libraries, so data to macOS, like the dylib above. The Mac app unpacks
+      # it to Application Support. Debug builds go on without it when there is no JDK or
+      # Android SDK; Release builds require it.
+      - name: Build lantern-agent.apk
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/lantern-agent.apk
+        script: |
+          set -euo pipefail
+          if [ "$CONFIGURATION" = "Release" ]; then MODE=""; else MODE="--optional"; fi
+          "$SRCROOT/../Scripts/build-android-agent.sh" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/lantern-agent.apk" $MODE
 
   # The Mac app's model, tested inside the app: the workspace with fake discovery sources
   # and a fake app on loopback, the push route, and (with LANTERN_ANDROID_SERIAL set) a
@@ -122,7 +143,8 @@ targets:
         SWIFT_APPROACHABLE_CONCURRENCY: NO
         SKIP_INSTALL: YES
 
-  # The model below the window (finding apps, push payload checks), from the package's sources.
+  # The model below the window (finding apps, requests to the app, mock rules, push payload
+  # checks), from the package's sources.
   LanternHost:
     type: framework.static
     platform: macOS
@@ -137,6 +159,46 @@ targets:
         PRODUCT_NAME: LanternHost
         PRODUCT_BUNDLE_IDENTIFIER: dev.lantern.host
         GENERATE_INFOPLIST_FILE: YES
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+        SWIFT_APPROACHABLE_CONCURRENCY: NO
+        SKIP_INSTALL: YES
+
+  # The MCP server (protocol, tools, socket transport), from the package's sources like LanternKit.
+  LanternMCP:
+    type: framework.static
+    platform: macOS
+    sources:
+      - path: ../Sources/LanternMCP
+        group: Packages
+    dependencies:
+      - target: LanternKit
+        embed: false
+    settings:
+      base:
+        PRODUCT_NAME: LanternMCP
+        PRODUCT_BUNDLE_IDENTIFIER: dev.lantern.mcp
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+        SWIFT_APPROACHABLE_CONCURRENCY: NO
+        SKIP_INSTALL: YES
+
+  # `lantern-mcp`: what an MCP client starts. Relays stdio to the running app's socket.
+  lantern-mcp:
+    type: tool
+    platform: macOS
+    sources:
+      - path: ../Sources/lantern-mcp
+        group: Packages
+    dependencies:
+      - target: LanternMCP
+        embed: false
+      - target: LanternKit
+        embed: false
+    settings:
+      base:
+        PRODUCT_NAME: lantern-mcp
+        PRODUCT_BUNDLE_IDENTIFIER: dev.lantern.mcp.bridge
+        ENABLE_HARDENED_RUNTIME: YES
         SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
         SWIFT_APPROACHABLE_CONCURRENCY: NO
         SKIP_INSTALL: YES

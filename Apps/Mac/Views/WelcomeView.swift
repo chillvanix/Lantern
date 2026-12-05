@@ -29,21 +29,33 @@ struct WelcomeView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 8) {
                         Image(systemName: "iphone.badge.play").foregroundStyle(Color.lantern)
-                        Text("In a Simulator: no code changes").font(.headline)
+                        Text("In a Simulator or emulator: no code changes").font(.headline)
                     }
-                    Text("Pick an installed app and Lantern relaunches it with the inspector inside. Nothing to add to the project.")
+                    Text("""
+                        Pick an installed app and Lantern relaunches it with the inspector inside. Nothing to add to \
+                        the project. On Android, any debuggable app on an emulator or a device.
+                        """)
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button {
-                        workspace.isShowingSimulatorApps = true
-                    } label: {
-                        Label("Inspect a Simulator App…", systemImage: "play.fill")
-                            .padding(.horizontal, 6)
+                    HStack(spacing: 10) {
+                        Button {
+                            workspace.isShowingSimulatorApps = true
+                        } label: {
+                            Label("Inspect a Simulator App…", systemImage: "play.fill")
+                                .padding(.horizontal, 6)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                        Button {
+                            workspace.isShowingAndroidApps = true
+                        } label: {
+                            Text("Inspect an Android App…")
+                                .padding(.horizontal, 6)
+                        }
+                        .buttonStyle(.bordered)
                     }
-                    .buttonStyle(.borderedProminent)
                     .controlSize(.large)
-                    .keyboardShortcut(.defaultAction)
                 }
                 .padding(22)
                 .frame(maxWidth: 560, alignment: .leading)

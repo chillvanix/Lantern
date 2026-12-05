@@ -25,7 +25,7 @@ public protocol CommandRunner: Sendable {
     func run(_ executable: URL, arguments: [String], timeout: Duration) async throws -> CommandResult
 }
 
-public enum CommandError: Error, Equatable, CustomStringConvertible {
+public enum CommandError: LocalizedError, Equatable, CustomStringConvertible {
     case couldNotStart(String, reason: String)
     case timedOut(String)
 
@@ -35,6 +35,8 @@ public enum CommandError: Error, Equatable, CustomStringConvertible {
         case .timedOut(let command): "\(command) didn't finish in time"
         }
     }
+
+    public var errorDescription: String? { description }
 }
 
 /// Runs commands as child processes.

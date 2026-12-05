@@ -36,3 +36,7 @@ include(":lantern")
 include(":lantern-no-op")
 // A sample app with a button for every feature.
 include(":demo")
+// Lantern for apps without the SDK: a JVMTI agent that starts the SDK inside any debuggable
+// app, and the same kind of sample app with no Lantern dependency at all to try it on.
+include(":agent")
+include(":demo-nosdk")

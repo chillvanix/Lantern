@@ -8,7 +8,9 @@ package dev.lantern.demo
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.ComponentName
 import android.content.Context
+import android.content.pm.PackageManager
 import android.util.Log
 import androidx.core.content.edit
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -20,6 +22,8 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
+import dev.lantern.android.Lantern
+import dev.lantern.android.LogLevel
 import java.io.File
 import java.util.UUID
 import kotlin.random.Random
@@ -27,11 +31,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import timber.log.Timber
 
 /**
  * What the demo's buttons do: ordinary app work — preferences, requests, logs, files,
- * notifications — that Lantern shows from the outside. Nothing here calls Lantern; that is
- * the point. Each action returns a line for the screen's "last result".
+ * notifications — that Lantern shows from the outside. Nothing here calls Lantern but
+ * `Lantern.log`, its one API for an app's own code; that is the point. Each action returns a
+ * line for the screen's "last result".
  */
 class DemoActions(private val context: Context, private val api: DemoApi = DemoApi()) {
     /** The default preferences file, which Lantern shows as the standard suite. */
@@ -100,6 +106,8 @@ class DemoActions(private val context: Context, private val api: DemoApi = DemoA
 
     suspend fun burst(): String = api.burst()
 
+    suspend fun todo(stack: HttpStack): String = api.todo(stack)
+
     // MARK: - Logs
 
     fun logInfo(name: String): String {
@@ -120,6 +128,21 @@ class DemoActions(private val context: Context, private val api: DemoApi = DemoA
     fun logFault(): String {
         Log.wtf("Database", "Migration failed at step ${Random.nextInt(1, 10)}")
         return "Logged to Logcat (assert)"
+    }
+
+    fun printError(): String {
+        System.err.println("⚠️ low on oat milk: ${Random.nextInt(1, 5)} cartons left")
+        return "Printed to System.err"
+    }
+
+    fun logThroughLantern(): String {
+        Lantern.log("Checkout started for ${DRINKS.random()}", LogLevel.Notice, category = "Checkout")
+        return "Logged with Lantern.log (notice)"
+    }
+
+    fun logThroughTimber(): String {
+        Timber.tag("Loyalty").w("Stamp rejected: card expired")
+        return "Logged with Timber (warning)"
     }
 
     // MARK: - Files
@@ -164,6 +187,20 @@ class DemoActions(private val context: Context, private val api: DemoApi = DemoA
     }
 
     // MARK: - Notifications
+
+    /**
+     * Whether pushes from Lantern go through Firebase Messaging (Brew's service) or, as for an
+     * app without Firebase, become notifications Lantern posts. Switching Firebase's receiver
+     * off is what makes Brew look like an app without it.
+     */
+    var deliversThroughFirebase: Boolean
+        get() = context.packageManager.getComponentEnabledSetting(firebaseReceiver) != PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        set(value) {
+            val state = if (value) PackageManager.COMPONENT_ENABLED_STATE_DEFAULT else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            context.packageManager.setComponentEnabledSetting(firebaseReceiver, state, PackageManager.DONT_KILL_APP)
+        }
+
+    private val firebaseReceiver = ComponentName(context, "com.google.firebase.iid.FirebaseInstanceIdReceiver")
 
     /** Posts an order notification on the app's own channel; needs POST_NOTIFICATIONS from Android 13. */
     fun postOrderNotification(): String {

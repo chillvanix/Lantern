@@ -113,6 +113,31 @@ struct PushTests {
         #expect(result(of: answered, in: store) == .delivered(nil))
     }
 
+    /// What the MCP tool waits on: an Android app's answer, which arrives after the send.
+    @Test func anOutcomeIsAwaitedUntilTheAppAnswers() async {
+        let store = PushStore(format: .fcm)
+        let id = store.record("{}")
+        async let outcome = store.outcome(of: id)
+        #expect(await eventually { store.outcomeWaiterCount == 1 })
+
+        store.apply(.delivery(PushDeliveryResult(id: id, outcome: .localNotification(notificationID: "lantern:1"))))
+
+        #expect(await outcome == .delivered("Shown as notification lantern:1"))
+        #expect(await store.outcome(of: id) == .delivered("Shown as notification lantern:1"), "a settled push answers at once")
+    }
+
+    /// A push dropped from the history before its answer still ends every wait for it.
+    @Test func anOutcomeWaitEndsWhenThePushIsDropped() async {
+        let store = PushStore(format: .apns)
+        let first = store.record("{}")
+        async let outcome = store.outcome(of: first)
+        #expect(await eventually { store.outcomeWaiterCount == 1 })
+
+        for _ in 0..<100 { _ = store.record("{}") }
+
+        #expect(await outcome == .failed("Dropped from the Sent list before it was answered."))
+    }
+
     @Test func theHistoryKeepsTheLatestHundred() {
         let store = PushStore(format: .apns)
         let first = store.record("{}")
