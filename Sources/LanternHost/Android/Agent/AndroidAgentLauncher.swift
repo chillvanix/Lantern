@@ -30,7 +30,7 @@ public struct AndroidAgentLauncher: Sendable {
 
     /// The app's folder for the agent, relative to its data directory: emptied by Android
     /// when the app is updated, so an agent never outlives the build it was installed into.
-    static let installDirectory = "code_cache/lantern"
+    private static let installDirectory = "code_cache/lantern"
     /// The shell user's scratch folder, which adb can write and `run-as` can read.
     private static let stagingParent = "/data/local/tmp"
     /// `am start -W` returns once the activity is drawn; a cold start of a big app is slow.
@@ -51,10 +51,10 @@ public struct AndroidAgentLauncher: Sendable {
     /// activity is started, as tapping its icon would; its in-memory state is lost.
     public func relaunch(_ packageName: String, on serial: String) async throws {
         let abi = try await checkTarget(packageName, on: serial)
-        let launchedActivity = AndroidLauncherActivity.parse(
+        let launcherActivity = AndroidLauncherActivity.parse(
             try await adb.shell(AndroidLauncherActivity.command(for: packageName), on: serial), packageName: packageName
         )
-        guard let activity = launchedActivity else {
+        guard let activity = launcherActivity else {
             throw AndroidAgentError("\(packageName) has no launcher activity to start. Start it yourself, then attach Lantern to it.")
         }
         let agent = try await install(in: packageName, abi: abi, on: serial)
