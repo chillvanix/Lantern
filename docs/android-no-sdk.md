@@ -7,12 +7,27 @@ library that ART loads into the app's process. It starts the SDK's own code insi
 From then on the app listens and answers like an app with the SDK, and hosts find it the
 usual way ([protocol §2.3](protocol.md#23-android-devices-and-emulators-adb-and-an-abstract-socket)).
 
-- **Code:** `android/agent` (the agent) and `android/host/.../agent` (`AgentLauncher`, the
-  host side).
+- **Code:** `android/agent` (the agent); the host side twice, once per host language:
+  `android/host/.../agent` (`AgentLauncher`, Kotlin, for JVM hosts such as Windows) and
+  `Sources/LanternHost/Android/Agent` (`AndroidAgentLauncher`, Swift, for the Mac app).
 - **Sample app:** `android/demo-nosdk` (*Brew NoSDK*, an app with no Lantern code, the twin
   of `Apps/DemoNoSDK`).
 
 ## Using it
+
+**In the Mac app:** **File › Inspect Android App…** (⌥⇧⌘L) lists each device's apps, with the
+ones that aren't debuggable dimmed and explained, and starts the chosen one with **Relaunch with
+Lantern** or **Attach**. The app is selected in the sidebar once it connects. Agents do the same
+through the MCP tools `android_apps_list` and `android_relaunch_with_lantern` ([mcp.md](mcp.md)).
+
+The Mac app carries the bundle in its resources: `Scripts/build-android-agent.sh` runs
+`./gradlew :agent:agentBundle` in a build phase (Release builds require a JDK and the Android
+SDK; Debug builds without them warn and leave the agent out). At the first start the app unpacks
+the bundle, and each ABI's native agent from it, into
+`~/Library/Application Support/Lantern/AndroidAgent/<version>/`, where `<version>` is a digest of
+the bundle: a new Lantern brings a new folder and the old one is removed.
+
+**From a terminal**, or a JVM host:
 
 ```bash
 cd android
@@ -87,6 +102,14 @@ adb -s $S shell am attach-agent $P "'$D/code_cache/lantern/liblantern_agent.so=$
 
 # Listing debuggable apps: one loop on the device, not one adb call per app.
 adb -s $S shell 'for p in $(pm list packages -3 | cut -d: -f2); do run-as $p true 2>/dev/null && echo $p; done; true'
+```
+
+The Mac app lists every app the user installed instead, each with whether it is debuggable and
+running, so it can explain an app it can't start rather than leave it out:
+
+```bash
+adb -s $S shell 'for p in $(pm list packages -3 | cut -d: -f2); do d=-; run-as $p true 2>/dev/null && d=debuggable; \
+    r=-; pidof $p >/dev/null && r=running; echo "$p $d $r"; done; true'
 ```
 
 **Why the files go where they go**
