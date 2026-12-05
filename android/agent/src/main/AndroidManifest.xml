@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Lantern — https://github.com/chillvanix/Lantern
+  Copyright © 2026 Ivan Basai. Licensed under the MIT License.
+
+  The agent's bundle is never installed (see build.gradle.kts): this manifest only lets the
+  Android build package it. The app the agent runs in keeps its own manifest and permissions.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:hasCode="true" />
+</manifest>
