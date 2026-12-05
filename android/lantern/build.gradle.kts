@@ -30,6 +30,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    lint {
+        // Timber's own lint check, which comes with the optional LanternTree's dependency: the
+        // SDK can't log through Timber, since most apps don't have it.
+        disable += "LogNotTimber"
+    }
+
     testOptions {
         // android.util.Log in code under JVM tests returns 0 instead of throwing.
         unitTests.isReturnDefaultValues = true
@@ -50,6 +56,8 @@ dependencies {
     // Only for apps that build their clients with addLantern(); an app without OkHttp never
     // loads a class that refers to it.
     compileOnly(libs.okhttp)
+    // Only for apps that plant LanternTree; an app without Timber never loads it.
+    compileOnly(libs.timber)
 
     testImplementation(libs.kotlin.test.junit)
     // The real DataStore, to write files the SDK must read and to stand behind a registered instance.
@@ -58,6 +66,7 @@ dependencies {
     testImplementation(libs.okhttp)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.ktor.client.okhttp)
+    testImplementation(libs.timber)
 
     androidTestImplementation(libs.kotlin.test.junit)
     androidTestImplementation(libs.androidx.test.runner)
@@ -65,4 +74,5 @@ dependencies {
     androidTestImplementation(libs.androidx.datastore.preferences)
     androidTestImplementation(libs.okhttp)
     androidTestImplementation(libs.okhttp.mockwebserver)
+    androidTestImplementation(libs.timber)
 }

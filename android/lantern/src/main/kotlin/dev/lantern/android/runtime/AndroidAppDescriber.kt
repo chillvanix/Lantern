@@ -11,10 +11,9 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.os.Build
-import android.os.Process
-import android.os.SystemClock
 import android.provider.Settings
 import dev.lantern.android.BuildConfig
+import dev.lantern.android.support.ProcessClock
 import dev.lantern.protocol.AppInfo
 import dev.lantern.protocol.LanternService
 import dev.lantern.protocol.Platform
@@ -22,7 +21,6 @@ import dev.lantern.protocol.PluginId
 import java.io.ByteArrayOutputStream
 import java.util.Locale
 import java.util.TimeZone
-import kotlin.time.Instant
 import kotlin.uuid.Uuid
 import kotlinx.io.bytestring.ByteString
 
@@ -41,7 +39,7 @@ internal class AndroidAppDescriber(private val context: Context, private val ses
             systemName = "Android",
             systemVersion = systemVersion(Build.VERSION.RELEASE, Build.VERSION.SDK_INT),
             isSimulator = isEmulator(Build.FINGERPRINT, Build.HARDWARE, Build.PRODUCT),
-            launchDate = processStart(),
+            launchDate = ProcessClock.start(),
             sandboxPath = context.dataDir.absolutePath,
             sdkVersion = BuildConfig.SDK_VERSION,
             protocolVersion = LanternService.PROTOCOL_VERSION,
@@ -57,12 +55,6 @@ internal class AndroidAppDescriber(private val context: Context, private val ses
     /** The name the user gave the device in Settings, else its model. */
     private fun deviceName(): String =
         Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() } ?: Build.MODEL
-
-    /** When the process started, as wall-clock time: Android records it on the monotonic clock. */
-    private fun processStart(): Instant {
-        val sinceStart = SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime()
-        return Instant.fromEpochMilliseconds(System.currentTimeMillis() - sinceStart)
-    }
 
     /** The launcher icon as a PNG, small enough for a sidebar; `null` when it can't be drawn. */
     private fun iconPng(): ByteString? = try {

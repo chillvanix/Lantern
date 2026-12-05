@@ -37,6 +37,16 @@ public object Lantern {
     @JvmStatic
     public fun track(connection: HttpURLConnection): HttpURLConnection = connection
 
+    /** Does nothing: release builds write nothing to Lantern, nor to Logcat on its behalf. */
+    @JvmStatic
+    @JvmOverloads
+    @Suppress("UNUSED_PARAMETER") // The signature must match the SDK's.
+    public fun log(message: String, level: LogLevel = LogLevel.Info, category: String = DEFAULT_CATEGORY) {
+        // Release builds never log through Lantern.
+    }
+
+    public const val DEFAULT_CATEGORY: String = "App"
+
     @JvmStatic
     public val isRunning: Boolean get() = false
 }

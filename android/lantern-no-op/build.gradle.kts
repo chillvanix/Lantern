@@ -36,4 +36,6 @@ dependencies {
     compileOnly(libs.androidx.datastore.preferences.core)
     // Only for the signature of addLantern(); the app brings OkHttp itself.
     compileOnly(libs.okhttp)
+    // Only for LanternTree's superclass; the app brings Timber itself.
+    compileOnly(libs.timber)
 }
