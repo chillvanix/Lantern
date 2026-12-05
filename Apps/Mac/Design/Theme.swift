@@ -45,11 +45,11 @@ extension PlistValue.Kind {
     var color: Color {
         switch self {
         case .string: .orange
-        case .integer, .double: .blue
+        case .integer, .double, .long, .float: .blue
         case .bool: .purple
         case .date: .green
         case .data: .gray
-        case .array: .teal
+        case .array, .stringSet: .teal
         case .dictionary: .indigo
         }
     }
@@ -203,7 +203,7 @@ extension PlistValue {
     var displayText: String {
         switch self {
         case .date(let date): date.formatted(date: .abbreviated, time: .standard)
-        case .array, .dictionary:
+        case .array, .dictionary, .stringSet:
             // JSONSerialization raises an Objective-C exception (which `try?` can't catch)
             // on anything it can't encode, so check first.
             JSONSerialization.isValidJSONObject(jsonObject)
@@ -219,13 +219,15 @@ extension FileItem {
     var sortModified: Date { modified ?? .distantPast }
     var fileExtension: String { (name as NSString).pathExtension.lowercased() }
 
-    /// A top-level App Group container (`@group.com.app`).
-    var isAppGroup: Bool { path.hasPrefix("@") && !path.contains("/") }
+    /// A storage root besides the sandbox, listed at its top: an App Group container
+    /// (`@group.com.app`), or an Android app's external storage (`@external`, …).
+    var isExtraRoot: Bool { path.hasPrefix("@") && !path.contains("/") }
 
-    var displayName: String { isAppGroup ? String(name.dropFirst()) : name }
+    var displayName: String { isExtraRoot ? String(name.dropFirst()) : name }
 
     var kind: String {
-        if isAppGroup { return "App Group" }
+        // Apple requires App Group identifiers to start with "group.".
+        if isExtraRoot { return path.hasPrefix("@group.") ? "App Group" : "Storage" }
         if isSymbolicLink == true { return "Alias" }
         if isDirectory { return "Folder" }
         switch fileExtension {
@@ -240,7 +242,7 @@ extension FileItem {
     }
 
     var symbol: String {
-        if isAppGroup { return "square.stack.3d.up.fill" }
+        if isExtraRoot { return "square.stack.3d.up.fill" }
         if isSymbolicLink == true { return "arrow.up.right.square" }
         if isDirectory { return "folder.fill" }
         switch kind {
@@ -254,7 +256,7 @@ extension FileItem {
     }
 
     var tint: Color {
-        if isAppGroup { return .teal }
+        if isExtraRoot { return .teal }
         if isDirectory { return .lantern }
         switch kind {
         case "JSON": return .purple
@@ -278,6 +280,10 @@ extension PlistValue {
         case .data(let value): value.base64EncodedString()
         case .array(let values): values.map(\.jsonObject)
         case .dictionary(let values): values.mapValues(\.jsonObject)
+        case .long(let value): value
+        // Through its shortest decimal text, so 0.1f shows as 0.1 and not 0.10000000149011612.
+        case .float(let value): Self.jsonNumber(Double(value.description) ?? Double(value))
+        case .stringSet(let values): values.sorted()
         }
     }
 

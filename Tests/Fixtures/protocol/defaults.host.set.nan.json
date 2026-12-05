@@ -1,0 +1,9 @@
+{
+  "set" : {
+    "key" : "lastRatio",
+    "value" : {
+      "type" : "double",
+      "value" : "NaN"
+    }
+  }
+}

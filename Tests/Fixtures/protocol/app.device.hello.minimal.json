@@ -1,0 +1,23 @@
+{
+  "hello" : {
+    "_0" : {
+      "appName" : "",
+      "appVersion" : "—",
+      "buildNumber" : "—",
+      "bundleID" : "dev.lantern.minimal",
+      "deviceModel" : "Mac16,1",
+      "deviceName" : "Mac",
+      "isSimulator" : false,
+      "launchDate" : 1796377260000,
+      "plugins" : [
+
+      ],
+      "protocolVersion" : 3,
+      "sandboxPath" : "/Users/ivan/Library/Application Support/dev.lantern.minimal",
+      "sdkVersion" : "0.5.0",
+      "sessionID" : "00000000-0000-4000-8000-000000000001",
+      "systemName" : "macOS",
+      "systemVersion" : "26.1.0"
+    }
+  }
+}

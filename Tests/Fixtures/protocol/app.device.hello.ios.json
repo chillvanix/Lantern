@@ -1,0 +1,35 @@
+{
+  "hello" : {
+    "_0" : {
+      "appName" : "Brew",
+      "appVersion" : "2.4.0",
+      "buildNumber" : "318",
+      "bundleID" : "coffee.brew.ios",
+      "capabilities" : [
+        "network.mocks"
+      ],
+      "deviceModel" : "iPhone18,1",
+      "deviceName" : "Ivan’s iPhone",
+      "icon" : "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+      "isSimulator" : true,
+      "launchDate" : 1796377260000,
+      "locale" : "uk_UA",
+      "platform" : "ios",
+      "plugins" : [
+        "defaults",
+        "network",
+        "logs",
+        "files",
+        "push"
+      ],
+      "protocolVersion" : 3,
+      "sandboxPath" : "/Users/ivan/Library/Developer/CoreSimulator/Devices/5A1B77C2-9E2C-4F3A-8B1D-2C6E0F4A9D31/data/Containers/Data/Application/9E2C4F3A-0B1D-4C6E-8F4A-9D315A1B77C2",
+      "sdkVersion" : "0.5.0",
+      "sessionID" : "6F9619FF-8B86-D011-B42D-00C04FC964FF",
+      "simulatorUDID" : "5A1B77C2-9E2C-4F3A-8B1D-2C6E0F4A9D31",
+      "systemName" : "iOS",
+      "systemVersion" : "26.1",
+      "timeZone" : "Europe/Kyiv"
+    }
+  }
+}

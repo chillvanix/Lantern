@@ -1,0 +1,6 @@
+{
+  "failure" : {
+    "message" : "That path is outside the app's sandbox.",
+    "path" : "../../etc/passwd"
+  }
+}

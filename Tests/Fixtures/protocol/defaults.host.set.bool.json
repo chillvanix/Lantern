@@ -1,0 +1,10 @@
+{
+  "set" : {
+    "key" : "onboarding.done",
+    "suite" : "group.coffee.brew",
+    "value" : {
+      "type" : "bool",
+      "value" : true
+    }
+  }
+}

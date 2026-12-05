@@ -1,0 +1,9 @@
+{
+  "set" : {
+    "key" : "volume",
+    "value" : {
+      "type" : "float",
+      "value" : 0.1
+    }
+  }
+}

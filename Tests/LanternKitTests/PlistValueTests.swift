@@ -47,5 +47,40 @@ struct PlistValueTests {
     @Test func rejectsInvalidEditorInput() {
         #expect(PlistValue.parse("forty-two", as: .integer) == nil)
         #expect(PlistValue.parse("maybe", as: .bool) == nil)
+        #expect(PlistValue.parse("9223372036854775808", as: .long) == nil)
+    }
+
+    // MARK: - Android kinds
+
+    @Test(arguments: [
+        ("9007199254740993", PlistValue.Kind.long, PlistValue.long(9_007_199_254_740_993)),
+        ("0,75", .float, .float(0.75)),
+        ("oat milk\ndecaf\n\ndecaf", .stringSet, .stringSet(["decaf", "oat milk"])),
+    ])
+    func parsesAndroidEditorInput(text: String, kind: PlistValue.Kind, expected: PlistValue) {
+        #expect(PlistValue.parse(text, as: kind) == expected)
+    }
+
+    @Test func keepsLongAndFloatDistinctFromIntegerAndDouble() throws {
+        // The kind travels with the value, so an Android `Long` never comes back as an `Int`.
+        let values: [PlistValue] = [.integer(7), .long(7), .double(0.5), .float(0.5)]
+        let decoded = try WireCoding.decoder.decode([PlistValue].self, from: WireCoding.encoder.encode(values))
+        #expect(decoded == values)
+        #expect(decoded.map(\.kind) == [.integer, .long, .double, .float])
+    }
+
+    @Test func showsAStringSetAsSortedChildren() {
+        let value = PlistValue.stringSet(["b", "a"])
+        #expect(value.isContainer)
+        #expect(value.children.map(\.value) == [.string("a"), .string("b")])
+        #expect(value.summary == "2 strings")
+    }
+
+    @Test func offersOnlyKindsThePlatformCanStore() {
+        #expect(PlistValue.Kind.creatable(on: .android).contains(.long))
+        #expect(!PlistValue.Kind.creatable(on: .android).contains(.date))
+        #expect(PlistValue.Kind.creatable(on: .iOS) == [.string, .integer, .double, .bool, .date])
+        // An app too old to say which platform it runs on is an Apple one.
+        #expect(PlistValue.Kind.creatable(on: nil) == PlistValue.Kind.creatable(on: .iOS))
     }
 }

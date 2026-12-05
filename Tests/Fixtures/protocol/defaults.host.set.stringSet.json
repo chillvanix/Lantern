@@ -1,0 +1,13 @@
+{
+  "set" : {
+    "key" : "tags",
+    "value" : {
+      "type" : "stringSet",
+      "value" : [
+        "decaf",
+        "oat milk",
+        "ünïcødé"
+      ]
+    }
+  }
+}

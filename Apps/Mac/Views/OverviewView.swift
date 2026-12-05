@@ -61,7 +61,7 @@ private struct Header: View {
                     if let info = session.info {
                         Badge(text: "v\(info.appVersion) (\(info.buildNumber))", color: .lantern)
                         Badge(text: "\(info.systemName) \(info.systemVersion)", color: .blue)
-                        if info.isSimulator { Badge(text: "Simulator", color: .purple) }
+                        if info.isSimulator { Badge(text: (info.platform ?? .iOS).virtualDeviceName, color: .purple) }
                     }
                     StatusBadgeLabel(status: session.status)
                 }
@@ -232,7 +232,7 @@ private struct DeviceCard: View {
                     .init(label: "Name", value: info.deviceName),
                     .init(label: "Model", value: info.deviceModel, monospaced: true),
                     .init(label: "System", value: "\(info.systemName) \(info.systemVersion)"),
-                    .init(label: "Kind", value: info.isSimulator ? "Simulator" : (isMac ? "Mac" : "Physical device")),
+                    .init(label: "Kind", value: info.isSimulator ? (info.platform ?? .iOS).virtualDeviceName : (isMac ? "Mac" : "Physical device")),
                 ] + optionalRows(info))
             }
         }
