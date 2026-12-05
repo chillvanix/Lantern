@@ -290,7 +290,7 @@ Run `LanternDemo` in a Simulator and `LanternMac` on your Mac. Pass `-demo` to t
 - Keychain inspector
 - SQLite / SwiftData table browser
 - Breakpoints and response rewrites (edit a real response on its way to the app)
-- Android SDK in Kotlin: the protocol, the runtime, the handshake over `adb forward` and the preferences, network (with response mocks) and files inspectors are in [android](android); logs and push are next
+- Android SDK in Kotlin: the protocol, the runtime, the handshake over `adb forward` and all five inspectors (preferences, network with response mocks, logs, files, push with delivery) are in [android](android); next is publishing the artifacts
 - Signed, notarised Mac app releases
 
 ## License

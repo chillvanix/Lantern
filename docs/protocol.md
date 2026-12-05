@@ -476,7 +476,8 @@ ignored, so `…/todos` matches `…/todos?page=2`. An empty pattern matches not
 
 - **On connect:** the buffered entries (the newest 5,000) as `history(first chunk)` then
   `append(next chunk)` …, each chunk up to 2 MiB estimated at `message bytes + 256` per entry.
-- **`append`** carries new entries in batches, oldest first.
+- **`append`** carries new entries in batches, oldest first. An entry logged while a host
+  connects can come both in its history and in an append; hosts merge entries by `id`.
 - **`clear`** empties the buffer; the app answers `cleared` to every host.
 
 **`LogEntry`** `{id, date, level, subsystem, category, message, origin, location?}` — `level` is
@@ -705,36 +706,61 @@ symbolic links (rare in `dataDir`) are listed as themselves and never followed o
 
 Android routes `System.out` and `System.err` into Logcat itself, so the SDK reads them from
 there instead of replacing the streams. Logcat is read from process start, so lines logged
-before the first host connects are kept (within the 5,000-entry buffer). A line the Timber tree
-already delivered is not delivered again when the same line (tag, level and message) shows up
-in Logcat within 2 seconds — for an app that also plants a `DebugTree`. A Timber entry's
-`message` includes the throwable's stack trace when there is one, and `location` is
-`File.kt:42` of the logging call when Timber's tag lookup finds it.
+before the first host connects are kept (within the 5,000-entry buffer).
+
+- **Reading.** A `logcat -B --pid=<own pid> -b main,system,crash -T <time>` child process: an
+  app may read its own lines without a permission. Binary records keep a multi-line message
+  (a stack trace) as one entry, with Logcat's own timestamp as `date`. When `logcat` ends, the
+  SDK starts another (after 0.5 s, doubling up to 30 s while it keeps failing) from 1 s before
+  the newest line seen, and skips lines already delivered, so a restart loses and repeats
+  nothing.
+- **Each line once.** `Lantern.log` keeps its entry (with `location`) and also writes the
+  message to Logcat under its category; a line the Timber tree delivered may reach Logcat too,
+  through a `DebugTree`. Such a Logcat line (same priority, tag and message, logged within
+  2 seconds of the SDK's entry) is not delivered again; nor are the pieces Logcat splits a
+  long message into. Lines with the tag `Lantern` are the SDK's own diagnostics and are not
+  delivered, like the Swift SDK's own subsystem.
+- **Timber.** A Timber entry's `message` includes the throwable's stack trace when there is
+  one; its `category` is the tag `DebugTree` would use (the explicit tag, else the calling
+  class's name), and `location` is `File.kt:42` of the logging call.
+- `Lantern.log` levels Logcat lacks are kept: a `notice` entry is written to Logcat as `I`.
 
 ### 10.5 Push
 
 **Delivering** (`deliver`):
 
 1. `payloadJSON` must be a JSON object whose `data` values are strings; otherwise `failed`.
-2. If the app has a service for `com.google.firebase.MESSAGING_EVENT` (its
-   `FirebaseMessagingService`), the SDK hands it the message as Google Play services would: an
-   intent carrying the message in FCM's own form (the `data` entries, `notification` fields as
-   `gcm.notification.*`, a `google.message_id`, `google.sent_time` and `from`). Firebase then
-   applies its usual rules — `onMessageReceived` for data messages and for notification
+2. If the app has Firebase Messaging — a receiver for `com.google.android.c2dm.intent.RECEIVE`
+   and a service for `com.google.firebase.MESSAGING_EVENT` (its `FirebaseMessagingService`) —
+   the SDK hands it the message as Google Play services would: an explicit `RECEIVE` broadcast
+   to that receiver carrying the message in FCM's own form (the `data` entries; `notification`
+   fields as `gcm.n.*` with `gcm.n.e` = `1`; `google.message_id`, `google.sent_time`,
+   `google.delivered_priority`, `collapse_key`, `google.ttl` and `from` = `lantern`). Firebase
+   then applies its usual rules — `onMessageReceived` for data messages and for notification
    messages while the app is in the foreground, the notification shade otherwise. Outcome:
-   `messagingService(className)`.
-3. Otherwise the SDK posts a notification for the app: `notification.title`/`body` (image when
-   given), on `android.notification.channel_id` if the app created that channel, else on a
-   channel `lantern_push` the SDK creates; tapping it opens the app's launch activity with the
-   `data` entries as intent extras. It needs notifications to be enabled; if they aren't, the
-   outcome is `failed` saying so. Outcome: `localNotification(notificationID)` with the id in
-   `DeliveredNotification.id` form.
+   `messagingService(className)`, the service that receives it.
+3. Otherwise the SDK posts a notification for the app: `notification.title`/`body` (the
+   `android.notification` values first; the image when given, at most 1 MiB fetched within
+   5 s), on `android.notification.channel_id` if the app created that channel, else on a
+   channel `lantern_push` the SDK creates; tapping it opens the activity for
+   `android.notification.click_action`, else the app's launch activity, with the `data`
+   entries as intent extras. With an `android.notification.tag` it is posted as `<tag>:0`, so
+   it replaces an earlier one with the same tag (as FCM does); otherwise as `lantern:<n>`. It
+   needs notifications to be enabled; if they aren't, the outcome is `failed` saying so, and
+   a message with neither title nor body (data only) fails too, since nothing would receive
+   it. Outcome: `localNotification(notificationID)` with the id in `DeliveredNotification.id`
+   form.
+
+Hosts offer Android payloads from
+[`Tests/Fixtures/push/android-templates.json`](../Tests/Fixtures/push/android-templates.json):
+one for each iOS template, with the same `id`, a `title`, a `note` on how Android differs, and
+the `payload` object.
 
 **Status:**
 
 | `PushStatus` field | Android |
 |---|---|
-| `notificationPermission` | `notRequired` below Android 13 · `granted` · `deniedCanAskAgain` when `shouldShowRequestPermissionRationale` is true · `notGranted` otherwise (never asked, or refused for good — Android doesn't tell an app which) |
+| `notificationPermission` | `notRequired` below Android 13 · `granted` · `deniedCanAskAgain` when `shouldShowRequestPermissionRationale` is true (asked of the app's latest live activity) · `notGranted` otherwise (never asked, or refused for good — Android doesn't tell an app which; also while the app has no activity) |
 | `authorization` | `authorized` if `NotificationManagerCompat.areNotificationsEnabled()` · else `notDetermined` if the permission is `notGranted` · else `denied` |
 | `alertsEnabled`, `badgesEnabled`, `soundsEnabled` | `areNotificationsEnabled()` (Android decides these per channel) |
 | `isRegisteredForRemoteNotifications` | Firebase Messaging is in the app with auto-init enabled |
@@ -746,8 +772,8 @@ in Logcat within 2 seconds — for an app that also plants a `DebugTree`. A Timb
 | `date` | `postTime` |
 | `title` / `subtitle` / `body` | `EXTRA_TITLE` / `EXTRA_SUB_TEXT` / `EXTRA_TEXT` (empty when absent) |
 | `categoryIdentifier` / `threadIdentifier` | `Notification.category` / `Notification.group` (empty when absent) |
-| `userInfoJSON` | the `data` map, for notifications Lantern or Firebase posted; else omitted |
-| `isRemote` | posted by Firebase Messaging, or by Lantern for a `deliver` |
+| `userInfoJSON` | the `data` map, for notifications Lantern posted; else omitted (Firebase keeps a message's data in its tap intent, which an app can't read back) |
+| `isRemote` | posted by Lantern for a `deliver`, or by Firebase Messaging under its default tag `FCM-Notification:…` |
 | `channelID` | `Notification.channelId` |
 
 `clearDelivered` cancels all of the app's notifications.

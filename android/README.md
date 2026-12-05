@@ -6,8 +6,9 @@ Windows) look inside a running Android app, the Kotlin implementation of the
 through adb.
 
 > **Status.** The protocol (passing every golden fixture), the transport, the SDK's runtime
-> with its handshake, host-side discovery, and three inspectors — preferences, network (with
-> response mocks) and files — are in place. Logs and push are built on the same runtime next.
+> with its handshake, host-side discovery, and all five inspectors of the iOS SDK —
+> preferences, network (with response mocks), logs, files and push (with delivery) — are in
+> place.
 
 ## Setup
 
@@ -74,13 +75,45 @@ val connection = Lantern.track(URL(url).openConnection() as HttpURLConnection)
 Both are in `lantern-no-op` too, where they leave the client alone. The SDK only compiles
 against OkHttp; it never adds it to an app.
 
+### Logging
+
+Logcat needs no setup: Lantern reads the app's own lines, `System.out` and `System.err`
+included. For lines with the file and line they came from, and levels Logcat lacks:
+
+```kotlin
+Lantern.log("Checkout started")                                        // info, category "App"
+Lantern.log("Payment declined", LogLevel.Error, category = "Checkout") // also written to Logcat
+
+Timber.plant(Timber.DebugTree(), LanternTree())                        // Timber, with call sites
+```
+
+`LanternTree` is optional; the SDK only compiles against Timber. Both are in `lantern-no-op`,
+doing nothing.
+
+### Push
+
+Nothing to set up either. A host's push reaches the app the way FCM would: an app with
+Firebase Messaging gets it in its `FirebaseMessagingService`; any other app gets it as a
+notification Lantern shows for it. On Android 13 and later the app needs the
+`POST_NOTIFICATIONS` permission to show notifications, as it does for FCM.
+
 ## Inspectors
 
 | Inspector | Plugin | What a host sees and does |
 |---|---|---|
 | Preferences | `DefaultsPlugin` | Every `SharedPreferences` file and every DataStore Preferences file as a suite, with real types; live updates; edits with the type the host chose. |
 | Network | `NetworkPlugin` | Every request of the clients given Lantern: method, URL, headers (secrets redacted), status, timing, the first 1 MiB of each body, redirects and cancellations; response mocks that answer without the network. |
+| Logs | `LogsPlugin` | The app's own Logcat (`android.util.Log`, native logging, `System.out`/`System.err`), `Lantern.log` and Timber, each line once, with its level; the newest 5,000 lines. |
 | Files | `FilesPlugin` | The data directory (`files`, `cache`, `databases`, `shared_prefs`, `no_backup`, …), plus `@external`, `@media` and `@device-protected`: list, preview (8 MiB), download in 4 MiB chunks, delete. |
+| Push | `PushPlugin` | The notification permission, whether Firebase Messaging registers, the notifications on screen; clearing them; delivering a push (an FCM message) through Firebase or as a notification. |
+
+**Overview.** A host's overview of an Android app is built the same way as for an iOS app,
+from the same messages: the app and device from `AppInfo` (§10.1), the tools in the iOS order
+(defaults, network, logs, files, push), and its counters from the channels — requests and
+failed requests from the network history, log entries and errors logged (level error or fault:
+Logcat `E`, `F`/`A`, and `Lantern.log` at those levels; `System.err` lines are warnings, so,
+like stderr on iOS, they don't count) from the logs, and keys from the standard preferences
+suite.
 
 **Preferences** (protocol §7.2, §10.2). The standard suite is the default `SharedPreferences`
 file, `<package>_preferences`; every other `shared_prefs/<name>.xml` is the suite `<name>`, and
@@ -136,6 +169,57 @@ redacted headers (`Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`
   interceptor or the wrapper. A delay can be cancelled; it ends within 20 ms of the cancel.
   A 3xx from a rule is delivered as is, not followed.
 
+**Logs** (protocol §7.4, §10.4). The buffer and its messages are the Swift SDK's: the newest
+5,000 lines, `history` then `append` chunks of 2 MiB for a host that connects, live batches
+after that.
+
+- **Logcat** is read by a `logcat` child process limited to the app's pid (an app may read its
+  own lines without a permission), from the process start, so nothing logged before a host
+  connects is lost. It is read in binary (`logcat -B`, `LogcatBinaryReader`): every record
+  carries its exact length, so a multi-line message — a stack trace — stays one entry, and
+  the last line needs no next one to end it. The text formats repeat a header on every line
+  of a message and would have to be glued back together by guessing.
+- **Supervised.** When `logcat` dies (the system kills it, a buffer is cleared), `LogcatTail`
+  starts another after a pause that doubles while it keeps failing (0.5 s up to 30 s).
+  `LogcatCursor` resumes a second before the newest line seen and skips what was already
+  delivered, as the Swift SDK's unified-log poller does, because several threads can log in
+  the same instant and a burst isn't always stored in time order.
+- **`System.out` and `System.err`** reach Logcat by Android's own redirection, under those
+  tags (info and warning), so they are read there rather than by replacing the streams; they
+  keep reaching Logcat and Android Studio unchanged.
+- **Each line once.** `Lantern.log` keeps its line at once and also writes it to Logcat;
+  `LanternTree` keeps Timber's line, and a planted `DebugTree` writes it to Logcat too.
+  `EchoSuppressor` recognises those copies by priority, tag, message and the time they were
+  logged (within 2 s, however late the reader is), including the pieces Logcat cuts a long
+  message into. This is the Android form of the Swift SDK skipping its own subsystem and
+  the unified log's echo on stderr. Lantern's own diagnostics (tag `Lantern`) are skipped.
+
+**Push** (protocol §7.6, §10.5). `PushPlugin` speaks the protocol; `AndroidNotifications`
+is the platform side.
+
+- **Status**: `POST_NOTIFICATIONS` as `granted`, `deniedCanAskAgain`, `notGranted` or
+  `notRequired`; whether notifications are on; whether Firebase Messaging is set to register
+  (`isAutoInitEnabled`); and the app's notifications on screen, newest first, at most 50, with
+  their channel.
+- **Delivery through Firebase.** The SDK has no Firebase dependency and uses no Firebase class
+  to deliver. It sends the broadcast Google Play services sends — an explicit
+  `com.google.android.c2dm.intent.RECEIVE` to Firebase's receiver, the message in Firebase's
+  own extras (`gcm.n.*` for the notification, `google.*` for the delivery) — and Firebase
+  takes it from there exactly as with a real push: on its own threads, starting or binding to
+  the app's service even in the background, calling `onMessageReceived` or showing the
+  notification itself. That broadcast is the contract between Play services and every
+  installed Firebase, so it can't change under an app; the receiver's permission is Play
+  services' own, which Android waives for an app sending to itself. The one reflective call,
+  `FirebaseMessaging.getInstance().isAutoInitEnabled()`, is kept by the SDK's R8 rule.
+- **Delivery without Firebase**: a notification built as Firebase builds one — title, body and
+  image (1 MiB, 5 s), on the payload's channel if the app created it, else `lantern_push`; a
+  `tag` replaces the earlier notification; tapping opens the `click_action` activity or the
+  launch activity with the `data` entries as extras. A data-only message has nothing to show
+  and fails with a reason.
+- **Templates.** [`Tests/Fixtures/push/android-templates.json`](../Tests/Fixtures/push/android-templates.json)
+  is the Android counterpart of each iOS template the hosts offer; the SDK's tests deliver
+  every one.
+
 **Files** (protocol §7.5, §10.3). Paths are relative; `SandboxPaths` is the one place that
 turns them into files. It resolves `..` and then every symbolic link, and refuses anything
 that ends up outside its root, so neither `../../etc` nor a link to `/system` leads out. A
@@ -177,14 +261,14 @@ flowchart LR
 | `:protocol` | Kotlin Multiplatform (jvm, android) | The wire protocol of [docs/protocol.md](../docs/protocol.md): every channel's messages, `PlistValue`, the JSON rules of Swift's `Codable`, framing. No platform code, so the SDK and desktop hosts share it. |
 | `:transport` | Kotlin/JVM | `WireConnection`: frames over any stream pair, with coroutines. `TcpWireSocket` for hosts. |
 | `:host` | Kotlin/JVM | For desktop hosts: `Adb` (devices, `/proc/net/unix`, forwards), `AndroidSocketTable`, `HostHandshake`. |
-| `:lantern` | Android library | The SDK: `Lantern`, its AndroidX Startup initializer, the runtime, the plugin interface, `ChangeBuffer`, and the inspectors (`defaults`, `files`). |
+| `:lantern` | Android library | The SDK: `Lantern`, its AndroidX Startup initializer, the runtime, the plugin interface, `ChangeBuffer`, and the inspectors (`defaults`, `network`, `logs`, `files`, `push`). |
 | `:lantern-no-op` | Android library | The SDK's public API, empty, for release builds. |
 | `:demo` | Android app | *Brew*, a button for everything Lantern inspects (the twin of `Apps/Demo`). |
 
 Dependencies point one way: `:lantern` and `:host` → `:transport` → `:protocol`. Nothing in
 `:protocol` or `:transport` knows about Android; the SDK reaches the platform only through
-small interfaces at its edge (`PeerServer`, `AppDescriber`, `WireSocket`), which is also what
-lets its runtime run in JVM tests over loopback TCP.
+small interfaces at its edge (`PeerServer`, `AppDescriber`, `WireSocket`, `LogcatLauncher`,
+`NotificationSystem`), which is also what lets its runtime and plugins run in JVM tests.
 
 ### The wire, in Kotlin
 
@@ -238,6 +322,6 @@ ANDROID_SERIAL=emulator-5554 ./gradlew :host:deviceTest                     # ho
 ```
 
 `:host:deviceTest` installs the demo, finds its socket, forwards a port to it with adb and
-completes the handshake from your machine; then it edits the demo's DataStore and reads its
-files the way a host does. It also installs a `nonDebuggable` build of the
+completes the handshake from your machine; then it edits the demo's DataStore, reads its
+files, and sends it a push, whose log lines come back once each, the way a host does. It also installs a `nonDebuggable` build of the
 demo, which contains the real SDK, and checks that it never listens.
