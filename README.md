@@ -220,7 +220,7 @@ The repository is a Swift package plus two apps:
 | `Apps/Mac` | The Mac app (SwiftUI, Observation). |
 | `Apps/MacTests` | The Mac app's model, tested inside the app: the workspace with fake discovery sources and a fake app on loopback, the push route, and a session with a real Android app when one is running. |
 | `Apps/Demo` | *Brew*, a small iOS app that exercises every inspector. |
-| `android` | The Android side, a Gradle build: the protocol in Kotlin (checked against the same fixtures), the Android SDK, host-side adb discovery, and the Android *Brew*. See [android/README.md](android/README.md). |
+| `android` | The Android side, a Gradle build: the protocol in Kotlin (checked against the same fixtures), the Android SDK, host-side adb discovery, the agent that brings the SDK into apps built without it ([docs/android-no-sdk.md](docs/android-no-sdk.md)), and the Android *Brew* (with and without the SDK). See [android/README.md](android/README.md). |
 
 The wire protocol is specified for any language in [docs/protocol.md](docs/protocol.md):
 framing, handshake, every message's exact JSON, limits, and discovery on iOS and Android.
@@ -306,7 +306,7 @@ Run `LanternDemo` in a Simulator and `LanternMac` on your Mac. Pass `-demo` to t
 - Keychain inspector
 - SQLite / SwiftData table browser
 - Breakpoints and response rewrites (edit a real response on its way to the app)
-- Android SDK in Kotlin: the protocol, the runtime, the handshake over `adb forward` and all five inspectors (preferences, network with response mocks, logs, files, push with delivery) are in [android](android); next is publishing the artifacts
+- Android SDK in Kotlin: the protocol, the runtime, the handshake over `adb forward` and all five inspectors (preferences, network with response mocks, logs, files, push with delivery) are in [android](android), and debuggable apps without the SDK can be inspected through a JVMTI agent ([docs/android-no-sdk.md](docs/android-no-sdk.md)); next are publishing the artifacts and a Mac/Windows button for the agent
 - Signed, notarised Mac app releases
 
 ## License
