@@ -18,11 +18,13 @@ nonisolated struct AndroidScreen {
     enum Failure: Error, CustomStringConvertible {
         case buttonNotFound(String)
         case unreadableHierarchy(String)
+        case noLauncherActivity(String)
 
         var description: String {
             switch self {
             case .buttonNotFound(let title): "No “\(title)” on the screen, even after scrolling"
             case .unreadableHierarchy(let output): "uiautomator printed no hierarchy: \(output.prefix(200))"
+            case .noLauncherActivity(let package): "\(package) has no launcher activity; is it installed?"
             }
         }
     }
@@ -32,6 +34,22 @@ nonisolated struct AndroidScreen {
     /// Only this app's nodes count, so a dialog or the launcher can't be tapped by mistake.
     let package: String
     private let runner = ProcessCommandRunner()
+
+    /// Opens the app, or brings its task back to the foreground if it is already running.
+    ///
+    /// Another test on the same device (or a person) may have left a different app in front,
+    /// and Android freezes apps in the background. The launcher activity is asked of the
+    /// package manager, so the test needs no activity name.
+    func bringToFront() async throws {
+        let resolved = try await run([
+            "shell", "cmd", "package", "resolve-activity", "--brief",
+            "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", package,
+        ])
+        // `--brief` prints the match's details, then the component on the last line.
+        let component = resolved.split(whereSeparator: \.isNewline).last.map(String.init) ?? ""
+        guard component.hasPrefix(package + "/") else { throw Failure.noLauncherActivity(package) }
+        try await shell("am", "start", "-W", "-n", component)
+    }
 
     /// Scrolls the app's list until a node labelled `title` is in reach, then taps it.
     ///
