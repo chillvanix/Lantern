@@ -26,6 +26,25 @@ struct CommandRunnerTests {
         #expect(result.error.utf8.count == 300_000)
     }
 
+    /// Many short commands, several at a time, as discovery and a test driving a device run
+    /// them. Every one has to come back: waiting for an exit through the run loop
+    /// (`Process.waitUntilExit`) could miss an exit that already happened and wait forever.
+    @Test(.timeLimit(.minutes(1)))
+    func everyShortCommandComesBack() async throws {
+        try await withThrowingTaskGroup(of: CommandResult.self) { group in
+            for index in 0..<400 {
+                group.addTask {
+                    try await runner.run(shell, arguments: ["-c", "echo \(index)"], timeout: .seconds(20))
+                }
+            }
+            var finished = 0
+            for try await result in group where result.status == 0 {
+                finished += 1
+            }
+            #expect(finished == 400)
+        }
+    }
+
     @Test func endsACommandThatHangs() async {
         let start = ContinuousClock.now
         await #expect(throws: CommandError.timedOut("sleep 30")) {
