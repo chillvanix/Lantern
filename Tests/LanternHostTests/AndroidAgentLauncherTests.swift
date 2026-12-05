@@ -162,14 +162,14 @@ struct AndroidAgentLauncherTests {
             model.apps[Self.package]?.isRunning = true
         }
 
-        let apps = try await launcher.installedApps(on: "emulator-5554")
+        let apps = try await device.adb.installedApps(on: "emulator-5554")
 
         #expect(apps == [
             AndroidInstalledApp(packageName: Self.package, isDebuggable: true, isRunning: true),
             AndroidInstalledApp(packageName: "dev.lantern.demo.nosdk.nondebuggable", isDebuggable: false, isRunning: false),
         ])
         #expect(device.shellCommands == [AndroidInstalledApp.listingCommand])
-        #expect(try await launcher.version(of: "emulator-5554").displayName == "Android 16 (API 36)")
+        #expect(try await device.adb.androidVersion(on: "emulator-5554").displayName == "Android 16 (API 36)")
     }
 }
 

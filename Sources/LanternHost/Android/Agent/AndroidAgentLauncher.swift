@@ -44,25 +44,6 @@ public struct AndroidAgentLauncher: Sendable {
         self.bundle = bundle
     }
 
-    // MARK: - Finding apps
-
-    /// The Android release the device runs.
-    public func version(of serial: String) async throws -> AndroidVersion {
-        let printed = try await adb.shell(AndroidVersion.command, on: serial)
-        guard let version = AndroidVersion.parse(printed) else {
-            throw AndroidAgentError("\(serial) didn't say which Android it runs (\(printed.trimmingCharacters(in: .whitespacesAndNewlines))).")
-        }
-        return version
-    }
-
-    /// The apps the user installed on the device, debuggable or not, sorted by package name.
-    /// The ones that aren't debuggable are listed too, so a host can say why they can't be
-    /// inspected instead of leaving them out without a word.
-    public func installedApps(on serial: String) async throws -> [AndroidInstalledApp] {
-        // A hundred `run-as` calls take a few seconds on a real phone.
-        AndroidInstalledApp.parseListing(try await adb.shell(AndroidInstalledApp.listingCommand, on: serial, timeout: .seconds(60)))
-    }
-
     // MARK: - Starting Lantern
 
     /// Installs the agent in the app and starts the app again with it, so that Lantern is in
@@ -109,7 +90,7 @@ public struct AndroidAgentLauncher: Sendable {
         guard Self.isPackageName(packageName) else {
             throw AndroidAgentError("\"\(packageName)\" isn't an Android package name.")
         }
-        let version = try await version(of: serial)
+        let version = try await adb.androidVersion(on: serial)
         guard version.apiLevel >= Self.minimumAPILevel else {
             throw AndroidAgentError(
                 "\(serial) runs \(version.displayName); Lantern's agent needs Android 10 (API \(Self.minimumAPILevel)) or newer."
