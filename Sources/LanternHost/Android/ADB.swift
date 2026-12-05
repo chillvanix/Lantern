@@ -5,9 +5,10 @@
 
 import Foundation
 
-/// The adb commands a host needs to find and reach Android apps (docs/protocol.md §2.3).
+/// The adb commands a host needs to find and reach Android apps (docs/protocol.md §2.3),
+/// and to start Lantern's agent in them (docs/android-no-sdk.md).
 public struct ADB: Sendable {
-    public enum Failure: Error, Equatable, CustomStringConvertible {
+    public enum Failure: LocalizedError, Equatable, CustomStringConvertible {
         /// adb ran and exited with an error, e.g. `device 'emulator-5554' not found`.
         case failed(command: String, status: Int32, message: String)
         /// adb printed something other than what the command promises.
@@ -19,6 +20,8 @@ public struct ADB: Sendable {
             case .unexpectedOutput(let command, let output): "adb \(command) printed \"\(output)\""
             }
         }
+
+        public var errorDescription: String? { description }
     }
 
     public let executable: URL
@@ -62,8 +65,27 @@ public struct ADB: Sendable {
         ADBForward.parseList(try await run("forward", "--list"))
     }
 
+    /// Runs `command` in the device's shell and returns what it printed. adb hands the
+    /// device one string, which its shell parses: quote what must stay one word.
+    ///
+    /// - Parameter timeout: For commands that take longer than adb's usual few seconds,
+    ///   such as starting an app and waiting for it.
+    public func shell(_ command: String, on serial: String, timeout: Duration? = nil) async throws -> String {
+        try await run(["-s", serial, "shell", command], timeout: timeout)
+    }
+
+    /// Copies a file from this Mac to the device.
+    public func push(_ file: URL, to remotePath: String, on serial: String) async throws {
+        // A few megabytes over USB; generous, so a slow cable isn't taken for a hang.
+        _ = try await run(["-s", serial, "push", file.path, remotePath], timeout: .seconds(120))
+    }
+
     private func run(_ arguments: String...) async throws -> String {
-        let result = try await runner.run(executable, arguments: arguments, timeout: timeout)
+        try await run(arguments, timeout: nil)
+    }
+
+    private func run(_ arguments: [String], timeout: Duration?) async throws -> String {
+        let result = try await runner.run(executable, arguments: arguments, timeout: timeout ?? self.timeout)
         guard result.status == 0 else {
             let message = [result.error, result.output]
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
