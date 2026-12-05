@@ -25,11 +25,19 @@ public protocol LanternInspector: AnyObject, Sendable {
     func saveMockRules(_ rules: [MockRule], forApp appID: String) throws -> [MockRule]
     func deleteMockRules(_ ids: Set<UUID>, forApp appID: String)
 
-    /// Running Simulators (or emulators) and the apps installed on them.
+    /// Running Simulators and the apps installed on them.
     func virtualDevices() async throws -> [VirtualDevice]
-    /// Quits the app on a virtual device and launches it again with Lantern inside. Returns its
+    /// Quits the app on a Simulator and launches it again with Lantern inside. Returns its
     /// new session once it connects, or `nil` if it hasn't within a few seconds.
     func relaunchWithLantern(appID: String, deviceID: String) async throws -> (any InspectedSession)?
+
+    /// Android devices and emulators adb reaches, with the apps the user installed on each.
+    func androidDevices() async throws -> [AndroidDevice]
+    /// Starts Lantern's agent in an Android app built without the SDK: restarts the app with it,
+    /// or attaches it to the running process. Returns the app's new session once it connects,
+    /// or `nil` if it hasn't within a few seconds. Throws the reason when the agent can't run
+    /// in the app (not debuggable, Android too old).
+    func startLantern(inAndroidApp packageName: String, serial: String, attaching: Bool) async throws -> (any InspectedSession)?
 }
 
 /// One running (or recently running) app.
@@ -40,8 +48,10 @@ public protocol InspectedSession: AnyObject {
     var info: AppInfo? { get }
     var state: InspectedSessionState { get }
     var connectedSince: Date? { get }
-    /// How the host reaches the app: `local` (Simulator or this computer), `usb`, `demo`.
+    /// How the host reaches the app: `local` (Simulator or this computer), `usb`, `adb`, `demo`.
     var transport: String { get }
+    /// The adb serial of the Android device or emulator the app runs on; `nil` for other apps.
+    var adbSerial: String? { get }
     var isDemo: Bool { get }
 
     /// Recorded requests, oldest first.
@@ -84,7 +94,7 @@ public enum InspectedSessionState: Sendable, Hashable {
     }
 }
 
-/// A booted Simulator or a running emulator.
+/// A booted Simulator.
 public struct VirtualDevice: Sendable, Hashable {
     public var id: String
     public var name: String
@@ -100,13 +110,45 @@ public struct VirtualDevice: Sendable, Hashable {
     }
 
     public struct App: Sendable, Hashable {
-        /// Bundle id (Apple) or application id (Android).
+        /// Bundle id.
         public var id: String
         public var name: String
 
         public init(id: String, name: String) {
             self.id = id
             self.name = name
+        }
+    }
+}
+
+/// An Android device or emulator, and the apps the user installed on it.
+public struct AndroidDevice: Sendable, Hashable {
+    /// adb's serial, e.g. `emulator-5554`.
+    public var serial: String
+    public var name: String
+    /// "Android 16 (API 36)"; `nil` when the device didn't say.
+    public var system: String?
+    public var isEmulator: Bool
+    public var apps: [App]
+
+    public init(serial: String, name: String, system: String?, isEmulator: Bool, apps: [App]) {
+        self.serial = serial
+        self.name = name
+        self.system = system
+        self.isEmulator = isEmulator
+        self.apps = apps
+    }
+
+    public struct App: Sendable, Hashable {
+        public var packageName: String
+        /// Lantern's agent runs only in debuggable builds.
+        public var isDebuggable: Bool
+        public var isRunning: Bool
+
+        public init(packageName: String, isDebuggable: Bool, isRunning: Bool) {
+            self.packageName = packageName
+            self.isDebuggable = isDebuggable
+            self.isRunning = isRunning
         }
     }
 }

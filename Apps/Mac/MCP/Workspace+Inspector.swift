@@ -38,6 +38,22 @@ extension Workspace: LanternInspector {
         return devices
     }
 
+    func androidDevices() async throws -> [AndroidDevice] {
+        try await AndroidAgent.devices().map { listed in
+            AndroidDevice(
+                serial: listed.serial, name: listed.device.displayName, system: listed.version?.displayName,
+                isEmulator: listed.device.isEmulator,
+                apps: listed.apps.map { AndroidDevice.App(packageName: $0.packageName, isDebuggable: $0.isDebuggable, isRunning: $0.isRunning) }
+            )
+        }
+    }
+
+    func startLantern(inAndroidApp packageName: String, serial: String, attaching: Bool) async throws -> (any InspectedSession)? {
+        let started = Date.now
+        try await startLantern(inAndroidApp: packageName, on: serial, attaching: attaching)
+        return await connectedSession(bundleID: packageName, on: .android(serial: serial), after: started)
+    }
+
     func relaunchWithLantern(appID: String, deviceID: String) async throws -> (any InspectedSession)? {
         let launched = Date.now
         try await relaunchWithLantern(appID, on: deviceID)
@@ -61,6 +77,11 @@ extension Session: InspectedSession {
         case .adb: "adb"
         case .loopback, nil: "local"
         }
+    }
+
+    var adbSerial: String? {
+        guard case .adb(let serial, _)? = route else { return nil }
+        return serial
     }
 
     var transactions: [HTTPTransaction] { network.transactions }

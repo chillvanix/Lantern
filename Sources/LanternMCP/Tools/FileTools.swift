@@ -18,7 +18,11 @@ enum FileTools {
     static let list = Tool(
         name: "files_list",
         title: "List a folder",
-        description: "Lists a folder in the app's sandbox: folders first, then files, by name.",
+        description: """
+            Lists a folder in the app's sandbox: folders first, then files, by name. At the root, App \
+            Groups appear as folders on Apple platforms; on Android, the data directory's root also \
+            lists @external, @media and @device-protected storage when the app has them.
+            """,
         inputSchema: Schema.object([
             "session_id": Schema.sessionID,
             "path": Schema.string("Folder path relative to the sandbox root, e.g. Library/Caches. Omit or \"\" for the root."),

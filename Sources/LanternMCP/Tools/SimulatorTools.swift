@@ -6,8 +6,8 @@
 import Foundation
 import LanternKit
 
-/// Inspecting apps without the SDK: on a Simulator (or emulator) Lantern can relaunch any
-/// installed app with its inspector inside.
+/// Inspecting iOS apps without the SDK: on a Simulator Lantern can relaunch any installed app
+/// with its inspector inside. ``AndroidTools`` does the same for Android apps.
 enum SimulatorTools {
     static let all = [listApps, relaunch]
 
@@ -15,8 +15,8 @@ enum SimulatorTools {
         name: "simulator_apps_list",
         title: "List Simulator apps",
         description: """
-            Running Simulators (or emulators) and the apps installed on them, with the session of \
-            any that Lantern is already inspecting.
+            Running iOS Simulators and the apps installed on them, with the session of any that \
+            Lantern is already inspecting. For Android devices and emulators, see android_apps_list.
             """,
         inputSchema: Schema.object(),
         annotations: .readOnly
@@ -40,7 +40,7 @@ enum SimulatorTools {
         name: "simulator_relaunch_with_lantern",
         title: "Relaunch with Lantern",
         description: """
-            Quits an app on a Simulator (or emulator) and launches it again with Lantern inside, so \
+            Quits an app on an iOS Simulator and launches it again with Lantern inside, so \
             it can be inspected without the SDK. Returns its new session once it connects. Unsaved \
             state in the running app is lost, and a debugger attached to it is detached.
             """,

@@ -16,6 +16,9 @@ final class FakeInspector: LanternInspector {
     let mocks = MockStore(fileURL: nil)
     var devices: [VirtualDevice] = []
     private(set) var relaunched: [(appID: String, deviceID: String)] = []
+    var androidDevices: [AndroidDevice] = []
+    /// Every Android start asked for, in order.
+    private(set) var androidStarts: [(packageName: String, serial: String, attaching: Bool)] = []
 
     init(sessions: [FakeSession] = [FakeSession()]) {
         self.sessions = sessions
@@ -43,6 +46,20 @@ final class FakeInspector: LanternInspector {
         relaunched.append((appID, deviceID))
         return sessions.first { $0.info?.bundleID == appID }
     }
+
+    func androidDevices() async throws -> [AndroidDevice] {
+        androidDevices
+    }
+
+    /// Refuses an app that isn't debuggable, as the Mac app's launcher does, with its words.
+    func startLantern(inAndroidApp packageName: String, serial: String, attaching: Bool) async throws -> (any InspectedSession)? {
+        let app = androidDevices.first { $0.serial == serial }?.apps.first { $0.packageName == packageName }
+        if app?.isDebuggable == false {
+            throw FakeError("\(packageName) isn't debuggable. Lantern runs only in debuggable builds.")
+        }
+        androidStarts.append((packageName, serial, attaching))
+        return sessions.first { $0.info?.bundleID == packageName }
+    }
 }
 
 struct FakeError: LocalizedError {
@@ -58,6 +75,7 @@ final class FakeSession: InspectedSession {
     var state: InspectedSessionState = .connected
     var connectedSince: Date? = Date(timeIntervalSince1970: 1_700_000_000)
     var transport = "local"
+    var adbSerial: String?
     var isDemo = false
     var transactions: [HTTPTransaction] = []
     var logEntries: [LogEntry] = []
@@ -79,6 +97,19 @@ final class FakeSession: InspectedSession {
             sdkVersion: "0.5.0", protocolVersion: 1, plugins: [.defaults, .network, .logs, .files, .push], icon: nil,
             simulatorUDID: "SIM-1", capabilities: [AppCapability.responseMocks]
         )
+    }
+
+    /// Brew on an Android emulator, found through adb, as the Android SDK describes itself.
+    static func android(serial: String = "emulator-5554") -> FakeSession {
+        let session = FakeSession(appName: "Brew", bundleID: "dev.lantern.demo")
+        session.info?.platform = .android
+        session.info?.systemName = "Android"
+        session.info?.systemVersion = "16 (API 36)"
+        session.info?.simulatorUDID = nil
+        session.info?.capabilities = [AppCapability.responseMocks, AppCapability.pushDelivery]
+        session.transport = "adb"
+        session.adbSerial = serial
+        return session
     }
 
     private func roundTrip() async throws {
@@ -148,8 +179,17 @@ final class FakeSession: InspectedSession {
         return lastPushStatus ?? Self.status(delivered: [])
     }
 
+    /// APNs JSON for Apple apps; an FCM message for Android apps, which say what they did with it.
     func deliverPush(_ payload: String) async throws -> String? {
-        guard let object = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any], object["aps"] is [String: Any] else {
+        let object = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any]
+        if info?.platform == .android {
+            guard object?["notification"] != nil || object?["data"] != nil else {
+                throw FakeError("An FCM message needs \"notification\" or \"data\"")
+            }
+            pushes.append(payload)
+            return "Handed to BrewMessagingService"
+        }
+        guard object?["aps"] is [String: Any] else {
             throw FakeError("Missing the \"aps\" dictionary")
         }
         pushes.append(payload)

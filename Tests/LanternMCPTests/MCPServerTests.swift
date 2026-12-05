@@ -21,6 +21,7 @@ struct MCPServerTests {
         "files_list", "files_read", "files_delete",
         "push_status", "push_send", "push_clear_delivered",
         "simulator_apps_list", "simulator_relaunch_with_lantern",
+        "android_apps_list", "android_relaunch_with_lantern",
     ]
 
     let harness = ServerHarness(inspector: FakeInspector())

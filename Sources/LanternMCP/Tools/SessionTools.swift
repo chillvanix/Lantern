@@ -84,6 +84,7 @@ enum SessionTools {
             "device_name": .init(info?.deviceName),
             "is_virtual_device": .init(info?.isSimulator),
             "virtual_device_id": .init(info?.simulatorUDID),
+            "adb_serial": .init(session.adbSerial),
             "transport": .string(session.transport),
             "is_demo": .bool(session.isDemo),
             "launched_at": .init(info?.launchDate),

@@ -2,9 +2,9 @@
 
 Lantern runs a [Model Context Protocol](https://modelcontextprotocol.io) server, so an AI agent
 (Claude Code, Claude Desktop, Cursor, anything that speaks MCP) can read everything Lantern sees in
-a running app and do everything a user can do from the window: read and edit defaults, search
-requests and logs, add response mocks, browse and delete files, send pushes, relaunch Simulator
-apps with Lantern inside.
+a running iOS or Android app and do everything a user can do from the window: read and edit
+defaults, search requests and logs, add response mocks, browse and delete files, send pushes, and
+start apps built without the SDK with Lantern inside (Simulator apps, and debuggable Android apps).
 
 This page is also the **contract** for the tools. Every Lantern host (the Mac app today, other
 desktop hosts later) offers exactly these names, arguments and result shapes, whatever platform the
@@ -99,8 +99,10 @@ isn't connected.
 rules belong to an app, not a session; `mocks_*` take `app_id` or fall back to the session's app.
 
 **Platforms.** `platform` is the app's system name in lower case without spaces: `ios`, `ipados`,
-`macos`, `tvos`, `visionos`, `android`. *Virtual device* means an iOS Simulator or an Android
-emulator; the `simulator_*` tools cover both.
+`macos`, `tvos`, `visionos`, `android`. The `simulator_*` tools start iOS Simulator apps with
+Lantern inside; the `android_*` tools do the same for Android apps on devices and emulators. Every
+other tool works the same for both platforms, in each platform's terms (Android's `long`, `float`
+and `stringSet` values, Logcat lines, FCM push payloads).
 
 **Results** are one JSON object, written compactly for a model:
 
@@ -162,11 +164,13 @@ delete or overwrite, `idempotentHint` when repeating a call changes nothing more
 | [`push_status`](#push_status) | Permission, Notification Center | ✓ | | ✓ |
 | [`push_send`](#push_send) | Deliver a push | | | |
 | [`push_clear_delivered`](#push_clear_delivered) | Empty Notification Center | | ✓ | ✓ |
-| [`simulator_apps_list`](#simulator_apps_list) | Virtual devices and their apps | ✓ | | ✓ |
-| [`simulator_relaunch_with_lantern`](#simulator_relaunch_with_lantern) | Relaunch an app with Lantern inside | | ✓ | |
+| [`simulator_apps_list`](#simulator_apps_list) | Simulators and their apps | ✓ | | ✓ |
+| [`simulator_relaunch_with_lantern`](#simulator_relaunch_with_lantern) | Relaunch a Simulator app with Lantern inside | | ✓ | |
+| [`android_apps_list`](#android_apps_list) | Android devices and their apps | ✓ | | ✓ |
+| [`android_relaunch_with_lantern`](#android_relaunch_with_lantern) | Start Lantern in an Android app | | ✓ | |
 
-`session_id` (string, optional) is accepted by every tool except the `simulator_*` ones and is not
-repeated in the tables below.
+`session_id` (string, optional) is accepted by every tool except the `simulator_*` and `android_*`
+ones and is not repeated in the tables below.
 
 ### Sessions
 
@@ -179,13 +183,15 @@ Connected apps first, then recent disconnected ones. No arguments.
     "session_id": "56C6C285-…", "state": "connected", "disconnect_reason": null,
     "app_name": "Brew", "app_id": "coffee.brew.ios", "app_version": "2.4.0",
     "platform": "ios", "system_version": "26.1", "device_name": "iPhone 17 Pro",
-    "is_virtual_device": true, "virtual_device_id": "5A1B77C2-…",
+    "is_virtual_device": true, "virtual_device_id": "5A1B77C2-…", "adb_serial": null,
     "transport": "local", "is_demo": false,
     "launched_at": "2026-12-04T21:27:40.626Z", "connected_since": "2026-12-04T21:33:52.651Z" } ] }
 ```
 
-`state`: `connecting`, `connected`, `disconnected`. `transport`: `local` (a Simulator or emulator, or
-an app on this computer), `usb`, `demo`.
+`state`: `connecting`, `connected`, `disconnected`. `transport`: `local` (a Simulator, or an app on
+this computer), `usb` (a cabled iOS device), `adb` (an Android device or emulator), `demo`.
+`virtual_device_id` is the Simulator's UDID; `adb_serial` the Android device's serial (as
+`android_apps_list` names it). Each is `null` for other apps.
 
 #### `get_overview`
 
@@ -207,12 +213,21 @@ is a named store (an App Group, a preferences file); an omitted or `null` suite 
 standard one. Values are typed:
 
 ```json
-{ "type": "string" | "integer" | "double" | "bool" | "date" | "data" | "array" | "dictionary", "value": … }
+{ "type": "string" | "integer" | "double" | "bool" | "date" | "data" | "array" | "dictionary"
+        | "long" | "float" | "stringSet", "value": … }
 ```
 
 Dates are ISO 8601 text, data is base64 text, arrays and dictionaries are plain JSON whose members
 are typed by their JSON type (string, integer, double, bool). A `double` that happens to be whole
 may be written without a decimal point (`1`); `type` keeps it a double.
+
+`long`, `float` and `stringSet` are Android's `Long`, `Float` and `Set<String>` (a JSON array of
+strings). Each platform stores its own kinds: Apple apps every kind but these three, Android apps
+`string`, `integer` (32-bit), `long`, `float`, `double`, `bool` and `stringSet`. On Android the
+standard suite is `<package>_preferences`, a named suite is another `SharedPreferences` file, and
+`datastore/<name>` is a DataStore; a DataStore the app didn't register with
+`Lantern.registerDataStore` is read-only. A write the app can't carry out (an integer over 32 bits,
+a `date` on Android, a read-only DataStore) is a tool error with the app's reason.
 
 #### `defaults_list`
 
@@ -384,7 +399,9 @@ error names it and no rule is changed.
 ### Files
 
 Paths are relative to the app's sandbox root; `""` is the root. Shared containers (App Groups)
-appear at the root as `@group.id` folders. The app refuses paths that resolve outside these.
+appear at the root as `@group.id` folders. On Android the root is the app's data directory, and
+its other storage appears there as `@external`, `@media` and `@device-protected` while it exists.
+The app refuses paths that resolve outside these.
 
 #### `files_list`
 
@@ -416,27 +433,38 @@ Asks the app when it is connected (`is_live: true`), else returns the last state
 
 ```json
 { "authorization": "authorized", "alerts_enabled": true, "badges_enabled": true, "sounds_enabled": true,
-  "registered_for_remote_notifications": true, "can_send": true, "is_live": true,
-  "delivered_count": 1, "delivered": [ {
+  "registered_for_remote_notifications": true, "notification_permission": null, "can_send": true,
+  "is_live": true, "delivered_count": 1, "delivered": [ {
     "id": "…", "date": "…", "title": "Your order is ready", "subtitle": "", "body": "…",
-    "category": "", "thread_id": "", "is_remote": true, "user_info": { "aps": { … } } } ] }
+    "category": "", "thread_id": "", "channel_id": null, "is_remote": true, "user_info": { "aps": { … } } } ] }
 ```
 
 `authorization`: `notDetermined`, `denied`, `authorized`, `provisional`, `ephemeral`, `unknown`.
-At most 50 notifications, newest first.
+At most 50 notifications, newest first. Android apps also report `notification_permission`
+(`notRequired` below Android 13, `granted`, `deniedCanAskAgain`, `notGranted`) and each
+notification's `channel_id`; both are `null` for Apple apps.
 
 #### `push_send`
 
-`payload` (required): a JSON object or JSON text in APNs format, checked like Lantern's editor
-checks it (a JSON object with an `aps` dictionary). Delivered through the platform's real path
-(`simctl push` for an iOS Simulator), so banners, `willPresent`, `didReceive` and launching a
-terminated app all happen. Virtual devices only for now. `{ "delivered": true, "payload_bytes": 53 }`.
+`payload` (required): a JSON object or JSON text in the app's platform format, checked like
+Lantern's editor checks it, and delivered through the platform's real path:
+
+- **iOS Simulator apps:** APNs JSON with an `aps` dictionary, sent with `simctl push`, so banners,
+  `willPresent`, `didReceive` and launching a terminated app all happen.
+- **Android apps** (connected): an FCM v1 message such as
+  `{"notification": {"title": "Hi"}, "data": {"orderId": "42"}}`, checked with FCM's rules. The
+  app delivers it itself: to its `FirebaseMessagingService` when it has Firebase, else as a
+  notification built the way Firebase builds one.
+
+Apps on a physical iOS device can't receive pushes from Lantern (that needs APNs).
+`{ "delivered": true, "detail": "Handed to BrewMessagingService", "payload_bytes": 53 }`; `detail`
+is what the app did with it when it says (Android), else `null`.
 
 #### `push_clear_delivered`
 
 Empties the app's Notification Center; returns the new status as `push_status` does.
 
-### Virtual devices
+### Starting apps with Lantern
 
 #### `simulator_apps_list`
 
@@ -459,14 +487,47 @@ in the running app is lost and a debugger attached to it is detached.
 
 `session` is `null` (with a `note`) if the app hasn't connected within a few seconds.
 
+#### `android_apps_list`
+
+No arguments. The devices and emulators adb reaches, and the apps the user installed on each
+(system apps are left out). Apps that aren't debuggable are listed too: Lantern's agent can't run
+in them, and `debuggable: false` says why an app can't be started.
+
+```json
+{ "devices": [ { "serial": "emulator-5554", "name": "sdk gphone64 arm64", "system": "Android 16 (API 36)",
+    "is_emulator": true, "apps": [ { "app_id": "dev.lantern.demo.nosdk", "debuggable": true,
+    "running": true, "live_session_id": null } ] } ] }
+```
+
+#### `android_relaunch_with_lantern`
+
+`app_id` (required), `serial` (optional when exactly one device is connected), `mode`: `relaunch`
+(default) or `attach`. Starts Lantern's agent in a debuggable app built without the SDK
+([android-no-sdk.md](android-no-sdk.md)): `relaunch` restarts the app with the agent bound, so it
+sees every request from the first one (the app's in-memory state is lost); `attach` joins the
+running app without a restart, but OkHttp clients it built before aren't recorded. Needs Android
+10 or newer. An app that isn't debuggable, isn't installed or has no launcher activity is a tool
+error with the reason; nothing is copied to the device before every check passes.
+
+```json
+{ "app_id": "dev.lantern.demo.nosdk", "serial": "emulator-5554", "mode": "relaunch",
+  "session": { …as in list_sessions… }, "note": null }
+```
+
+`session` is `null` (with a `note`) if the app hasn't connected within a few seconds. An app that
+embeds the SDK keeps it (the agent stays off), so `attach` to one that is already connected
+returns no new session.
+
 ## Implementing the catalog in another host
 
 A host other than the Mac app (for example a Windows app inspecting Android apps) implements the
 same contract:
 
 1. **Same tools.** The names, arguments, result keys and annotations above, unchanged. Tools that
-   don't apply on a platform still exist and return a tool error saying why (e.g. `push_send` for a
-   physical device).
+   don't apply on a host still exist and say why: a host without iOS Simulators (Windows) answers
+   `simulator_apps_list` with an empty list and `simulator_relaunch_with_lantern` with a tool error
+   that points to `android_relaunch_with_lantern`; `push_send` for a physical iOS device is a tool
+   error.
 2. **Same conventions.** Keys always present, ISO 8601 UTC dates, bytes objects, `total_matches` /
    `returned`, schema-checked arguments, tool errors for anything the model can act on.
 3. **A local, per-user transport.** On Windows, a named pipe whose ACL grants only the current user,

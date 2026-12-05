@@ -14,13 +14,16 @@ public enum LanternTools {
         + FileTools.all
         + PushTools.all
         + SimulatorTools.all
+        + AndroidTools.all
 
     /// Read by the model when it connects: where to start and how ids flow between tools.
     public static let instructions = """
-        Lantern inspects running apps (iOS today; the same tools serve other platforms): their \
-        defaults, network traffic, response mocks, logs, files and push notifications. Start with \
-        list_sessions. Most tools take a session_id, optional when exactly one app is connected. \
-        Ids in results (session_id, request_id, rule_id) are what other tools take. Lists return \
-        the most recent matches, oldest first, with total_matches telling how many there were.
+        Lantern inspects running iOS and Android apps: their defaults (SharedPreferences and \
+        DataStore on Android), network traffic, response mocks, logs, files and push notifications. \
+        Start with list_sessions; an app built without Lantern can be started with it through \
+        simulator_relaunch_with_lantern (iOS Simulator) or android_relaunch_with_lantern. Most tools \
+        take a session_id, optional when exactly one app is connected. Ids in results (session_id, \
+        request_id, rule_id) are what other tools take. Lists return the most recent matches, \
+        oldest first, with total_matches telling how many there were.
         """
 }
