@@ -92,6 +92,19 @@ targets:
           DEST="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/libLanternInject.dylib.gz"
           mkdir -p "$(dirname "$DEST")"
           gzip -9 -n -c "$LIB" > "$DEST.tmp" && mv -f "$DEST.tmp" "$DEST"
+      # lantern-agent.apk, which "Inspect an Android App…" pushes into apps built without the
+      # SDK (docs/android-no-sdk.md). Built by Gradle from ../android; an archive of dex and
+      # Android (ELF) libraries, so data to macOS, like the dylib above. The Mac app unpacks
+      # it to Application Support. Debug builds go on without it when there is no JDK or
+      # Android SDK; Release builds require it.
+      - name: Build lantern-agent.apk
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/lantern-agent.apk
+        script: |
+          set -euo pipefail
+          if [ "$CONFIGURATION" = "Release" ]; then MODE=""; else MODE="--optional"; fi
+          "$SRCROOT/../Scripts/build-android-agent.sh" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/lantern-agent.apk" $MODE
 
   # The Mac app's model, tested inside the app: the workspace with fake discovery sources
   # and a fake app on loopback, the push route, and (with LANTERN_ANDROID_SERIAL set) a

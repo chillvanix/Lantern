@@ -41,7 +41,7 @@ extension Workspace: LanternInspector {
     func relaunchWithLantern(appID: String, deviceID: String) async throws -> (any InspectedSession)? {
         let launched = Date.now
         try await relaunchWithLantern(appID, on: deviceID)
-        return await connectedSession(bundleID: appID, simulatorUDID: deviceID, after: launched)
+        return await connectedSession(bundleID: appID, on: .simulator(udid: deviceID), after: launched)
     }
 }
 

@@ -44,6 +44,8 @@ struct LanternApp: App {
             CommandGroup(after: .newItem) {
                 Button("Inspect Simulator App…") { workspace.isShowingSimulatorApps = true }
                     .keyboardShortcut("l", modifiers: [.command, .shift])
+                Button("Inspect Android App…") { workspace.isShowingAndroidApps = true }
+                    .keyboardShortcut("l", modifiers: [.command, .shift, .option])
                 Button("Open Demo App") { workspace.openDemo() }
                     .keyboardShortcut("d", modifiers: [.command, .shift])
                 Button("Open Android Demo App") { workspace.openDemo(platform: .android) }

@@ -91,13 +91,7 @@ struct AppIconView: View {
             if let data = session.info?.icon, data.count <= 512 * 1024, let image = NSImage(data: data) {
                 Image(nsImage: image).resizable().interpolation(.high)
             } else {
-                let tint = Palette.color(for: session.bundleID.isEmpty ? session.appName : session.bundleID)
-                ZStack {
-                    LinearGradient(colors: [tint.opacity(0.85), tint], startPoint: .top, endPoint: .bottom)
-                    Text(String(session.appName.prefix(1)).uppercased())
-                        .font(.system(size: size * 0.5, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
-                }
+                MonogramTile(name: session.appName, seed: session.bundleID.isEmpty ? session.appName : session.bundleID, size: size)
             }
         }
         .frame(width: size, height: size)
@@ -106,6 +100,25 @@ struct AppIconView: View {
         .shadow(color: .black.opacity(0.12), radius: size * 0.04, y: size * 0.02)
         .saturation(session.status.isDisconnected ? 0.2 : 1)
         .opacity(session.status.isDisconnected ? 0.75 : 1)
+    }
+}
+
+/// The face of an app whose icon Lantern can't read: its first letter on a colour picked from
+/// `seed` (the bundle ID), so an app has the same colour wherever it appears. Callers give it
+/// the icon's frame and shape.
+struct MonogramTile: View {
+    let name: String
+    let seed: String
+    var size: CGFloat = 32
+
+    var body: some View {
+        let tint = Palette.color(for: seed)
+        ZStack {
+            LinearGradient(colors: [tint.opacity(0.85), tint], startPoint: .top, endPoint: .bottom)
+            Text(String(name.prefix(1)).uppercased())
+                .font(.system(size: size * 0.5, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+        }
     }
 }
 
