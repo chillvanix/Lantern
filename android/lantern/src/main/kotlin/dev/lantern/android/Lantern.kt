@@ -140,7 +140,7 @@ public object Lantern {
         val priority = LogcatPriority.priority(level.wire)
         // Kept before Logcat gets its copy, so that the Logcat reader knows the copy for one.
         if (isRunning) {
-            val caller = CallSite.find(Throwable().stackTrace, skipping = setOf(Lantern::class.java.name))
+            val caller = CallSite.find(Throwable().stackTrace, skipping = LOG_FRAMES)
             logs.captureOwn(priority, category, message, LogEntry.Origin.Lantern, caller?.let(CallSite::location), level.wire)
         }
         Log.println(priority, category, message)
@@ -148,6 +148,9 @@ public object Lantern {
 
     /** The category of a [log] call that names none, as in the Swift SDK. */
     public const val DEFAULT_CATEGORY: String = "App"
+
+    /** The frames of [log] itself (and its default-argument bridges), above the app's call. */
+    private val LOG_FRAMES = setOf(Lantern::class.java.name)
 
     /** Whether Lantern is listening for hosts. */
     @JvmStatic
