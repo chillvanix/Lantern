@@ -34,7 +34,7 @@ Read what the touched area is meant to do before judging it:
 | Touched | Read |
 |---|---|
 | `Sources/LanternKit`, messages, handshake | the matching file in `docs/protocol/` (index: `docs/protocol/README.md`), `.claude/rules/protocol.md` |
-| `Sources/Lantern` (SDK) | README *Design notes* and *Known limitations* (trade-offs made on purpose) |
+| `Sources/Lantern` (SDK) | `docs/architecture.md` (design notes), `docs/sdk.md` *Known limitations* (trade-offs made on purpose), `docs/security.md` |
 | `Apps/Mac` | `.claude/rules/mac-app.md` |
 | `Sources/LanternMCP`, `Sources/LanternHost` | `docs/mcp.md`, `.claude/rules/mcp.md` |
 
