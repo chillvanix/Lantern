@@ -28,7 +28,11 @@ cost no context until needed.
 | File | Read it when |
 |---|---|
 | [README.md](README.md) | Changing anything a user sees or sets up. *How it works* and *Design notes* explain the main decisions (actors on Network.framework queues, `URLProtocol` details, mocks); *Known limitations* lists trade-offs made on purpose. |
-| [docs/protocol.md](docs/protocol.md) | Touching `Sources/LanternKit`, a plugin's messages, discovery or the handshake. |
+| [docs/protocol/](docs/protocol/README.md) | Touching the wire protocol. Start at the index, then read only the topic at hand: |
+| ↳ [channels/](docs/protocol/channels) | A plugin's messages: one file per channel (`app`, `defaults`, `network`, `logs`, `files`, `push`). |
+| ↳ [handshake.md](docs/protocol/handshake.md) | The hello, `app.incompatible`, and when `protocolVersion` changes. |
+| ↳ [framing.md](docs/protocol/framing.md), [encoding.md](docs/protocol/encoding.md) | Bytes on the wire: frames, JSON rules, `PlistValue`. |
+| ↳ [discovery.md](docs/protocol/discovery.md), [security.md](docs/protocol/security.md), [limits.md](docs/protocol/limits.md) | Finding apps (loopback, usbmuxd), who may connect, every size and timeout. |
 | [Tests/Fixtures/protocol/README.md](Tests/Fixtures/protocol/README.md) | Adding or re-recording protocol fixtures, or testing another implementation against them. |
 | [RELEASING.md](RELEASING.md) | Preparing a release: signing, notarization, the release workflow, the Homebrew cask. |
 | [.swiftlint.yml](.swiftlint.yml) | A lint rule seems wrong; the file says why rules are on or off. |

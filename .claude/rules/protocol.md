@@ -10,9 +10,9 @@ paths:
 Both sides compile this code: the SDK inside the inspected app and the Mac app. Anything here
 changes what travels between them, so a change is a protocol change until shown otherwise.
 
-- The protocol is specified in `docs/protocol.md`, and the golden fixtures in
-  `Tests/Fixtures/protocol` are its normative companion. Keep the spec, the samples in
-  `Tests/LanternKitTests/Protocol` and the models in step.
+- The protocol is specified in `docs/protocol/` (a file per topic, one per channel), and the
+  golden fixtures in `Tests/Fixtures/protocol` are its normative companion. Keep the spec, the
+  samples in `Tests/LanternKitTests/Protocol` and the models in step.
 - Messages are enums per plugin (`Channel.HostMessage` / `DeviceMessage`) encoded with
   synthesized `Codable`. Renaming a case, an associated-value label or a field renames it on the
   wire.

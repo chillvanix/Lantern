@@ -23,7 +23,7 @@ Read what the touched area is meant to do before judging it:
 
 | Touched | Read |
 |---|---|
-| `Sources/LanternKit`, messages, handshake | `docs/protocol.md`, `.claude/rules/protocol.md` |
+| `Sources/LanternKit`, messages, handshake | the matching file in `docs/protocol/` (index: `docs/protocol/README.md`), `.claude/rules/protocol.md` |
 | `Sources/Lantern` (SDK) | README *Design notes* and *Known limitations* (trade-offs made on purpose) |
 | `Apps/Mac` | `.claude/rules/mac-app.md` |
 
