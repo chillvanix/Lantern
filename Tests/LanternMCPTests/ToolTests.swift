@@ -116,6 +116,8 @@ struct ToolTests {
             "seen": .date(Date(timeIntervalSince1970: 1_777_636_800.25)),
             "token": .data(Data([0xFF, 0x00])),
             "ratio": .double(1),
+            "unset": .double(.nan),
+            "limit": .double(-.infinity),
             "tags": .array([.string("a"), .array([.integer(1), .bool(false)])]),
         ])
         session.defaults[nil] = [DefaultsEntry(key: "state", value: value)]
@@ -125,6 +127,7 @@ struct ToolTests {
         #expect(members["ratio"] == ["type": "double", "value": 1])
         #expect(members["token"] == ["type": "data", "value": "/wA="])
         #expect(members["seen"]?["type"] == "date")
+        #expect(members["limit"] == ["type": "double", "value": "-Infinity"])
         session.defaults[nil] = []
 
         let written = await harness.call("defaults_set", ["key": "state", "value": try #require(read["value"])])

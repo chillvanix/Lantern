@@ -233,7 +233,8 @@ both ways:
 ```
 
 A `double` that happens to be whole may be written without a decimal point (`1`); `type` keeps it a
-double.
+double. NaN and infinities, which JSON numbers can't hold, are the strings `"NaN"`, `"+Infinity"`
+and `"-Infinity"`, both ways.
 
 A string or data value longer than `max_value_bytes` (and, across one answer, the values past
 384 KB in all) is cut, and says so the way a bytes object does: `value` holds the start, and the

@@ -6,7 +6,7 @@
 // lantern-mcp: the stdio MCP server an agent starts. It relays to the running Lantern app,
 // which does the work (see MCPBridge). Shipped inside Lantern.app, in Contents/MacOS:
 //
-//     claude mcp add lantern -- /Applications/Lantern.app/Contents/MacOS/lantern-mcp
+//     claude mcp add --scope user lantern -- /Applications/Lantern.app/Contents/MacOS/lantern-mcp
 //
 // stdout carries the protocol and nothing else; diagnostics would go to stderr.
 

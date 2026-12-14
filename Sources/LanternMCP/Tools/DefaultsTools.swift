@@ -157,7 +157,9 @@ enum DefaultsTools {
         case .double(let number) where number.isFinite:
             fields["value"] = .double(number)
         case .double(let number):
-            fields["value"] = .string(String(number)) // NaN and ±infinity have no JSON form.
+            // NaN and ±infinity have no JSON number; the wire protocol's spellings, which
+            // `defaults_set` reads back.
+            fields["value"] = .string(number.isNaN ? "NaN" : number > 0 ? "+Infinity" : "-Infinity")
         case .bool(let flag):
             fields["value"] = .bool(flag)
         case .date(let date):
@@ -215,6 +217,19 @@ enum DefaultsTools {
 
     /// Reads `{"type": …, "value": …}` into the value the app will store; the members of an
     /// array or dictionary are typed values too. `name` says where in the argument it is.
+    /// A double as JSON writes it: a number, or one of the strings the wire protocol uses for
+    /// the values JSON numbers can't hold.
+    private static func double(_ raw: JSONValue) -> Double? {
+        switch raw {
+        case .integer(let number): Double(number)
+        case .double(let number): number
+        case .string("NaN"): .nan
+        case .string("+Infinity"), .string("Infinity"): .infinity
+        case .string("-Infinity"): -.infinity
+        default: nil
+        }
+    }
+
     static func plistValue(from argument: JSONValue?, name: String = "`value`") throws -> PlistValue {
         guard case .object(let fields)? = argument, case .string(let typeName)? = fields["type"], let raw = fields["value"] else {
             throw ToolError("\(name) must be an object with a `type` and a `value`, e.g. {\"type\": \"bool\", \"value\": true}.")
@@ -232,8 +247,8 @@ enum DefaultsTools {
         switch (kind, raw) {
         case (.string, .string(let string)): return .string(string)
         case (.integer, .integer(let number)): return .integer(number)
-        case (.double, .integer(let number)): return .double(Double(number))
-        case (.double, .double(let number)): return .double(number)
+        case (.double, _):
+            if let number = double(raw) { return .double(number) }
         case (.bool, .bool(let flag)): return .bool(flag)
         case (.date, .string(let text)):
             guard let date = ToolArguments.isoDate(text) else {
