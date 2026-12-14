@@ -126,22 +126,24 @@ actor FilesPlugin: DevicePlugin {
     }
 
     private func read(_ path: String) throws -> FileContents {
-        let (url, root) = try resolve(path)
+        let url = try resolve(path).url
         let size = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         let data = try handle.read(upToCount: Int(Self.maximumReadSize)) ?? Data()
-        return FileContents(path: relativePath(of: url, in: root), data: data, totalSize: max(size, Int64(data.count)))
+        // The requested path, not the resolved one: through a symlink they differ, and the
+        // host matches the reply to its request by path.
+        return FileContents(path: path, data: data, totalSize: max(size, Int64(data.count)))
     }
 
     private func readChunk(_ path: String, offset: Int64) throws -> FileChunk {
-        let (url, root) = try resolve(path)
+        let url = try resolve(path).url
         let size = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         try handle.seek(toOffset: UInt64(max(offset, 0)))
         let data = try handle.read(upToCount: FileChunk.maximumSize) ?? Data()
-        return FileChunk(path: relativePath(of: url, in: root), offset: offset, data: data, totalSize: max(size, offset + Int64(data.count)))
+        return FileChunk(path: path, offset: offset, data: data, totalSize: max(size, offset + Int64(data.count)))
     }
 
     /// Maps a wire path to a URL inside its root, rejecting `..` escapes and symlinks out.
