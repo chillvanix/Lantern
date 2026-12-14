@@ -1,0 +1,18 @@
+---
+paths:
+  - "Apps/Mac/**"
+---
+
+# The Mac app
+
+- SwiftUI with Observation (`@Observable` models, no `ObservableObject`). Default `MainActor`
+  isolation for the whole target.
+- `Workspace` finds apps (loopback scan, usbmuxd) and owns one `Session` per connected app; each
+  `Session` owns the per-plugin stores in `Model/` that the views read.
+- Views stay thin. Filtering, validation and anything worth a test go into the model or, better,
+  into `LanternKit`, since this target has no test target.
+- Look and spacing come from `Design/` (`Theme.swift`, `Badge`, `CodeBlock`, …); reuse them
+  before adding new styles.
+- After adding or removing files, run `xcodegen generate` in `Apps/`.
+- Check UI changes in the running app. `-demo` shows a built-in demo device; for a real one, run
+  `LanternDemo` in a Simulator next to the Mac app.

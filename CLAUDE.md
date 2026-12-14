@@ -1,0 +1,81 @@
+# Lantern
+
+Lantern lets a developer inspect a running iOS or macOS app from a Mac: user defaults, network
+traffic (with response mocks), logs, files and push notifications. An SDK inside the app talks
+to the Mac app over a small wire protocol (length-prefixed frames, one JSON message each).
+
+The repository is public and used by other people. Readability matters more than cleverness:
+write code and prose that a reviewer understands on first reading.
+
+## Map
+
+| Path | What |
+|---|---|
+| `Sources/LanternKit` | Wire protocol and transport, shared by both sides. The SDK depends on it; the Mac app compiles the same sources as its own framework target. Guidance in `.claude/rules/protocol.md`. |
+| `Sources/Lantern` | The SDK: runtime, plugins (defaults, network, logs, files, push), `URLProtocol` interception, log capture. |
+| `Inject` | `libLanternInject.dylib`, the SDK for apps built without it. Its sources are **symlinks** into `Sources/`; edit the originals. |
+| `Apps/Mac` | The Mac app (SwiftUI, Observation). Guidance in `.claude/rules/mac-app.md`. |
+| `Apps/Demo`, `Apps/DemoNoSDK` | *Brew*, the iOS demo app, with and without the SDK. |
+| `Apps/project.yml` | XcodeGen spec for the apps. The `.xcodeproj` is generated; don't edit it. |
+| `Tests/` | `LanternKitTests` (protocol, transport) and `LanternTests` (SDK). The Mac app has no test target; logic it needs tested belongs in a package target. |
+| `Scripts/` | `build-inject.sh`, `release.sh`. |
+
+## Documentation
+
+Read the one that fits the task before starting it. They're linked rather than imported, so they
+cost no context until needed.
+
+| File | Read it when |
+|---|---|
+| [README.md](README.md) | Changing anything a user sees or sets up. *How it works* and *Design notes* explain the main decisions (actors on Network.framework queues, `URLProtocol` details, mocks); *Known limitations* lists trade-offs made on purpose. |
+| [docs/protocol/](docs/protocol/README.md) | Touching the wire protocol. Start at the index, then read only the topic at hand: |
+| ↳ [channels/](docs/protocol/channels) | A plugin's messages: one file per channel (`app`, `defaults`, `network`, `logs`, `files`, `push`). |
+| ↳ [handshake.md](docs/protocol/handshake.md) | The hello, `app.incompatible`, and when `protocolVersion` changes. |
+| ↳ [framing.md](docs/protocol/framing.md), [encoding.md](docs/protocol/encoding.md) | Bytes on the wire: frames, JSON rules, `PlistValue`. |
+| ↳ [discovery.md](docs/protocol/discovery.md), [security.md](docs/protocol/security.md), [limits.md](docs/protocol/limits.md) | Finding apps (loopback, usbmuxd), who may connect, every size and timeout. |
+| [Tests/Fixtures/protocol/README.md](Tests/Fixtures/protocol/README.md) | Adding or re-recording protocol fixtures, or testing another implementation against them. |
+| [RELEASING.md](RELEASING.md) | Preparing a release: signing, notarization, the release workflow, the Homebrew cask. |
+| [.swiftlint.yml](.swiftlint.yml) | A lint rule seems wrong; the file says why rules are on or off. |
+
+## Commands
+
+```sh
+swift build                                   # SDK and LanternKit
+swift test --parallel                         # all package tests
+swiftlint lint --strict                       # what CI runs
+
+cd Apps && xcodegen generate                  # after adding or removing app files
+xcodebuild -project Apps/Lantern.xcodeproj -scheme LanternMac -destination 'platform=macOS' build
+xcodebuild -project Apps/Lantern.xcodeproj -scheme LanternDemo -destination 'generic/platform=iOS Simulator' build
+xcodebuild -project Apps/Lantern.xcodeproj -scheme LanternDemoNoSDK -destination 'generic/platform=iOS Simulator' build
+```
+
+`LANTERN_RECORD_FIXTURES=1 swift test --filter ProtocolFixture` re-records the protocol's golden
+fixtures after a deliberate wire change; review that diff line by line.
+
+`-demo` as a launch argument starts the Mac app with a built-in demo device, useful for UI work
+without a Simulator.
+
+## How we work
+
+- Every change goes on a feature branch with a draft PR. Small, focused commits whose subject
+  says what changed for the user or the code ("Defaults editor: …", "SDK: …").
+- Before saying a change is done, run `/verify` (everything CI runs). For UI changes, look at
+  the result in the running app, not only at the code; `/ui-check` prepares it for a person.
+- `/pr-review` reviews a PR the way this project expects; `/release` publishes a version.
+- Hooks in `.claude/hooks` enforce the hard rules (git, lint, the build); when one blocks a
+  command, its message says why and what to do instead.
+- Prefer moving logic down into `LanternKit` or the SDK, where `swift test` covers it, over
+  adding it to SwiftUI views.
+- Keep the SDK harmless to the app it runs in: debug builds only, nothing that changes the app's
+  behaviour, bounded memory, no work on the main thread that can be avoided.
+- Comments explain *why*, not what. Doc comments on public API. Every source file starts with the
+  project's file header (SwiftLint checks it).
+- Changes that affect users get a line in the README when they change how Lantern is used.
+
+## Style
+
+- Swift 6 with strict concurrency. The package uses explicit isolation; the apps use default
+  `MainActor` isolation (`SWIFT_DEFAULT_ACTOR_ISOLATION`).
+- Swift Testing (`@Test`, `#expect`) for new tests.
+- Lines up to 160 characters. `.swiftlint.yml` has the rest.
