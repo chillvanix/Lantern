@@ -193,6 +193,19 @@ final class FileStore {
         return current.received
     }
 
+    /// Whether the envelope answers what the window itself is waiting for: the folder it is
+    /// loading, or the file it is previewing. Such an answer reaches the window even when a
+    /// request (an agent's) asked the same question and took it.
+    func isAwaiting(_ envelope: Envelope) -> Bool {
+        guard envelope.plugin == .files, let message = try? envelope.deviceMessage(of: FilesChannel.self) else { return false }
+        return switch message {
+        case .listing(let listing): isLoading && listing.path == path
+        case .contents(let contents): preview == nil && contents.path == previewPath
+        case .failure(let failed, _): (isLoading && failed == path) || (preview == nil && failed == previewPath)
+        case .chunk: false
+        }
+    }
+
     func apply(_ message: FilesChannel.DeviceMessage) {
         switch message {
         case .listing(let listing):

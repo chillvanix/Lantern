@@ -88,7 +88,8 @@ struct PushView: View {
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button {
-                        session.sendPush(store.draft)
+                        let payload = store.draft
+                        Task { await session.sendPush(payload) }
                         panel = .sent
                     } label: {
                         Label("Send Push", systemImage: "paperplane.fill")

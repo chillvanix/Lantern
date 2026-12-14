@@ -3,6 +3,7 @@
 //  Copyright © 2026 Ivan Basai. Licensed under the MIT License.
 //
 
+import LanternHost
 import LanternKit
 import SwiftUI
 
@@ -269,7 +270,7 @@ struct MockEditorView: View {
             .formStyle(.grouped)
             Divider()
             HStack {
-                if !(100...599).contains(rule.statusCode) {
+                if !MockRule.validStatusCodes.contains(rule.statusCode) {
                     Label("Status must be 100–599.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.caption)
                 }
                 Spacer()
@@ -345,24 +346,15 @@ struct MockEditorView: View {
         headers[name: "Content-Type"]?.localizedCaseInsensitiveContains("json") ?? false
     }
 
-    private var canSave: Bool {
-        !rule.urlPattern.trimmingCharacters(in: .whitespaces).isEmpty && (100...599).contains(rule.statusCode) && rule.delay >= 0
-    }
+    private var canSave: Bool { rule.validationProblem == nil }
 
     private func save() {
         var saved = rule
-        saved.urlPattern = saved.urlPattern.trimmingCharacters(in: .whitespacesAndNewlines)
-        saved.name = saved.name.trimmingCharacters(in: .whitespaces)
         saved.headers = headers
         if !keepsBinaryBody {
             saved.body = Data(bodyText.utf8)
-            // A JSON-looking body with no type would reach the app as octet-stream.
-            if saved.headers[name: "Content-Type"] == nil, isJSON, !bodyText.isEmpty {
-                saved.headers.append(HTTPHeader(name: "Content-Type", value: "application/json"))
-            }
         }
-        saved.delay = min(max(saved.delay, 0), MockRule.maximumDelay)
-        onSave(saved)
+        onSave(saved.normalized())
         dismiss()
     }
 

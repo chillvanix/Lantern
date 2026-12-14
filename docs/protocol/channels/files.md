@@ -34,6 +34,8 @@ A root that doesn't exist on the device is not listed.
 - **`delete`** removes a file or a directory with its contents, then replies `listing` of the
   parent. A symbolic link is removed itself, not its target. A root can't be deleted.
 - **`failure`** answers any request that failed, with the requested path.
+- `contents`, `chunk` and `failure` carry the path the host asked for, as sent, even when it
+  reaches the file through a symbolic link, so the host can match a reply to its request.
 
 **`FileItem`** `{name, path, isDirectory, size, modified?, childCount?, isSymbolicLink?}`:
 `size` in bytes (64-bit), `childCount` for directories, `isSymbolicLink` only when `true` (a

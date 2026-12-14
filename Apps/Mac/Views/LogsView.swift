@@ -10,12 +10,12 @@ struct LogsView: View {
     enum Source: String, CaseIterable, Identifiable {
         case all = "All", app = "Lantern.log", system = "os_log", output = "print"
 
-        func matches(_ origin: LogEntry.Origin) -> Bool {
+        var origin: LogEntry.Origin? {
             switch self {
-            case .all: true
-            case .app: origin == .lantern
-            case .system: origin == .osLog
-            case .output: origin == .standardOutput
+            case .all: nil
+            case .app: .lantern
+            case .system: .osLog
+            case .output: .standardOutput
             }
         }
         var id: Self { self }
@@ -33,13 +33,8 @@ struct LogsView: View {
     private var store: LogStore { session.logs }
 
     private var rows: [LogEntry] {
-        store.entries.filter { entry in
-            levels.contains(entry.level)
-                && source.matches(entry.origin)
-                && (category == nil || entry.category == category)
-                && (query.isEmpty || entry.message.localizedCaseInsensitiveContains(query)
-                    || entry.category.localizedCaseInsensitiveContains(query))
-        }
+        let query = LogQuery(levels: levels, origin: source.origin, category: category, text: query)
+        return store.entries.filter(query.matches)
     }
 
     var body: some View {

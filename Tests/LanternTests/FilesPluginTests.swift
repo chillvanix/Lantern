@@ -149,6 +149,15 @@ struct FilesPluginSymlinkTests {
         guard case .failure = await plugin.handle(.list(path: "outside")) else { Issue.record("Listed /etc"); return }
         guard case .failure = await plugin.handle(.read(path: "outside/hosts")) else { Issue.record("Read /etc/hosts"); return }
     }
+
+    @Test func repliesThroughALinkCarryTheRequestedPath() async throws {
+        let plugin = FilesPlugin(root: root)
+        guard case .contents(let contents) = await plugin.handle(.read(path: "current/data.json")) else { Issue.record("No contents"); return }
+        #expect(contents.path == "current/data.json") // not Documents/v2/data.json: the host matches replies by path
+        #expect(contents.data == Data("keep me".utf8))
+        guard case .chunk(let chunk) = await plugin.handle(.readChunk(path: "current/data.json", offset: 0)) else { Issue.record("No chunk"); return }
+        #expect(chunk.path == "current/data.json")
+    }
 }
 
 @Suite("Files plugin — chunked download")
