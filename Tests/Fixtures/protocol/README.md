@@ -1,7 +1,7 @@
 # Lantern protocol fixtures
 
 Golden samples of every Lantern wire message, recorded from the Swift models. They are
-the contract for every implementation of the protocol: docs/protocol.md says what the
+the contract for every implementation of the protocol: docs/protocol/ says what the
 messages mean; these files say exactly what they look like.
 
 Generated files: don't edit by hand. To re-record after a deliberate change:

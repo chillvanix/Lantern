@@ -55,7 +55,7 @@ public struct Envelope: Sendable, Equatable {
     }
 }
 
-/// The JSON rules of every message body; docs/protocol.md spells them out for other languages.
+/// The JSON rules of every message body; docs/protocol/encoding.md spells them out for other languages.
 public enum WireCoding {
     // JSONEncoder/Decoder are thread-safe for encode/decode calls once configured.
     public static let encoder = makeEncoder()
