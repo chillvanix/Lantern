@@ -271,12 +271,17 @@ Android's `getInt` throws on a `Long`, and DataStore's `floatPreferencesKey("x")
 `doublePreferencesKey("x")` are different keys. So the Android types keep their own kinds
 instead of being folded into `integer`, `double` and `array`. Apple platforms never send them;
 a host MUST NOT offer them for an Apple app, and offers only what the app's platform can store
-(`PlistValue.Kind.creatable(on:)`):
+(`PlistValue.Kind.creatable(on:suite:)`):
 
 | Platform | Kinds a host offers for a new value |
 |---|---|
 | Apple | `string`, `integer`, `double`, `bool`, `date` (containers and data are edited as JSON / base64) |
-| Android | `string`, `integer`, `long`, `float`, `double`, `bool`, `stringSet` |
+| Android, `SharedPreferences` file | `string`, `integer`, `long`, `float`, `bool`, `stringSet` |
+| Android, DataStore file (`datastore/<name>`) | `string`, `integer`, `long`, `float`, `double`, `bool`, `stringSet` |
+
+A host also checks what it can before sending: an Android `integer` outside the 32-bit range is
+rejected in the editor (the user is pointed to `long`), so the SDK's `failure` for it is a
+safety net, not the normal path.
 
 ## 6. Handshake and versions
 

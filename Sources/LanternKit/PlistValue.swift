@@ -51,13 +51,21 @@ public indirect enum PlistValue: Hashable, Sendable {
             }
         }
 
-        /// The kinds a host offers for a new value, in menu order. An Android app's
-        /// preferences can't store dates, and an Apple app's defaults have no `Long`,
-        /// `Float` or string set; offering those would only produce a failed write.
-        public static func creatable(on platform: Platform?) -> [Kind] {
-            platform == .android
+        /// The kinds a host offers for a new value in `suite`, in menu order. An Android
+        /// app's preferences can't store dates, a `SharedPreferences` file can't store a
+        /// `Double` (only DataStore can), and an Apple app's defaults have no `Long`, `Float`
+        /// or string set; offering those would only produce a failed write.
+        public static func creatable(on platform: Platform?, suite: String?) -> [Kind] {
+            guard platform == .android else { return [.string, .integer, .double, .bool, .date] }
+            return isDataStore(suite)
                 ? [.string, .integer, .long, .float, .double, .bool, .stringSet]
-                : [.string, .integer, .double, .bool, .date]
+                : [.string, .integer, .long, .float, .bool, .stringSet]
+        }
+
+        /// Android's DataStore files appear as suites named `datastore/<name>`
+        /// (docs/protocol.md, Android preferences); every other suite is `SharedPreferences`.
+        private static func isDataStore(_ suite: String?) -> Bool {
+            suite?.hasPrefix("datastore/") ?? false
         }
     }
 
@@ -200,15 +208,33 @@ extension PlistValue {
         }
     }
 
-    /// Parses user input typed into an editor for a value of the given kind.
-    public static func parse(_ text: String, as kind: Kind) -> PlistValue? {
+    /// What an editor says when `parse` rejects the input.
+    public static func invalidInputMessage(for kind: Kind, on platform: Platform?) -> String {
+        if kind == .integer, platform == .android {
+            return "Not a valid Android Int (−2,147,483,648…2,147,483,647); use Long for larger numbers"
+        }
+        return "Not a valid \(kind.title.lowercased())"
+    }
+
+    /// Whether the one-string-per-line editor can show this set without losing anything:
+    /// an empty string or one with a line break in it has no line of its own.
+    public static func isEditableAsLines(_ strings: [String]) -> Bool {
+        strings.allSatisfy { !$0.isEmpty && !$0.contains(where: \.isNewline) }
+    }
+
+    /// Parses user input typed into an editor for a value of the given kind, for an app on
+    /// `platform`. On Android `integer` is Java's 32-bit `Int`, so a larger number is
+    /// rejected here, where the user can still fix it, instead of coming back as a failure.
+    public static func parse(_ text: String, as kind: Kind, on platform: Platform? = nil) -> PlistValue? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let decimal = trimmed.replacingOccurrences(of: ",", with: ".")
         switch kind {
         case .string:
             return .string(text)
         case .integer:
-            return Int(trimmed).map(PlistValue.integer)
+            guard let value = Int(trimmed) else { return nil }
+            if platform == .android, Int32(exactly: value) == nil { return nil }
+            return .integer(value)
         case .long:
             return Int64(trimmed).map(PlistValue.long)
         case .double:
