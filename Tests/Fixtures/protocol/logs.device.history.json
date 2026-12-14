@@ -28,25 +28,6 @@
         "message" : "Loaded 12 drinks\n  first: Flat White\n  last: Mocha",
         "origin" : "standardOutput",
         "subsystem" : ""
-      },
-      {
-        "category" : "OkHttp",
-        "date" : 1796377260040,
-        "id" : "B0000000-0000-4000-8000-000000000004",
-        "level" : 3,
-        "message" : "Slow response: 2,431 ms",
-        "origin" : "logcat",
-        "subsystem" : "coffee.brew.android"
-      },
-      {
-        "category" : "CheckoutViewModel",
-        "date" : 1796377260050,
-        "id" : "B0000000-0000-4000-8000-000000000005",
-        "level" : 4,
-        "location" : "CheckoutViewModel.kt:112",
-        "message" : "Payment failed\njava.io.IOException: timeout\n\tat okhttp3.RealCall.execute(RealCall.kt:154)",
-        "origin" : "timber",
-        "subsystem" : "coffee.brew.android"
       }
     ]
   }

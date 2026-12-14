@@ -220,7 +220,7 @@ The repository is a Swift package plus two apps:
 | `Apps/Demo` | *Brew*, a small iOS app that exercises every inspector. |
 
 The wire protocol is specified for any language in [docs/protocol.md](docs/protocol.md):
-framing, handshake, every message's exact JSON, limits, and discovery on iOS and Android.
+framing, handshake, every message's exact JSON, limits, and discovery.
 [Tests/Fixtures/protocol](Tests/Fixtures/protocol) holds a golden sample of every message,
 recorded from the Swift models and checked both ways by `swift test`; other implementations
 are tested against the same files.
@@ -287,7 +287,7 @@ Run `LanternDemo` in a Simulator and `LanternMac` on your Mac. Pass `-demo` to t
 - Keychain inspector
 - SQLite / SwiftData table browser
 - Breakpoints and response rewrites (edit a real response on its way to the app)
-- Android SDK in Kotlin (same protocol, already specified: an abstract local socket reached with `adb forward` instead of usbmuxd)
+- Kotlin Multiplatform client for Android apps (same protocol, `adb reverse` instead of usbmuxd)
 - Signed, notarised Mac app releases
 
 ## License

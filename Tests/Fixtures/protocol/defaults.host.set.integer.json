@@ -3,7 +3,7 @@
     "key" : "launchCount",
     "value" : {
       "type" : "integer",
-      "value" : -2147483648
+      "value" : -9223372036854775808
     }
   }
 }

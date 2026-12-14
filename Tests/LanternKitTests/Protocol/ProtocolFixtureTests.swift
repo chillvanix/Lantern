@@ -8,7 +8,7 @@ import LanternKit
 import Testing
 
 /// The Swift models against the golden fixtures in Tests/Fixtures/protocol: the contract
-/// every implementation of the protocol (the Kotlin SDK, the Windows host) is held to.
+/// every implementation of the protocol is held to.
 /// See ``FixtureStore`` for how to re-record them.
 @Suite("Protocol fixtures")
 struct ProtocolFixtureTests {
@@ -52,15 +52,15 @@ struct ProtocolFixtureTests {
         "app.host": ["hello"],
         "app.device": ["hello", "incompatible"],
         "defaults.host": ["fetch", "set", "remove"],
-        "defaults.device": ["snapshot", "failure"],
+        "defaults.device": ["snapshot"],
         "network.host": ["clear", "setMocks"],
         "network.device": ["history", "update", "cleared"],
         "logs.host": ["clear"],
         "logs.device": ["history", "append", "cleared"],
         "files.host": ["list", "read", "readChunk", "delete"],
         "files.device": ["listing", "contents", "chunk", "failure"],
-        "push.host": ["refresh", "clearDelivered", "deliver"],
-        "push.device": ["status", "delivery"],
+        "push.host": ["refresh", "clearDelivered"],
+        "push.device": ["status"],
     ]
 
     @Test func everyMessageCaseHasASample() {

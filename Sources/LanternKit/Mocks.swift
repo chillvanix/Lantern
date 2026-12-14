@@ -89,3 +89,9 @@ public extension [MockRule] {
         first { $0.matches(method: method, url: url) }
     }
 }
+
+/// Things an app can do beyond the plugins it lists, for hosts to check before offering them.
+public enum AppCapability {
+    /// Understands `NetworkChannel.HostMessage.setMocks`.
+    public static let responseMocks = "network.mocks"
+}

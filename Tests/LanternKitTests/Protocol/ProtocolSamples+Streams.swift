@@ -105,15 +105,6 @@ extension ProtocolSamples {
                 id: id("B0000000-0000-4000-8000-000000000003"), date: date(30), level: .notice, subsystem: "", category: "",
                 message: "Loaded 12 drinks\n  first: Flat White\n  last: Mocha", origin: .standardOutput
             ),
-            LogEntry(
-                id: id("B0000000-0000-4000-8000-000000000004"), date: date(40), level: .warning, subsystem: "coffee.brew.android",
-                category: "OkHttp", message: "Slow response: 2,431 ms", origin: .logcat
-            ),
-            LogEntry(
-                id: id("B0000000-0000-4000-8000-000000000005"), date: date(50), level: .error, subsystem: "coffee.brew.android",
-                category: "CheckoutViewModel", message: "Payment failed\njava.io.IOException: timeout\n\tat okhttp3.RealCall.execute(RealCall.kt:154)",
-                origin: .timber, location: "CheckoutViewModel.kt:112"
-            ),
         ])),
         .device(LogsChannel.self, .append([
             LogEntry(
@@ -129,7 +120,6 @@ extension ProtocolSamples {
     static let files: [ProtocolSample] = [
         .host(FilesChannel.self, .list(path: ""), variant: "root"),
         .host(FilesChannel.self, .list(path: "@group.coffee.brew/Library"), variant: "appGroup"),
-        .host(FilesChannel.self, .list(path: "@external/files/exports"), variant: "androidExternal"),
         .host(FilesChannel.self, .read(path: "Documents/Нотатки ü.txt")),
         .host(FilesChannel.self, .readChunk(path: "Library/Caches/intro.mp4", offset: 4_194_304)),
         .host(FilesChannel.self, .delete(path: "tmp/upload-3F25.part")),
@@ -140,16 +130,7 @@ extension ProtocolSamples {
                      isSymbolicLink: true),
             FileItem(name: "@group.coffee.brew", path: "@group.coffee.brew", isDirectory: true, size: 0, modified: date(-30_000), childCount: 2),
             FileItem(name: "receipt 🧾.pdf", path: "receipt 🧾.pdf", isDirectory: false, size: 5_368_709_120, modified: date(-1), childCount: nil),
-        ])), variant: "ios"),
-        .device(FilesChannel.self, .listing(DirectoryListing(path: "", items: [
-            FileItem(name: "cache", path: "cache", isDirectory: true, size: 0, modified: date(-1_000), childCount: 7),
-            FileItem(name: "databases", path: "databases", isDirectory: true, size: 0, modified: date(-2_000), childCount: 2),
-            FileItem(name: "files", path: "files", isDirectory: true, size: 0, modified: date(-3_000), childCount: 1),
-            FileItem(name: "shared_prefs", path: "shared_prefs", isDirectory: true, size: 0, modified: date(-4_000), childCount: 2),
-            FileItem(name: "@device-protected", path: "@device-protected", isDirectory: true, size: 0, modified: date(-5_000), childCount: 0),
-            FileItem(name: "@external", path: "@external", isDirectory: true, size: 0, modified: date(-6_000), childCount: 2),
-            FileItem(name: "@media", path: "@media", isDirectory: true, size: 0, modified: nil, childCount: 0),
-        ])), variant: "android"),
+        ]))),
         .device(FilesChannel.self, .contents(FileContents(
             path: "Documents/Нотатки ü.txt", data: Data((unicode + "\n").utf8), totalSize: 9_437_184
         ))),
@@ -162,7 +143,6 @@ extension ProtocolSamples {
     static let push: [ProtocolSample] = [
         .host(PushChannel.self, .refresh),
         .host(PushChannel.self, .clearDelivered),
-        .host(PushChannel.self, .deliver(PushDelivery(id: id("C0000000-0000-4000-8000-000000000001"), payloadJSON: fcmPayload))),
         .device(PushChannel.self, .status(PushStatus(
             authorization: .authorized, alertsEnabled: true, badgesEnabled: true, soundsEnabled: false,
             isRegisteredForRemoteNotifications: true,
@@ -180,40 +160,8 @@ extension ProtocolSamples {
             ]
         )), variant: "ios"),
         .device(PushChannel.self, .status(PushStatus(
-            authorization: .authorized, alertsEnabled: true, badgesEnabled: true, soundsEnabled: true,
-            isRegisteredForRemoteNotifications: true,
-            delivered: [
-                DeliveredNotification(
-                    id: "orders:51", date: date(-3_000), title: "Your order is ready", subtitle: "Brew · Podil",
-                    body: "Flat White ×2 is waiting at the counter.", categoryIdentifier: "status", threadIdentifier: "orders",
-                    userInfoJSON: #"{"orderId":"ord_51k2m"}"#, isRemote: true, channelID: "orders"
-                ),
-            ],
-            notificationPermission: .granted
-        )), variant: "android"),
-        .device(PushChannel.self, .status(PushStatus(
             authorization: .notDetermined, alertsEnabled: false, badgesEnabled: false, soundsEnabled: false,
-            isRegisteredForRemoteNotifications: false, delivered: [], notificationPermission: .notGranted
-        )), variant: "androidNotGranted"),
-        .device(PushChannel.self, .delivery(PushDeliveryResult(
-            id: id("C0000000-0000-4000-8000-000000000001"),
-            outcome: .messagingService(className: "coffee.brew.push.BrewMessagingService")
-        )), variant: "messagingService"),
-        .device(PushChannel.self, .delivery(PushDeliveryResult(
-            id: id("C0000000-0000-4000-8000-000000000002"), outcome: .localNotification(notificationID: "lantern:1")
-        )), variant: "localNotification"),
-        .device(PushChannel.self, .delivery(PushDeliveryResult(
-            id: id("C0000000-0000-4000-8000-000000000003"),
-            outcome: .failed(reason: "POST_NOTIFICATIONS isn't granted, so the notification can't be shown.")
-        )), variant: "failed"),
+            isRegisteredForRemoteNotifications: false, delivered: []
+        )), variant: "notDetermined"),
     ]
-
-    /// An FCM HTTP v1 `message` without a target, as the host's editor holds it.
-    static let fcmPayload = """
-        {
-          "notification": { "title": "Your order is ready", "body": "Flat White ×2 — до стійки ☕️" },
-          "data": { "orderId": "ord_51k2m", "deeplink": "brew://orders/ord_51k2m" },
-          "android": { "priority": "high", "notification": { "channel_id": "orders" } }
-        }
-        """
 }

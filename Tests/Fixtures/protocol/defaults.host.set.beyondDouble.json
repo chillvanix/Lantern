@@ -2,7 +2,7 @@
   "set" : {
     "key" : "installTime",
     "value" : {
-      "type" : "long",
+      "type" : "integer",
       "value" : 9007199254740993
     }
   }

@@ -13,7 +13,7 @@ then review the diff — every changed line is a change other implementations mu
 ## Layout
 
 - `<plugin>.<host|device>.<case>[.<variant>].json` — one message body. `host` messages
-  go from the Mac or Windows app to the inspected app, `device` messages the other way.
+  go from the Mac app to the inspected app, `device` messages the other way.
   `<case>` is the message's single top-level key. Sorted keys and indentation are only
   for reading; on the wire key order and whitespace are free.
 - `frames/<name>.bin` — the same message as a complete frame: 4-byte big-endian length,

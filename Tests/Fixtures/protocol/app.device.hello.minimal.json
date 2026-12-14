@@ -12,9 +12,9 @@
       "plugins" : [
 
       ],
-      "protocolVersion" : 3,
+      "protocolVersion" : 2,
       "sandboxPath" : "/Users/ivan/Library/Application Support/dev.lantern.minimal",
-      "sdkVersion" : "0.5.0",
+      "sdkVersion" : "0.4.1",
       "sessionID" : "00000000-0000-4000-8000-000000000001",
       "systemName" : "macOS",
       "systemVersion" : "26.1.0"

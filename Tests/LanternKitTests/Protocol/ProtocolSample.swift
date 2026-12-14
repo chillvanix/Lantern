@@ -14,7 +14,7 @@ import Testing
 /// the wrong case, and the coverage test can read the cases straight from the names.
 struct ProtocolSample: Sendable, CustomTestStringConvertible {
     enum Direction: String, Sendable {
-        /// Sent by the host (Mac or Windows app) to an app.
+        /// Sent by the host (the Mac app) to an app.
         case host
         /// Sent by an app to a host.
         case device

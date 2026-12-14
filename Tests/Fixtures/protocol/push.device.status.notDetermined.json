@@ -8,7 +8,6 @@
 
       ],
       "isRegisteredForRemoteNotifications" : false,
-      "notificationPermission" : "notGranted",
       "soundsEnabled" : false
     }
   }

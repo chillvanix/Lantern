@@ -1,17 +1,16 @@
 # The Lantern wire protocol
 
-**Version 3** · the contract between an inspected app and the host that inspects it
+**Version 2** · the contract between an inspected app and the host that inspects it
 
-Lantern has two sides. The **app** (the *device* side) runs an SDK — the Swift package, the
-SDK-free Simulator library, or the Android SDK — and answers questions about itself. The
-**host** — the Mac app, or the Windows app — finds apps, connects to them and shows what they
-say. This document specifies everything that travels between the two, precisely enough to
+Lantern has two sides. The **app** (the *device* side) runs an SDK — the Swift package or the
+SDK-free Simulator library — and answers questions about itself. The **host** — the Mac app —
+finds apps, connects to them and shows what they say. This document specifies everything that travels between the two, precisely enough to
 write either side in any language without reading the Swift sources.
 
 The normative companion to this document is the set of **golden fixtures** in
 [`Tests/Fixtures/protocol`](../Tests/Fixtures/protocol): one JSON file per message variant,
 framed binary samples, and frames that must be rejected. Where this document and a fixture
-disagree, the fixture is right and this document has a bug. See [Conformance](#13-conformance).
+disagree, the fixture is right and this document has a bug. See [Conformance](#11-conformance).
 
 The key words MUST, SHOULD and MAY are used as in RFC 2119.
 
@@ -26,20 +25,18 @@ The key words MUST, SHOULD and MAY are used as in RFC 2119.
 7. [Channels](#7-channels) — [app](#71-app) · [defaults](#72-defaults) · [network](#73-network) · [logs](#74-logs) · [files](#75-files) · [push](#76-push)
 8. [Capabilities](#8-capabilities)
 9. [Limits](#9-limits)
-10. [Android](#10-android)
-11. [Hosts on Windows](#11-hosts-on-windows)
-12. [Security](#12-security)
-13. [Conformance](#13-conformance)
-14. [History](#14-history)
+10. [Security](#10-security)
+11. [Conformance](#11-conformance)
+12. [History](#12-history)
 
 ---
 
 ## 1. Overview
 
 ```
-  host (Mac / Windows app)                           app (SDK inside it)
-  ─────────────────────────                          ───────────────────
-  finds the app (§2) ──────── TCP / tunnel ────────▶ listens on loopback or a local socket
+  host (Mac app)                                     app (SDK inside it)
+  ──────────────                                     ───────────────────
+  finds the app (§2) ──────── TCP / tunnel ────────▶ listens on loopback
   hello(hostName, protocolVersion)  ───────────────▶
                                     ◀─────────────── hello(AppInfo)
                                     ◀─────────────── initial state of every plugin
@@ -82,8 +79,7 @@ again every 2 seconds, again on the first free port.
 ### 2.2 iOS devices over USB: usbmuxd
 
 A cabled iPhone's loopback interface is reachable through **usbmuxd**, the daemon Xcode and
-Finder use. The host talks to it over `/var/run/usbmuxd` (a Unix socket) on macOS, or
-`127.0.0.1:27015` on Windows (§11).
+Finder use. The host talks to it over `/var/run/usbmuxd`, a Unix socket.
 
 usbmuxd messages have a 16-byte little-endian header followed by an XML property list:
 
@@ -106,52 +102,7 @@ Every request dictionary carries `MessageType`, `ClientVersionString` and `ProgN
 
 The host probes the same 47210–47229 range on each USB device with `Connect` requests.
 
-### 2.3 Android devices and emulators: adb and an abstract socket
-
-An Android app listens on a **Unix domain socket in the abstract namespace** named
-
-```
-lantern_<package>_<pid>
-```
-
-for example `lantern_coffee.brew.android_12345`. `<package>` is the app's `applicationId`;
-`<pid>` is the listening process's id, so an app's extra processes (`:remote`) and a relaunched
-app each have their own name. Should the name exceed the 107 bytes an abstract socket name can
-hold, the SDK shortens `<package>` from the start; hosts identify the app from its hello, never
-from the socket name.
-
-The host finds and reaches it with adb, the same way for physical devices and emulators:
-
-1. `adb devices` — the attached devices, by serial.
-2. `adb -s <serial> shell cat /proc/net/unix` — every Unix socket on the device. A Lantern app
-   is a line whose path is `@lantern_<package>_<pid>`, with flags `00010000` (accepting
-   connections) and state `01`. The `@` is how the kernel prints the abstract namespace.
-   Parse `<pid>` as the digits after the last `_`: package names may contain `_`.
-3. `adb -s <serial> forward tcp:0 localabstract:lantern_<package>_<pid>` — prints the local TCP
-   port adb chose. The host connects to `127.0.0.1:<port>` and speaks the protocol.
-4. When the socket disappears from `/proc/net/unix`, or the connection closes for good, the
-   host removes its forward with `adb forward --remove tcp:<port>`. A forward outlives the app:
-   connecting to a stale one succeeds and is closed at once by adb.
-
-The host repeats steps 1–2 about every 1.5 seconds, like the loopback scan.
-
-**Why an abstract socket, and not a TCP port like on iOS.** Considered: the app listening on
-TCP `127.0.0.1:47210…` and the host forwarding with `adb forward tcp:X tcp:47210` for every
-port. Chosen instead, as Chrome DevTools (`webview_devtools_remote_<pid>`) and Stetho do:
-
-- *Discovery without probing.* One `cat /proc/net/unix` lists every Lantern app on the device
-  with its package and pid. Probing 20 ports per device would need 20 forwards and 20 connects
-  per scan.
-- *No collisions.* A name is unique per process; no first-free-port race between apps.
-- *Knowing who connects.* A Unix socket tells the app the connecting process's uid
-  (`SO_PEERCRED`), so the SDK can refuse every other app on the device (§12). Loopback TCP
-  can't tell one local app from another.
-- *No `INTERNET` permission* is needed, so the SDK can't change the app's permission set.
-
-Wi-Fi and mDNS discovery were rejected: they need network permissions, pairing, and expose
-the app to the network.
-
-### 2.4 Which host speaks to which app
+### 2.3 Which host speaks to which app
 
 A host may find the same app process twice (for example through two probes racing). The app's
 `AppInfo.sessionID` (§7.1) is unique per process; a host keeps the first connection for a
@@ -206,7 +157,7 @@ is an object holding the case's associated values:
 | Swift case | JSON |
 |---|---|
 | no associated values: `case clear` | `{"clear":{}}` |
-| labelled values: `case hello(hostName: String, protocolVersion: Int)` | `{"hello":{"hostName":"Ivan’s MacBook Pro","protocolVersion":3}}` |
+| labelled values: `case hello(hostName: String, protocolVersion: Int)` | `{"hello":{"hostName":"Ivan’s MacBook Pro","protocolVersion":2}}` |
 | one unlabelled value: `case snapshot(DefaultsSnapshot)` | `{"snapshot":{"_0":{…}}}` |
 | optional value that is `nil`: `case fetch(suite: String?)` | `{"fetch":{}}` |
 
@@ -229,59 +180,39 @@ more than one top-level key.
 | `String` | string | Any Unicode, including `\u0000`. |
 | `Bool` | `true` / `false` | Never `0`/`1`. |
 | `Int`, `Int64` | number, no fraction | 64-bit signed. Decoders MUST NOT read integers through a binary double: `9007199254740993` must survive. |
-| `Double`, `Float` | number | Shortest round-trip form (`0.1`, not `0.1000000015`). Integral values MAY be written as `3` or `3.0`. |
-| non-finite `Double`/`Float` | `"NaN"`, `"+Infinity"`, `"-Infinity"` | These three strings, only where a decimal is expected. |
+| `Double` | number | Shortest round-trip form (`0.1`, not `0.1000000015`). Integral values MAY be written as `3` or `3.0`. |
+| non-finite `Double` | `"NaN"`, `"+Infinity"`, `"-Infinity"` | These three strings, only where a decimal is expected. |
 | `Date` | number | **Milliseconds since 1970-01-01T00:00:00Z.** Senders SHOULD write whole milliseconds; decoders MUST accept a fraction. |
 | `TimeInterval` (durations, delays) | number | Seconds, fraction allowed. |
 | `Data` | string | Standard base64 (RFC 4648 §4) with `=` padding, no line breaks. |
 | `UUID` | string | Canonical `8-4-4-4-12` hex. Senders write **uppercase**; decoders MUST accept either case. |
 | String enums (`HTTPTransaction.State`, `LogEntry.Origin`, …) | string | The case name, e.g. `"osLog"`. |
 | `LogLevel` | number | `0` debug, `1` info, `2` notice, `3` warning, `4` error, `5` fault. |
-| `PluginID`, `Platform` | string | Open-ended: unknown values are valid and must be tolerated. |
+| `PluginID` | string | Open-ended: unknown values are valid and must be tolerated. |
 
 ## 5. Typed values (`PlistValue`)
 
-User defaults and preferences are typed values that keep `Bool`, `Int` and `Double` apart (which
+User defaults are typed values that keep `Bool`, `Int` and `Double` apart (which
 `NSNumber` and many JSON libraries blur). A value is an object with exactly two keys:
 
 ```json
 {"type": "<kind>", "value": <value>}
 ```
 
-| `type` | `value` | Produced by |
-|---|---|---|
-| `string` | string | all |
-| `integer` | integer | Apple (64-bit `Int`), Android (32-bit `Int`) |
-| `double` | decimal or non-finite string | Apple, Android DataStore |
-| `bool` | `true`/`false` | all |
-| `date` | ms since 1970 | Apple only |
-| `data` | base64 string | Apple, Android DataStore (`ByteArray`) |
-| `array` | array of typed values | Apple only |
-| `dictionary` | object: key → typed value | Apple only |
-| `long` | integer | Android only (`Long`) |
-| `float` | decimal or non-finite string | Android only (`Float`) |
-| `stringSet` | array of strings, sorted, no duplicates | Android only (`Set<String>`) |
+| `type` | `value` |
+|---|---|
+| `string` | string |
+| `integer` | integer (64-bit) |
+| `double` | decimal or non-finite string |
+| `bool` | `true`/`false` |
+| `date` | ms since 1970 |
+| `data` | base64 string |
+| `array` | array of typed values |
+| `dictionary` | object: key → typed value |
 
 Containers nest: `{"type":"array","value":[{"type":"integer","value":2},{"type":"bool","value":false}]}`.
 See `defaults.host.set.*.json` for one fixture per kind, and `defaults.device.snapshot.ios.json`
 for nesting, `±Infinity`, `NaN`, `Int.max` and `5e-324`.
-
-**Why `long`, `float` and `stringSet` exist.** A preference must go back with the type it had:
-Android's `getInt` throws on a `Long`, and DataStore's `floatPreferencesKey("x")` and
-`doublePreferencesKey("x")` are different keys. So the Android types keep their own kinds
-instead of being folded into `integer`, `double` and `array`. Apple platforms never send them;
-a host MUST NOT offer them for an Apple app, and offers only what the app's platform can store
-(`PlistValue.Kind.creatable(on:suite:)`):
-
-| Platform | Kinds a host offers for a new value |
-|---|---|
-| Apple | `string`, `integer`, `double`, `bool`, `date` (containers and data are edited as JSON / base64) |
-| Android, `SharedPreferences` file | `string`, `integer`, `long`, `float`, `bool`, `stringSet` |
-| Android, DataStore file (`datastore/<name>`) | `string`, `integer`, `long`, `float`, `double`, `bool`, `stringSet` |
-
-A host also checks what it can before sending: an Android `integer` outside the 32-bit range is
-rejected in the editor (the user is pointed to `long`), so the SDK's `failure` for it is a
-safety net, not the normal path.
 
 ## 6. Handshake and versions
 
@@ -293,8 +224,7 @@ app  → host  app: incompatible(Incompatibility)  versions differ — then the 
 ```
 
 1. **The host speaks first.** As soon as the connection is up (for usbmuxd, after `Connect`
-   succeeded; for adb, after the TCP connect to the forward), the host sends
-   `app.hello(hostName, protocolVersion)`.
+   succeeded), the host sends `app.hello(hostName, protocolVersion)`.
 2. **The app stays silent until then.** Before a valid hello it sends nothing and ignores every
    other frame. A connection without a hello within **3 seconds** is closed. Port probes and
    stray local processes therefore never see a byte.
@@ -302,8 +232,8 @@ app  → host  app: incompatible(Incompatibility)  versions differ — then the 
    - equal → the app replies `app.hello(AppInfo)`, then every enabled plugin sends its initial
      state (§7). The order between plugins is unspecified; within one plugin it is as listed.
    - different → the app replies `app.incompatible(Incompatibility)` and closes. The host shows
-     `Incompatibility` (which side to update) and doesn't reconnect to that port or socket while
-     the app keeps listening there.
+     `Incompatibility` (which side to update) and doesn't reconnect to that port while the
+     app keeps listening there.
 4. **The host checks too.** If an app replies `hello` with a different `protocolVersion` (an SDK
    that predates the check), the host treats it as incompatible and closes.
 5. The host closes a connection that sends no hello within **5 seconds**. Up to 64 frames that
@@ -317,8 +247,7 @@ app  → host  app: incompatible(Incompatibility)  versions differ — then the 
 versions discover they disagree, so their shape is frozen: fields may be added as optional,
 never removed, renamed or retyped. In particular `AppInfo.protocolVersion`, `appName`,
 `bundleID` and `sdkVersion` and every field of `Incompatibility` stay as they are. That's why
-fields added to `AppInfo` (`platform` in version 3) are optional on the wire even when every
-current app sends them.
+fields added to `AppInfo` are optional on the wire even when every current app sends them.
 
 **When the version changes.** Any change an older peer can't decode — a new enum case, a new
 required field, a changed type — bumps `LanternService.protocolVersion`. A new optional field
@@ -335,9 +264,9 @@ app sends when a host connects. The fixture for a message is
 
 | Direction | Message | JSON |
 |---|---|---|
-| host | `hello(hostName, protocolVersion)` | `{"hello":{"hostName":"Ivan’s MacBook Pro","protocolVersion":3}}` |
+| host | `hello(hostName, protocolVersion)` | `{"hello":{"hostName":"Ivan’s MacBook Pro","protocolVersion":2}}` |
 | device | `hello(AppInfo)` | `{"hello":{"_0":{…AppInfo…}}}` |
-| device | `incompatible(Incompatibility)` | `{"incompatible":{"_0":{"appName":"Brew","appProtocolVersion":2,"bundleID":"coffee.brew.ios","hostProtocolVersion":3,"sdkVersion":"0.4.1"}}}` |
+| device | `incompatible(Incompatibility)` | `{"incompatible":{"_0":{"appName":"Brew","appProtocolVersion":1,"bundleID":"coffee.brew.ios","hostProtocolVersion":2,"sdkVersion":"0.3.0"}}}` |
 
 **`AppInfo`** — who the app is. Sent in `hello`; a host MAY receive it again on the same
 connection (it replaces the previous one when `sessionID` matches).
@@ -346,59 +275,44 @@ connection (it replaces the previous one when `sessionID` matches).
 |---|---|---|---|
 | `sessionID` | UUID | required | Unique per app process; stable across reconnects. |
 | `appName` | string | required | Display name. |
-| `bundleID` | string | required | Bundle identifier; Android: `applicationId`. |
-| `appVersion` | string | required | `CFBundleShortVersionString`; Android: `versionName`. `"—"` if unknown. |
-| `buildNumber` | string | required | `CFBundleVersion`; Android: `versionCode`. |
+| `bundleID` | string | required | Bundle identifier. |
+| `appVersion` | string | required | `CFBundleShortVersionString`. `"—"` if unknown. |
+| `buildNumber` | string | required | `CFBundleVersion`. |
 | `deviceName` | string | required | The device's user-visible name. |
-| `deviceModel` | string | required | Machine identifier (`iPhone18,1`); Android: `Build.MODEL`. |
-| `systemName` | string | required | `iOS`, `macOS`, `Android`, … |
-| `systemVersion` | string | required | For display. Android: `"<release> (API <level>)"`, e.g. `"16 (API 36)"`. |
-| `isSimulator` | bool | required | iOS Simulator or Android emulator. |
+| `deviceModel` | string | required | Machine identifier (`iPhone18,1`). |
+| `systemName` | string | required | `iOS`, `macOS`, … |
+| `systemVersion` | string | required | For display, e.g. `"26.1"`. |
+| `isSimulator` | bool | required | Running in the iOS Simulator. |
 | `launchDate` | date | required | When the process started. |
 | `sandboxPath` | string | required | Absolute path of the files root `""` (§7.5) on the device. |
 | `sdkVersion` | string | required | The SDK's semantic version. |
-| `protocolVersion` | int | required | `3`. |
+| `protocolVersion` | int | required | `2`. |
 | `plugins` | [string] | required | Enabled plugins. A host hides tools for plugins not listed. |
 | `icon` | data | optional | PNG of the app icon. |
 | `simulatorUDID` | string | optional | The iOS Simulator's UDID, for `simctl`. |
-| `locale` | string | optional | `Locale.current.identifier` / `Locale.getDefault().toString()`, e.g. `uk_UA`. |
+| `locale` | string | optional | `Locale.current.identifier`, e.g. `uk_UA`. |
 | `timeZone` | string | optional | IANA identifier, e.g. `Europe/Kyiv`. |
 | `isInjected` | bool | optional | `true` for the SDK-free Simulator library. |
 | `capabilities` | [string] | optional | See §8. |
-| `platform` | string | optional\* | `ios`, `macos`, `tvos`, `visionos`, `android`. Open-ended. |
-
-\* Every version 3 app sends `platform`; it is optional only so that an older app's hello stays
-readable (§6). A host treats a missing platform as an Apple platform. Mac Catalyst apps report
-`macos`; iPad apps running on a Mac report `ios`.
-
-Fixtures: `app.device.hello.ios`, `.android`, and `.minimal` (required fields only).
+Fixtures: `app.device.hello.ios` and `.minimal` (required fields only).
 
 ### 7.2 defaults
 
-User defaults (Apple) and preferences (Android). A **suite** is one store:
-
-| `suite` | Apple | Android |
-|---|---|---|
-| absent (`nil`) | `UserDefaults.standard` | the default `SharedPreferences` file, `<package>_preferences` |
-| `"<name>"` | `UserDefaults(suiteName:)` — App Group suites among them | `shared_prefs/<name>.xml` |
-| `"datastore/<name>"` | — | the Jetpack DataStore file `files/datastore/<name>.preferences_pb` |
-
-Android forbids `/` in a `SharedPreferences` name, so `datastore/` can't clash with one.
+User defaults. A **suite** is one store: absent (`nil`) means `UserDefaults.standard`, and
+`"<name>"` means `UserDefaults(suiteName:)`, App Group suites among them.
 
 | Direction | Message | JSON |
 |---|---|---|
-| host | `fetch(suite?)` | `{"fetch":{}}` · `{"fetch":{"suite":"datastore/settings"}}` |
-| host | `set(key, value, suite?)` | `{"set":{"key":"volume","value":{"type":"float","value":0.1}}}` |
-| host | `remove(key, suite?)` | `{"remove":{"key":"theme","suite":"datastore/settings"}}` |
+| host | `fetch(suite?)` | `{"fetch":{}}` · `{"fetch":{"suite":"group.coffee.brew"}}` |
+| host | `set(key, value, suite?)` | `{"set":{"key":"discount","value":{"type":"double","value":0.15}}}` |
+| host | `remove(key, suite?)` | `{"remove":{"key":"theme","suite":"group.coffee.brew"}}` |
 | device | `snapshot(DefaultsSnapshot)` | `{"snapshot":{"_0":{"suite":"…","entries":[{"key":"…","value":{…}}],"availableSuites":["…"]}}}` |
-| device | `failure(key, suite?, message)` | `{"failure":{"key":"launchCount","message":"…"}}` |
 
 - **On connect:** `snapshot` of the standard suite.
 - **`fetch`** answers the requesting host with a snapshot of that suite, and from then on the app
   *watches* the suite: every change to it sends a fresh snapshot to every host.
 - **`set` / `remove`** change one key. The resulting snapshot is the confirmation; there is no
-  other reply. If the app can't make the change it replies `failure` to that host (Apple's
-  `UserDefaults` never fails; see §10.2 for Android).
+  other reply (`UserDefaults` writes don't fail).
 - **`snapshot`** is the whole suite, not a diff. `entries` are the app's own keys only (no
   global or registration domain), sorted by key. `availableSuites` lists every suite a host can
   fetch besides the standard one, sorted. Changes are coalesced: one snapshot at most every
@@ -492,30 +406,25 @@ picked the line up:
 |---|---|
 | `lantern` | The SDK's own `Lantern.log(…)`. |
 | `osLog` | Apple's unified log: `os.Logger`, `OSLog`, `NSLog`. |
-| `standardOutput` | stdout/stderr: `print()`, swift-log's default handler; Android `System.out`/`System.err`. |
-| `logcat` | Android's Logcat for the app's own process: `android.util.Log`, native logging. |
-| `timber` | The Android SDK's `Timber.Tree`. |
+| `standardOutput` | stdout/stderr: `print()`, swift-log's default handler. |
 
-Each line is delivered once, by the first of these that captures it (§10.4).
+Each line is delivered once, by the first of these that captures it.
 
 ### 7.5 files
 
 Paths are **relative**, `/`-separated, without a leading `/`. `""` is the app's sandbox root
 (`AppInfo.sandboxPath`). Further roots appear as top-level folders whose name starts with `@`:
 
-| Root | Apple | Android |
-|---|---|---|
-| `""` | the app's container (`NSHomeDirectory()`); a non-sandboxed Mac app's `Application Support/<bundle id>` | `Context.dataDir` (`/data/user/0/<package>`), which holds `files`, `cache`, `code_cache`, `databases`, `shared_prefs`, `no_backup` |
-| `@group.<id>` | an App Group's shared container | — |
-| `@external` | — | app-specific external storage, the parent of `getExternalFilesDir(null)` (`/storage/emulated/0/Android/data/<package>`) |
-| `@media` | — | `externalMediaDirs[0]` (`/storage/emulated/0/Android/media/<package>`) |
-| `@device-protected` | — | `createDeviceProtectedStorageContext().dataDir` (`/data/user_de/0/<package>`) |
+| Root | Folder |
+|---|---|
+| `""` | the app's container (`NSHomeDirectory()`); a non-sandboxed Mac app's `Application Support/<bundle id>` |
+| `@group.<id>` | an App Group's shared container |
 
-A root that doesn't exist on the device (no external storage mounted) is not listed.
+A root that doesn't exist on the device is not listed.
 
 | Direction | Message | JSON |
 |---|---|---|
-| host | `list(path)` | `{"list":{"path":"@external/files/exports"}}` |
+| host | `list(path)` | `{"list":{"path":"@group.coffee.brew/Library"}}` |
 | host | `read(path)` | `{"read":{"path":"Documents/notes.txt"}}` |
 | host | `readChunk(path, offset)` | `{"readChunk":{"offset":4194304,"path":"Library/Caches/intro.mp4"}}` |
 | host | `delete(path)` | `{"delete":{"path":"tmp/upload.part"}}` |
@@ -549,21 +458,15 @@ symbolic links; anything else is a `failure`.
 |---|---|---|
 | host | `refresh` | `{"refresh":{}}` |
 | host | `clearDelivered` | `{"clearDelivered":{}}` |
-| host | `deliver(PushDelivery)` | `{"deliver":{"_0":{"id":"…","payloadJSON":"{…}"}}}` |
 | device | `status(PushStatus)` | `{"status":{"_0":{…}}}` |
-| device | `delivery(PushDeliveryResult)` | `{"delivery":{"_0":{"id":"…","outcome":{"localNotification":{"notificationID":"lantern:1"}}}}}` |
 
 - **On connect:** `status`.
 - **`refresh`** → `status` to every host. **`clearDelivered`** removes the app's notifications
-  from Notification Center / the notification shade, then → `status`.
-- **`deliver`** — only for apps listing `push.deliver` (§8). The app delivers the payload
-  itself, answers `delivery` with the same `id` to the requesting host, then `status` to every
-  host. An app without the capability answers `delivery` with `failed`.
-
-Who delivers a push depends on the platform. For an iOS Simulator app the host runs
+  from Notification Center, then → `status`.
+The app never delivers a push itself. For an iOS Simulator app the host runs
 `xcrun simctl push <udid> <bundle id> <payload.apns>`, which takes the real system path, and
 only asks for `status` afterwards. A physical iOS device needs APNs, which Lantern doesn't
-use. Android has no equivalent of `simctl push`, so the Android SDK delivers (§10.5).
+use.
 
 **`PushStatus`**
 
@@ -573,33 +476,10 @@ use. Android has no equivalent of `simctl push`, so the Android SDK delivers (§
 | `alertsEnabled`, `badgesEnabled`, `soundsEnabled` | bool | required | |
 | `isRegisteredForRemoteNotifications` | bool | required | |
 | `delivered` | [`DeliveredNotification`] | required | What is shown now, newest first, at most 50. |
-| `notificationPermission` | string | optional | Android only (§10.5). |
 
 **`DeliveredNotification`** `{id, date, title, subtitle, body, categoryIdentifier,
-threadIdentifier, userInfoJSON?, isRemote, channelID?}`. `userInfoJSON` is the notification's
-custom data as JSON text (for an iOS remote notification, the whole payload). `channelID` is
-the Android notification channel.
-
-**`PushDelivery`** `{id, payloadJSON}`: `id` is chosen by the host. `payloadJSON` is JSON text —
-kept as text so the host's editor content arrives exactly as typed — holding an object in the
-shape of an [FCM HTTP v1 `message`](https://firebase.google.com/docs/reference/fcm/rest/v1/projects.messages)
-without a target:
-
-```json
-{
-  "notification": { "title": "Your order is ready", "body": "Flat White ×2", "image": "https://…" },
-  "data": { "orderId": "ord_51k2m", "deeplink": "brew://orders/ord_51k2m" },
-  "android": { "priority": "high", "collapse_key": "orders", "notification": { "channel_id": "orders", "tag": "order-51" } }
-}
-```
-
-All three members are optional; `data` values MUST be strings, as in FCM. Like APNs and FCM,
-hosts SHOULD warn above 4 KiB.
-
-**`PushDeliveryResult`** `{id, outcome}` where `outcome` is one of
-`{"messagingService":{"className":"…"}}` (handed to the app's `FirebaseMessagingService`),
-`{"localNotification":{"notificationID":"…"}}` (shown on the app's behalf; the id matches
-`DeliveredNotification.id`) or `{"failed":{"reason":"…"}}`.
+threadIdentifier, userInfoJSON?, isRemote}`. `userInfoJSON` is the notification's custom data as
+JSON text (for a remote notification, the whole payload).
 
 ## 8. Capabilities
 
@@ -608,8 +488,7 @@ offering it. Unknown capabilities are ignored.
 
 | Capability | Meaning | Since |
 |---|---|---|
-| `network.mocks` | Applies `network.setMocks`. | SDK 0.5 |
-| `push.deliver` | Delivers `push.deliver` itself (Android). | protocol 3 |
+| `network.mocks` | Applies `network.setMocks`. | SDK 0.4 |
 
 ## 9. Limits
 
@@ -632,164 +511,19 @@ offering it. Unknown capabilities are ignored.
 | Mock rule delay | 0…60 s | app clamps |
 | Defaults snapshot rate | one per suite per 200 ms | app coalesces |
 
-## 10. Android
-
-The Android SDK implements the same protocol; this section fixes every choice that is specific
-to Android, so the Kotlin SDK and the hosts agree on them.
-
-### 10.1 AppInfo
-
-| Field | Android source |
-|---|---|
-| `appName` | the application label |
-| `bundleID` | `Context.packageName` (the `applicationId`) |
-| `appVersion` / `buildNumber` | `versionName` / `longVersionCode` |
-| `deviceName` | `Settings.Global.DEVICE_NAME`, else `Build.MODEL` |
-| `deviceModel` | `Build.MODEL` |
-| `systemName` / `systemVersion` | `"Android"` / `"<Build.VERSION.RELEASE> (API <SDK_INT>)"` |
-| `isSimulator` | running in the emulator |
-| `launchDate` | process start (`Process.getStartElapsedRealtime()` turned into wall-clock time) |
-| `sandboxPath` | `Context.dataDir` |
-| `icon` | the launcher icon rendered to PNG |
-| `locale` / `timeZone` | `Locale.getDefault().toString()` / `TimeZone.getDefault().id` |
-| `simulatorUDID`, `isInjected` | omitted |
-| `capabilities` | `["network.mocks", "push.deliver"]` |
-| `platform` | `"android"` |
-
-### 10.2 Defaults: SharedPreferences and DataStore
-
-Suites are defined in §7.2. `availableSuites` holds every `shared_prefs/*.xml` file except the
-default one (by name, without `.xml`) and `datastore/<name>` for every
-`files/datastore/<name>.preferences_pb`.
-
-| Android type | `SharedPreferences` | DataStore `Preferences` | `PlistValue` kind |
-|---|---|---|---|
-| `String` | ✓ | ✓ | `string` |
-| `Int` | ✓ | ✓ | `integer` |
-| `Long` | ✓ | ✓ | `long` |
-| `Float` | ✓ | ✓ | `float` |
-| `Double` | — | ✓ | `double` |
-| `Boolean` | ✓ | ✓ | `bool` |
-| `Set<String>` | ✓ | ✓ | `stringSet` (sorted) |
-| `ByteArray` | — | ✓ (DataStore 1.1+) | `data` |
-
-Writes (`set`):
-
-- The value's kind decides the Android type: `integer` is written with `putInt`, `long` with
-  `putLong`, and so on. If the key held another type, it now holds this one — the host's kind
-  is what the user chose.
-- An `integer` outside −2,147,483,648…2,147,483,647, a kind the store can't hold (`date`,
-  `array`, `dictionary`; `double` or `data` in a `SharedPreferences` file) or a write that throws
-  is answered with `failure` and changes nothing.
-- `SharedPreferences` writes use `apply()`; the change listener produces the snapshot.
-- DataStore allows a single instance per file per process, so the SDK never opens a file the app
-  may have open. The app registers its instances with the SDK; writes go through them, and the
-  snapshot follows from their `data` flow. A file without a registered instance is still listed
-  and read (by parsing it with DataStore's own serializer) but is read-only: a write is answered
-  with `failure` saying so.
-
-### 10.3 Files
-
-The roots are in §7.5. Paths and the containment rule are the same as on Apple platforms;
-symbolic links (rare in `dataDir`) are listed as themselves and never followed out of a root.
-
-### 10.4 Logs
-
-| Source | `origin` | `subsystem` | `category` | `level` |
-|---|---|---|---|---|
-| `Lantern.log(…)` | `lantern` | as given | as given | as given |
-| Logcat (the app's own pid) | `logcat` | package name | tag | V, D → debug · I → info · W → warning · E → error · F/A → fault |
-| Logcat tags `System.out` / `System.err` | `standardOutput` | package name | tag | info / warning |
-| the SDK's `Timber.Tree` | `timber` | package name | tag | as Logcat |
-
-Android routes `System.out` and `System.err` into Logcat itself, so the SDK reads them from
-there instead of replacing the streams. Logcat is read from process start, so lines logged
-before the first host connects are kept (within the 5,000-entry buffer). A line the Timber tree
-already delivered is not delivered again when the same line (tag, level and message) shows up
-in Logcat within 2 seconds — for an app that also plants a `DebugTree`. A Timber entry's
-`message` includes the throwable's stack trace when there is one, and `location` is
-`File.kt:42` of the logging call when Timber's tag lookup finds it.
-
-### 10.5 Push
-
-**Delivering** (`deliver`):
-
-1. `payloadJSON` must be a JSON object whose `data` values are strings; otherwise `failed`.
-2. If the app has a service for `com.google.firebase.MESSAGING_EVENT` (its
-   `FirebaseMessagingService`), the SDK hands it the message as Google Play services would: an
-   intent carrying the message in FCM's own form (the `data` entries, `notification` fields as
-   `gcm.notification.*`, a `google.message_id`, `google.sent_time` and `from`). Firebase then
-   applies its usual rules — `onMessageReceived` for data messages and for notification
-   messages while the app is in the foreground, the notification shade otherwise. Outcome:
-   `messagingService(className)`.
-3. Otherwise the SDK posts a notification for the app: `notification.title`/`body` (image when
-   given), on `android.notification.channel_id` if the app created that channel, else on a
-   channel `lantern_push` the SDK creates; tapping it opens the app's launch activity with the
-   `data` entries as intent extras. It needs notifications to be enabled; if they aren't, the
-   outcome is `failed` saying so. Outcome: `localNotification(notificationID)` with the id in
-   `DeliveredNotification.id` form.
-
-**Status:**
-
-| `PushStatus` field | Android |
-|---|---|
-| `notificationPermission` | `notRequired` below Android 13 · `granted` · `deniedCanAskAgain` when `shouldShowRequestPermissionRationale` is true · `notGranted` otherwise (never asked, or refused for good — Android doesn't tell an app which) |
-| `authorization` | `authorized` if `NotificationManagerCompat.areNotificationsEnabled()` · else `notDetermined` if the permission is `notGranted` · else `denied` |
-| `alertsEnabled`, `badgesEnabled`, `soundsEnabled` | `areNotificationsEnabled()` (Android decides these per channel) |
-| `isRegisteredForRemoteNotifications` | Firebase Messaging is in the app with auto-init enabled |
-| `delivered` | `NotificationManager.activeNotifications`, newest first, at most 50 |
-
-| `DeliveredNotification` field | Android |
-|---|---|
-| `id` | `"<tag>:<id>"`, or `"<id>"` without a tag |
-| `date` | `postTime` |
-| `title` / `subtitle` / `body` | `EXTRA_TITLE` / `EXTRA_SUB_TEXT` / `EXTRA_TEXT` (empty when absent) |
-| `categoryIdentifier` / `threadIdentifier` | `Notification.category` / `Notification.group` (empty when absent) |
-| `userInfoJSON` | the `data` map, for notifications Lantern or Firebase posted; else omitted |
-| `isRemote` | posted by Firebase Messaging, or by Lantern for a `deliver` |
-| `channelID` | `Notification.channelId` |
-
-`clearDelivered` cancels all of the app's notifications.
-
-### 10.6 Lifecycle and safety
-
-- The SDK starts with the app process (an AndroidX Startup initializer) and listens for as long
-  as the process lives, foreground or not.
-- It MUST NOT start unless the app is debuggable (`ApplicationInfo.FLAG_DEBUGGABLE`), the
-  Android counterpart of the Swift SDK's build guard, and it ships a no-op artifact for release
-  builds.
-- It accepts connections only from the peers listed in §12.
-
-## 11. Hosts on Windows
-
-A Windows host speaks the same protocol. There are no iOS Simulators on Windows, so it skips
-the loopback scan (§2.1) and finds:
-
-- **iOS devices** through usbmuxd, which Apple's device support (Apple Devices / iTunes)
-  provides as a TCP service on `127.0.0.1:27015` instead of a Unix socket. The messages are
-  those of §2.2.
-- **Android devices and emulators** through `adb.exe`, exactly as in §2.3.
-
-Push delivery to iOS (`simctl`) is a Mac-only feature; Android delivery works the same.
-
-## 12. Security
+## 10. Security
 
 Lantern exposes an app's insides, so the SDKs only run in debug builds, and they only accept
 connections that can come from the developer's own machine:
 
-- **Apple:** the app listens on `127.0.0.1` only — reachable from the Mac running the
-  Simulator, or through usbmuxd over a cable; never from the network.
-- **Android:** the abstract socket is reachable by any process on the device, so the SDK checks
-  the connecting peer's uid (`LocalSocket.peerCredentials`) and accepts only `2000` (shell:
-  `adbd`, which carries `adb forward` connections), `0` (root: `adbd` on emulators and
-  userdebug builds) and the app's own uid. Every other app on the device is refused before a
-  byte is read.
+- The app listens on `127.0.0.1` only — reachable from the Mac running the Simulator, or
+  through usbmuxd over a cable; never from the network.
 - Hosts can't escape the files roots (§7.5), and an app limits what it accepts from a host to
   1 MiB per frame.
 - The SDKs replace the values of configured headers before recording them (by default
   `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie` and `X-API-Key`).
 
-## 13. Conformance
+## 11. Conformance
 
 The fixtures in [`Tests/Fixtures/protocol`](../Tests/Fixtures/protocol) are recorded from the
 Swift models (`Tests/LanternKitTests/Protocol/ProtocolSamples*.swift`) and checked by
@@ -816,9 +550,8 @@ then review the diff: every changed line is a change the other implementations m
 message case needs a sample and its name in `ProtocolFixtureTests.expectedCases`; the tests fail
 until both exist, and until every `PlistValue` kind appears in a fixture.
 
-## 14. History
+## 12. History
 
 | Version | SDK | Changes |
 |---|---|---|
 | 2 | 0.2 – 0.4 | The first published version. Later releases only added optional fields (`HTTPTransaction.redirectedTo`, `AppInfo.isInjected`, …) and `network.setMocks` behind the `network.mocks` capability, which older apps ignore. |
-| 3 | 0.5 | Android: `AppInfo.platform`; `PlistValue` kinds `long`, `float`, `stringSet`; `defaults.failure`; log origins `logcat`, `timber`; `push.deliver` / `push.delivery` behind `push.deliver`; `PushStatus.notificationPermission`; `DeliveredNotification.channelID`; Android files roots and suites. |
