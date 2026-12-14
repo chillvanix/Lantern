@@ -28,17 +28,70 @@ enum UnixSocket {
         var errorDescription: String? { "Another Lantern is already serving MCP at \(path)." }
     }
 
+    /// Something other than a socket is at the path: not Lantern's to delete.
+    struct NotASocket: LocalizedError {
+        let path: String
+        var errorDescription: String? {
+            "\(path) exists and isn't a socket, so Lantern won't replace it. Move it away to turn on MCP."
+        }
+    }
+
+    /// A listening socket and the lock that makes it this process's; close both to stop.
+    struct Listener {
+        let socket: Int32
+        let lock: Int32
+    }
+
     /// Creates a listening socket at `path`, readable and writable by this user only (0600).
     ///
-    /// A stale file from a crashed run is replaced; a live one is left alone (``InUse``).
-    static func listen(at path: String) throws -> Int32 {
-        if FileManager.default.fileExists(atPath: path) {
-            if let probe = try? connect(to: path) {
-                Darwin.close(probe)
-                throw InUse(path: path)
-            }
-            unlink(path)
+    /// Only the holder of the lock file next to it (`mcp.lock` for `mcp.sock`) touches the path,
+    /// so two copies of Lantern starting together can't both decide a socket is stale and
+    /// replace each other's. Under the lock, a stale socket from a crashed run is replaced; a
+    /// live one is left alone (``InUse``), and anything that isn't a socket is never deleted
+    /// (``NotASocket``).
+    static func listen(at path: String) throws -> Listener {
+        let lock = try acquireLock(for: path)
+        do {
+            try removeStaleSocket(at: path)
+            return Listener(socket: try bindAndListen(at: path), lock: lock)
+        } catch {
+            Darwin.close(lock)
+            throw error
         }
+    }
+
+    /// Opens the lock file and takes an exclusive `flock` on it, held until the descriptor is
+    /// closed (or the process exits, so a crash never leaves it held).
+    private static func acquireLock(for path: String) throws -> Int32 {
+        let lockPath = URL(filePath: path).deletingPathExtension().appendingPathExtension("lock").path
+        let descriptor = open(lockPath, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { throw Failure(operation: "open", path: lockPath, code: errno) }
+        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+            let code = errno
+            Darwin.close(descriptor)
+            if code == EWOULDBLOCK { throw InUse(path: path) }
+            throw Failure(operation: "lock", path: lockPath, code: code)
+        }
+        return descriptor
+    }
+
+    /// Unlinks a socket nobody answers on. Called with the lock held.
+    private static func removeStaleSocket(at path: String) throws {
+        var status = stat()
+        guard lstat(path, &status) == 0 else {
+            if errno == ENOENT { return }
+            throw Failure(operation: "inspect", path: path, code: errno)
+        }
+        guard status.st_mode & S_IFMT == S_IFSOCK else { throw NotASocket(path: path) }
+        // A Lantern that predates the lock file holds none; it still answers.
+        if let probe = try? connect(to: path) {
+            Darwin.close(probe)
+            throw InUse(path: path)
+        }
+        guard unlink(path) == 0 || errno == ENOENT else { throw Failure(operation: "remove the stale socket", path: path, code: errno) }
+    }
+
+    private static func bindAndListen(at path: String) throws -> Int32 {
         let descriptor = try makeSocket(path: path)
         do {
             var address = try address(for: path)

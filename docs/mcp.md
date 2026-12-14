@@ -74,7 +74,10 @@ flowchart LR
   `swift test` covers them against an in-memory app.
 - **No network port.** A TCP port on `127.0.0.1` can be reached by every local process and by any
   web page in a browser (DNS rebinding, `fetch` to localhost). The socket is a file only this user
-  can open (mode `0600`), and the app also checks each connection's user id.
+  can open (mode `0600`), and the app also checks each connection's user id. Before touching the
+  path the app takes an `flock` on `mcp.lock` next to it, so two copies starting together can't
+  replace each other's socket; a stale socket from a crash is replaced, and a file at the path that
+  isn't a socket is never deleted (MCP stays off and says why).
 - **Why a bridge.** MCP clients start stdio servers as child processes; the state they need lives
   in the running app. The bridge relays lines both ways and, when the app is closed, answers by
   itself as described above.

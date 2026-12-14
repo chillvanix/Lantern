@@ -12,7 +12,8 @@ public final class MCPSocketListener: Sendable {
     public let path: String
     private let source: any DispatchSourceRead
 
-    /// Binds the socket (creating its folder if needed) and starts accepting.
+    /// Binds the socket (creating its folder if needed) and starts accepting. Throws when
+    /// another Lantern already serves at `path`, or something that isn't a socket is there.
     ///
     /// Connections from another user are closed at once; the file's permissions already keep
     /// them out, so this is defence in depth.
@@ -20,7 +21,8 @@ public final class MCPSocketListener: Sendable {
         try FileManager.default.createDirectory(
             at: URL(filePath: path).deletingLastPathComponent(), withIntermediateDirectories: true
         )
-        let descriptor = try UnixSocket.listen(at: path)
+        let listening = try UnixSocket.listen(at: path)
+        let descriptor = listening.socket
         let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: DispatchQueue(label: "dev.lantern.mcp.accept"))
         self.path = path
         self.source = source
@@ -37,6 +39,8 @@ public final class MCPSocketListener: Sendable {
         source.setCancelHandler {
             Darwin.close(descriptor)
             unlink(path)
+            // Last: the next Lantern may take the path only once this one has let go of it.
+            Darwin.close(listening.lock)
         }
         source.resume()
     }
