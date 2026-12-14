@@ -241,7 +241,7 @@ All keys (at most 500): `{ "suite": null, "total_keys": 18, "truncated": false, 
 
 Returns the key and value once the app reports it stored: `{ "suite": null, "key": …, "value": {…} }`.
 The app's report confirms the write when it holds the same value at the wire's resolution: dates
-travel in milliseconds, so a date is compared to the millisecond, and a value read with
+travel in milliseconds, so dates less than a millisecond apart count as the same, and a value read with
 `defaults_get` can be written back as it is. Writing the value the key already holds changes
 nothing and returns at once.
 

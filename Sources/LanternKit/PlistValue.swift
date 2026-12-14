@@ -82,15 +82,17 @@ extension PlistValue {
     ///
     /// - Dates travel as milliseconds since 1970 in a `Double` (``WireCoding``), and the
     ///   conversions on the way rarely return the same `Date` bit for bit:
-    ///   `2026-05-01T12:00:00.123Z` comes back about 100 ns later. Dates are compared at the
-    ///   wire's resolution, to the millisecond.
+    ///   `2026-05-01T12:00:00.123Z` comes back about 100 ns later. Dates are equivalent when
+    ///   they are less than a millisecond apart, the wire's resolution. A tolerance rather
+    ///   than rounding both: ISO 8601 output cuts `.1239` to `.123`, and rounding would put
+    ///   the two in different milliseconds.
     /// - NaN, which a `Double` default can hold, is not equal to itself.
     ///
     /// Containers compare element by element under the same rules.
     public func isEquivalent(to other: PlistValue) -> Bool {
         switch (self, other) {
         case let (.date(lhs), .date(rhs)):
-            return Self.wireMilliseconds(lhs) == Self.wireMilliseconds(rhs)
+            return abs(lhs.timeIntervalSince(rhs)) < 0.001
         case let (.double(lhs), .double(rhs)):
             return lhs == rhs || (lhs.isNaN && rhs.isNaN)
         case let (.array(lhs), .array(rhs)):
@@ -102,10 +104,6 @@ extension PlistValue {
         default:
             return self == other
         }
-    }
-
-    private static func wireMilliseconds(_ date: Date) -> Double {
-        (date.timeIntervalSince1970 * 1_000).rounded()
     }
 }
 

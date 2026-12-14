@@ -44,6 +44,18 @@ struct PlistValueTests {
         #expect(received.isEquivalent(to: value))
     }
 
+    /// Regression: a date stored with sub-millisecond digits is read back as text cut to the
+    /// millisecond (`.1239` shows as `.123`); writing that back must count as the same date.
+    @Test func aDateCutToTheMillisecondIsEquivalent() throws {
+        let format = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        let stored = Date(timeIntervalSince1970: 1_777_636_800.1239)
+        let shown = try format.parse(stored.formatted(format))
+
+        #expect(stored.formatted(format).hasSuffix(".123Z"))
+        #expect(PlistValue.date(shown).isEquivalent(to: .date(stored)))
+        #expect(!PlistValue.date(stored).isEquivalent(to: .date(stored + 0.0012)))
+    }
+
     @Test func equivalenceStillTellsValuesApart() {
         let date = Date(timeIntervalSince1970: 1_800_000_000)
         #expect(!PlistValue.date(date).isEquivalent(to: .date(date + 0.002)))
