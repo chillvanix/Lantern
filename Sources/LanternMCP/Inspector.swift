@@ -85,7 +85,7 @@ public enum InspectedSessionState: Sendable, Hashable {
 public struct VirtualDevice: Sendable, Hashable {
     public var id: String
     public var name: String
-    /// "iOS 26.1", "Android 16".
+    /// "iOS 26.1", for example.
     public var system: String
     public var apps: [App]
 
@@ -97,7 +97,7 @@ public struct VirtualDevice: Sendable, Hashable {
     }
 
     public struct App: Sendable, Hashable {
-        /// Bundle id (Apple) or application id (Android).
+        /// The app's bundle id.
         public var id: String
         public var name: String
 

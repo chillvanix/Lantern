@@ -16,7 +16,7 @@ enum MockTools {
     static let bodyLimit = 16_384
 
     private static let appID = Schema.string(
-        "App id (bundle id or Android application id) whose rules to use. Omit to use the app of session_id, or of the only connected app."
+        "App id (bundle id) whose rules to use. Omit to use the app of session_id, or of the only connected app."
     )
 
     private static let ruleFields: [String: JSONValue] = [

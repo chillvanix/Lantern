@@ -95,12 +95,12 @@ when exactly one app is connected. A disconnected session stays readable (its re
 until Lantern drops it; tools that need the app (`defaults_*`, `files_*`, clearing) say so when it
 isn't connected.
 
-**Apps.** `app_id` is the bundle id on Apple platforms and the application id on Android. Mock
-rules belong to an app, not a session; `mocks_*` take `app_id` or fall back to the session's app.
+**Apps.** `app_id` is the app's bundle id. Mock rules belong to an app, not a session; `mocks_*`
+take `app_id` or fall back to the session's app.
 
 **Platforms.** `platform` is the app's system name in lower case without spaces: `ios`, `ipados`,
-`macos`, `tvos`, `visionos`, `android`. *Virtual device* means an iOS Simulator or an Android
-emulator; the `simulator_*` tools cover both.
+`macos`, `tvos`, `visionos`. *Virtual device* means an iOS Simulator; the `simulator_*` tools
+cover it.
 
 **Results** are one JSON object, written compactly for a model:
 
@@ -202,9 +202,8 @@ an app on this computer), `usb`, `demo`.
 
 ### Defaults
 
-Key-value preferences: `UserDefaults` on Apple platforms, `SharedPreferences` on Android. A *suite*
-is a named store (an App Group, a preferences file); an omitted or `null` suite is the app's
-standard one. Values are typed:
+Key-value preferences: the app's `UserDefaults`. A *suite* is a named store (an App Group); an
+omitted or `null` suite is the app's standard one. Values are typed:
 
 ```json
 { "type": "string" | "integer" | "double" | "bool" | "date" | "data" | "array" | "dictionary", "value": … }
@@ -461,16 +460,15 @@ in the running app is lost and a debugger attached to it is detached.
 
 ## Implementing the catalog in another host
 
-A host other than the Mac app (for example a Windows app inspecting Android apps) implements the
-same contract:
+Another host that speaks Lantern's protocol implements the same contract:
 
 1. **Same tools.** The names, arguments, result keys and annotations above, unchanged. Tools that
    don't apply on a platform still exist and return a tool error saying why (e.g. `push_send` for a
    physical device).
 2. **Same conventions.** Keys always present, ISO 8601 UTC dates, bytes objects, `total_matches` /
    `returned`, schema-checked arguments, tool errors for anything the model can act on.
-3. **A local, per-user transport.** On Windows, a named pipe whose ACL grants only the current user,
-   never a TCP port. Ship a stdio bridge next to the app that relays to it and answers on its own
+3. **A local, per-user transport.** A channel only the current user can open (a Unix socket with
+   mode `0600`, or its equivalent on the host's system), never a TCP port. Ship a stdio bridge next to the app that relays to it and answers on its own
    when the app is closed, as `lantern-mcp` does.
 4. **One model.** Tools call the host's own session model, the one its UI uses, through a narrow
    interface like `LanternInspector` / `InspectedSession`.

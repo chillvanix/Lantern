@@ -91,7 +91,7 @@ enum SessionTools {
         ]
     }
 
-    /// "iOS" → "ios", "iPadOS" → "ipados", "Android" → "android".
+    /// "iOS" → "ios", "iPadOS" → "ipados", "visionOS" → "visionos".
     static func platform(_ info: AppInfo) -> String {
         info.systemName.lowercased().filter { !$0.isWhitespace }
     }
