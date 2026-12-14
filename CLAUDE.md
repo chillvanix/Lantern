@@ -14,10 +14,13 @@ write code and prose that a reviewer understands on first reading.
 | `Sources/LanternKit` | Wire protocol and transport, shared by both sides. The SDK depends on it; the Mac app compiles the same sources as its own framework target. Guidance in `.claude/rules/protocol.md`. |
 | `Sources/Lantern` | The SDK: runtime, plugins (defaults, network, logs, files, push), `URLProtocol` interception, log capture. |
 | `Inject` | `libLanternInject.dylib`, the SDK for apps built without it. Its sources are **symlinks** into `Sources/`; edit the originals. |
+| `Sources/LanternHost` | Mac-model logic worth testing without the app: mock rules (`MockStore`), requests to the app and their replies. |
+| `Sources/LanternMCP` | The MCP server: tools, JSON-RPC, the Unix-socket transport. It sees the app through the `LanternInspector` / `InspectedSession` protocols. Guidance in `.claude/rules/mcp.md`. |
+| `Sources/lantern-mcp` | The stdio bridge that MCP clients start; it ships inside `Lantern.app` and forwards to the running app. |
 | `Apps/Mac` | The Mac app (SwiftUI, Observation). Guidance in `.claude/rules/mac-app.md`. |
 | `Apps/Demo`, `Apps/DemoNoSDK` | *Brew*, the iOS demo app, with and without the SDK. |
 | `Apps/project.yml` | XcodeGen spec for the apps. The `.xcodeproj` is generated; don't edit it. |
-| `Tests/` | `LanternKitTests` (protocol, transport) and `LanternTests` (SDK). The Mac app has no test target; logic it needs tested belongs in a package target. |
+| `Tests/` | `LanternKitTests` (protocol, transport), `LanternTests` (SDK), `LanternHostTests` and `LanternMCPTests`. The Mac app has no test target; logic it needs tested belongs in a package target. |
 | `Scripts/` | `build-inject.sh`, `release.sh`. |
 
 ## Documentation
@@ -33,6 +36,7 @@ cost no context until needed.
 | ↳ [handshake.md](docs/protocol/handshake.md) | The hello, `app.incompatible`, and when `protocolVersion` changes. |
 | ↳ [framing.md](docs/protocol/framing.md), [encoding.md](docs/protocol/encoding.md) | Bytes on the wire: frames, JSON rules, `PlistValue`. |
 | ↳ [discovery.md](docs/protocol/discovery.md), [security.md](docs/protocol/security.md), [limits.md](docs/protocol/limits.md) | Finding apps (loopback, usbmuxd), who may connect, every size and timeout. |
+| [docs/mcp.md](docs/mcp.md) | Touching MCP tools: the tool contract (names, arguments, result shapes) every host implements. |
 | [Tests/Fixtures/protocol/README.md](Tests/Fixtures/protocol/README.md) | Adding or re-recording protocol fixtures, or testing another implementation against them. |
 | [RELEASING.md](RELEASING.md) | Preparing a release: signing, notarization, the release workflow, the Homebrew cask. |
 | [.swiftlint.yml](.swiftlint.yml) | A lint rule seems wrong; the file says why rules are on or off. |
@@ -40,7 +44,7 @@ cost no context until needed.
 ## Commands
 
 ```sh
-swift build                                   # SDK and LanternKit
+swift build                                   # every package target: SDK, LanternKit, LanternHost, LanternMCP, lantern-mcp
 swift test --parallel                         # all package tests
 swiftlint lint --strict                       # what CI runs
 
@@ -65,8 +69,8 @@ without a Simulator.
 - `/pr-review` reviews a PR the way this project expects; `/release` publishes a version.
 - Hooks in `.claude/hooks` enforce the hard rules (git, lint, the build); when one blocks a
   command, its message says why and what to do instead.
-- Prefer moving logic down into `LanternKit` or the SDK, where `swift test` covers it, over
-  adding it to SwiftUI views.
+- Prefer moving logic down into `LanternKit`, the SDK or (for the Mac app's models)
+  `LanternHost`, where `swift test` covers it, over adding it to SwiftUI views.
 - Keep the SDK harmless to the app it runs in: debug builds only, nothing that changes the app's
   behaviour, bounded memory, no work on the main thread that can be avoided.
 - Comments explain *why*, not what. Doc comments on public API. Every source file starts with the

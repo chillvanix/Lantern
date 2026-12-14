@@ -10,7 +10,11 @@ paths:
 - `Workspace` finds apps (loopback scan, usbmuxd) and owns one `Session` per connected app; each
   `Session` owns the per-plugin stores in `Model/` that the views read.
 - Views stay thin. Filtering, validation and anything worth a test go into the model or, better,
-  into `LanternKit`, since this target has no test target.
+  into `LanternHost` (Mac-model logic such as `MockStore`) or `LanternKit`, since this target
+  has no test target.
+- `MCP/` serves the MCP tools. `MCPHost` owns the socket listener; `Workspace+Inspector.swift`
+  conforms `Workspace` and `Session` to `LanternInspector` / `InspectedSession`, the seam the
+  tools use. Keep it to translating names; behaviour belongs in the model.
 - Look and spacing come from `Design/` (`Theme.swift`, `Badge`, `CodeBlock`, …); reuse them
   before adding new styles.
 - After adding or removing files, run `xcodegen generate` in `Apps/`.

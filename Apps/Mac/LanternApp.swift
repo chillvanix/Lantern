@@ -56,7 +56,11 @@ struct LanternApp: App {
             }
             CommandGroup(after: .help) {
                 // Agents reach Lantern through the bundled bridge; see docs/mcp.md.
-                Button("Copy MCP Setup Command for Claude Code") { Pasteboard.copy(MCPHost.claudeSetupCommand) }
+                if let reason = MCPHost.setupUnavailable {
+                    Text(reason)
+                } else {
+                    Button("Copy MCP Setup Command for Claude Code") { Pasteboard.copy(MCPHost.claudeSetupCommand) }
+                }
                 if let failure = mcpHost.failure {
                     // A menu's text item is shown disabled: a status line, not an action.
                     Text("Agents can't connect: \(failure)")
