@@ -23,6 +23,15 @@ final class MCPHost {
     /// The bridge agents launch.
     static var bridgeURL: URL { Bundle.main.bundleURL.appending(path: "Contents/MacOS/lantern-mcp") }
 
+    /// Why a setup command would break, when Lantern runs from where it won't stay: a copy macOS
+    /// translocated (a random path, new on each launch) or the mounted disk image.
+    static var setupUnavailable: String? {
+        let url = Bundle.main.bundleURL
+        let isReadOnly = (try? url.resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly) ?? false
+        guard isReadOnly || url.path.contains("/AppTranslocation/") else { return nil }
+        return "Move Lantern to Applications to set up MCP"
+    }
+
     /// Registers Lantern with Claude Code for every folder (`--scope user`; the default scope is
     /// the current folder only). Other clients take the same path as their command.
     static var claudeSetupCommand: String {
