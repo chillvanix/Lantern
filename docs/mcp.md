@@ -90,7 +90,8 @@ flowchart LR
 
 ## Conventions
 
-**Sessions.** A session is one launch of one app. Most tools take `session_id`; it may be omitted
+**Sessions.** A session is one launch of one app. Most tools take `session_id` (`list_sessions`,
+which lists them, and the `simulator_*` tools don't); it may be omitted
 when exactly one app is connected. A disconnected session stays readable (its requests and logs)
 until Lantern drops it; tools that need the app (`defaults_*`, `files_*`, clearing) say so when it
 isn't connected.
@@ -124,7 +125,7 @@ cover it.
   Log messages over 4000 characters end in `… [truncated: N more characters]`. A result over 1 MB
   is refused with a message asking for less. The size limits on arguments (`max_bytes`,
   `max_body_bytes`, …) keep a result under it, base64 included, and tools that change something
-  return small results, so the refusal never follows a change that already happened.
+  return small results.
 
 **Errors.** Anything the model can fix or act on (a wrong argument, an app that isn't connected,
 a file that doesn't exist, a rule that fails validation) is a tool result with `isError: true` and a
@@ -167,8 +168,8 @@ delete or overwrite, `idempotentHint` when repeating a call changes nothing more
 | [`simulator_apps_list`](#simulator_apps_list) | Virtual devices and their apps | ✓ | | ✓ |
 | [`simulator_relaunch_with_lantern`](#simulator_relaunch_with_lantern) | Relaunch an app with Lantern inside | | ✓ | |
 
-`session_id` (string, optional) is accepted by every tool except the `simulator_*` ones and is not
-repeated in the tables below.
+`session_id` (string, optional) is accepted by every tool except `list_sessions` and the
+`simulator_*` ones, and is not repeated in the tables below.
 
 ### Sessions
 
