@@ -2,7 +2,7 @@
 name: ui-check
 description: Prepare a visual check of a Lantern UI change for a person - build the right branch, launch Lantern for Mac and the Brew demo in a Simulator - and hand over one or two short steps with the expected result. Use when a change affects what the Mac app or the demo shows and only human eyes can confirm it.
 argument-hint: "[--branch <name>] [--app sdk|nosdk|demo]"
-allowed-tools: Bash(${CLAUDE_SKILL_DIR}/prepare.sh *) Bash(${CLAUDE_SKILL_DIR}/prepare.sh) Bash(xcrun simctl io booted screenshot *)
+allowed-tools: Bash(${CLAUDE_SKILL_DIR}/prepare.sh *) Bash(${CLAUDE_SKILL_DIR}/prepare.sh) Bash(xcrun simctl io * screenshot *)
 ---
 
 # UI check
@@ -25,7 +25,8 @@ A failed build stops here: fix it before asking anyone to look.
 
 ## 2. Look yourself first
 
-`xcrun simctl io booted screenshot <scratchpad>/ui.png`, then read the image. If it answers the
+`xcrun simctl io <Simulator id> screenshot <scratchpad>/ui.png`, then read the image. Use the id
+the script printed, not `booted`: with several Simulators running, `booted` picks any of them. If it answers the
 question, report and stop.
 
 ## 3. Hand over
