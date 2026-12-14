@@ -24,7 +24,7 @@ Lantern must be running: the server lives in the app. The app bundle carries a s
 **Claude Code** (Help › *Copy MCP Setup Command for Claude Code* copies this with your app's path):
 
 ```bash
-claude mcp add lantern -- /Applications/Lantern.app/Contents/MacOS/lantern-mcp
+claude mcp add --scope user lantern -- /Applications/Lantern.app/Contents/MacOS/lantern-mcp
 ```
 
 **Other clients** take the same path as a stdio server, e.g. Claude Desktop's

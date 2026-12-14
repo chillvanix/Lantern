@@ -180,7 +180,7 @@ What a rule reaches is what Lantern intercepts: `URLSession.shared`, sessions pa
 Lantern is also an [MCP](https://modelcontextprotocol.io) server, so an agent can look inside the running app the way you do in the window: find the failing request and read its body, check a default, search the logs around a crash, mock a 503 and watch how the app copes, send a push, relaunch a Simulator app with Lantern inside.
 
 ```bash
-claude mcp add lantern -- /Applications/Lantern.app/Contents/MacOS/lantern-mcp
+claude mcp add --scope user lantern -- /Applications/Lantern.app/Contents/MacOS/lantern-mcp
 ```
 
 (**Help › Copy MCP Setup Command for Claude Code** copies the line with your app's path.) Lantern must be open: `lantern-mcp` is a small bridge from the agent's stdio to the running app, over a Unix socket only your user can open; no network port is involved. Actions run without confirmation dialogs in Lantern, and the window shows their effects as they happen.

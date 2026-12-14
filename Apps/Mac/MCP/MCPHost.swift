@@ -23,9 +23,10 @@ final class MCPHost {
     /// The bridge agents launch.
     static var bridgeURL: URL { Bundle.main.bundleURL.appending(path: "Contents/MacOS/lantern-mcp") }
 
-    /// Registers Lantern with Claude Code; other clients take the same path as their command.
+    /// Registers Lantern with Claude Code for every folder (`--scope user`; the default scope is
+    /// the current folder only). Other clients take the same path as their command.
     static var claudeSetupCommand: String {
-        "claude mcp add lantern -- '\(bridgeURL.path.replacingOccurrences(of: "'", with: "'\\''"))'"
+        "claude mcp add --scope user lantern -- '\(bridgeURL.path.replacingOccurrences(of: "'", with: "'\\''"))'"
     }
 
     func start(serving workspace: Workspace) {
