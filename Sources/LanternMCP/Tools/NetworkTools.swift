@@ -53,6 +53,10 @@ enum NetworkTools {
         return Output.tail(matches, limit: limit, key: "requests", summary)
     }
 
+    /// Most bytes of each body `network_get` returns: both bodies, as base64, still fit a
+    /// result (1 MB).
+    static let bodyLimit = 262_144
+
     static let get = Tool(
         name: "network_get",
         title: "Get a network request",
@@ -64,12 +68,12 @@ enum NetworkTools {
         inputSchema: Schema.object([
             "session_id": Schema.sessionID,
             "request_id": requestID,
-            "max_body_bytes": Schema.integer("Longest body to return, per body.", minimum: 0, maximum: 1_048_576, default: 16_384),
+            "max_body_bytes": Schema.integer("Longest body to return, per body.", minimum: 0, maximum: bodyLimit, default: 16_384),
         ], required: ["request_id"]),
         annotations: .readOnly
     ) { call in
         let transaction = try find(call)
-        let limit = try call.arguments.integer("max_body_bytes", in: 0...1_048_576) ?? 16_384
+        let limit = try call.arguments.integer("max_body_bytes", in: 0...bodyLimit) ?? 16_384
         var fields = summaryFields(transaction)
         fields["request_headers"] = Output.headers(transaction.requestHeaders)
         fields["request_body"] = body(transaction.requestBody, limit: limit)

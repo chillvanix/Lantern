@@ -36,6 +36,8 @@ public final class MockStore {
     ///
     /// All or nothing: every rule is checked before any is saved, so a rule that fails
     /// (one saved by an older Lantern before these checks, say) leaves the list as it was.
+    /// So is a list the app couldn't be sent: the app gets an app's whole list in one message,
+    /// which has a size limit, and a list over it would be saved but never reach the app.
     @discardableResult
     public func saveChecked(_ rules: [MockRule], for bundleID: String) throws -> [MockRule] {
         for rule in rules {
@@ -44,7 +46,17 @@ public final class MockStore {
             }
         }
         let normalized = rules.map { $0.normalized() }
-        update(bundleID, Self.merging(normalized, into: self.rules(for: bundleID)))
+        let merged = Self.merging(normalized, into: self.rules(for: bundleID))
+        do {
+            _ = try Envelope(checked: NetworkChannel.self, host: .setMocks(merged))
+        } catch SessionError.tooLarge(let limit) {
+            let size = ByteCountFormatter.string(fromByteCount: Int64(limit), countStyle: .file)
+            throw InvalidMockRule(
+                reason: "With this change the app's rules and their bodies would be over the \(size) the app accepts at once. "
+                    + "No rule was changed; shorten or remove a large body."
+            )
+        }
+        update(bundleID, merged)
         return normalized
     }
 
@@ -146,13 +158,16 @@ extension MockRule {
     }
 
     /// The rule as it is saved: pattern and name trimmed, the method in capitals (as the
-    /// editor's menu has it; matching ignores case), the delay within limits, and a JSON body
-    /// without a type labelled as JSON (it would reach the app as octet-stream).
+    /// editor's menu has it; matching ignores case) or `nil` (any) when blank, the delay within
+    /// limits, and a JSON body without a type labelled as JSON (it would reach the app as
+    /// octet-stream).
     public func normalized() -> MockRule {
         var rule = self
         rule.urlPattern = urlPattern.trimmingCharacters(in: .whitespacesAndNewlines)
         rule.name = name.trimmingCharacters(in: .whitespaces)
-        rule.method = method.map { $0.trimmingCharacters(in: .whitespaces).uppercased() }
+        // A blank method matches no request at all; what was meant is any.
+        let method = method?.trimmingCharacters(in: .whitespaces).uppercased()
+        rule.method = method?.isEmpty == false ? method : nil
         rule.delay = min(max(delay, 0), Self.maximumDelay)
         if rule.headers[name: "Content-Type"] == nil, !body.isEmpty,
            (try? JSONSerialization.jsonObject(with: body, options: .fragmentsAllowed)) != nil {

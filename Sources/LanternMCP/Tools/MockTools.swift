@@ -12,8 +12,12 @@ import LanternKit
 enum MockTools {
     static let all = [list, add, update, remove, setEnabled]
 
-    /// Longest body returned when listing rules; a rule's body can be up to the 1 MB message limit.
-    static let bodyLimit = 16_384
+    /// Longest body returned per rule by default when listing rules; a rule's body can be up
+    /// to the 1 MB message limit.
+    static let bodyLimit = 4_096
+    static let maximumBodyLimit = 65_536
+    /// Rules returned by default when listing.
+    static let ruleLimit = 50
 
     private static let appID = Schema.string(
         "App id (bundle id) whose rules to use. Omit to use the app of session_id, or of the only connected app."
@@ -37,12 +41,30 @@ enum MockTools {
     static let list = Tool(
         name: "mocks_list",
         title: "List mock rules",
-        description: "An app's response mock rules in the order they're tried. Bodies over 16 KB are cut (\"truncated\": true).",
-        inputSchema: Schema.object(["app_id": appID, "session_id": Schema.sessionID]),
+        description: """
+            An app's response mock rules in the order they're tried: the first `limit` of them, each body cut \
+            at max_body_bytes ("truncated": true says so).
+            """,
+        inputSchema: Schema.object([
+            "app_id": appID,
+            "session_id": Schema.sessionID,
+            "limit": Schema.integer("Most rules to return, from the top of the list.", minimum: 1, maximum: 500, default: ruleLimit),
+            "max_body_bytes": Schema.integer(
+                "Longest body to return, per rule.", minimum: 0, maximum: maximumBodyLimit, default: bodyLimit
+            ),
+        ]),
         annotations: .readOnly
     ) { call in
         let app = try call.appID()
-        return ["app_id": .string(app), "rules": .array(call.inspector.mockRules(forApp: app).map(rule))]
+        let limit = try call.arguments.integer("limit", in: 1...500) ?? ruleLimit
+        let bodyLimit = try call.arguments.integer("max_body_bytes", in: 0...maximumBodyLimit) ?? bodyLimit
+        let rules = call.inspector.mockRules(forApp: app)
+        return [
+            "app_id": .string(app),
+            "total_rules": .integer(rules.count),
+            "returned": .integer(min(rules.count, limit)),
+            "rules": .array(rules.prefix(limit).map { rule($0, bodyLimit: bodyLimit) }),
+        ]
     }
 
     static let add = Tool(
@@ -61,7 +83,7 @@ enum MockTools {
         let app = try call.appID()
         var draft = MockRule(urlPattern: "")
         try apply(call.arguments, to: &draft)
-        return ["app_id": .string(app), "rule": rule(try save(draft, forApp: app, in: call))]
+        return ["app_id": .string(app), "rule": summary(try save(draft, forApp: app, in: call))]
     }
 
     static let update = Tool(
@@ -79,7 +101,7 @@ enum MockTools {
         let app = try call.appID()
         var draft = try find(try call.arguments.requiredUUID("rule_id"), in: call.inspector.mockRules(forApp: app), app: app)
         try apply(call.arguments, to: &draft)
-        return ["app_id": .string(app), "rule": rule(try save(draft, forApp: app, in: call))]
+        return ["app_id": .string(app), "rule": summary(try save(draft, forApp: app, in: call))]
     }
 
     static let remove = Tool(
@@ -135,7 +157,7 @@ enum MockTools {
             return changed
         }
         let saved = try call.inspector.saveMockRules(changed, forApp: app)
-        return ["app_id": .string(app), "rules": .array(saved.map(rule))]
+        return ["app_id": .string(app), "rules": .array(saved.map { ["rule_id": .init($0.id), "enabled": .bool($0.isEnabled), "name": .string($0.name)] })]
     }
 
     // MARK: - Helpers
@@ -189,7 +211,22 @@ enum MockTools {
         }
     }
 
-    static func rule(_ rule: MockRule) -> JSONValue {
+    /// A rule in full, its body cut at `bodyLimit` bytes.
+    static func rule(_ rule: MockRule, bodyLimit: Int) -> JSONValue {
+        var fields = summaryFields(rule)
+        fields["body_bytes"] = nil // The body's own `size` says it.
+        fields["headers"] = Output.headers(rule.headers)
+        fields["body"] = .object(Output.bytes(rule.body, limit: bodyLimit))
+        return .object(fields)
+    }
+
+    /// A rule as the tools that change one return it: what it matches and answers with, but
+    /// not its headers and body, which the caller just sent (and which can be large).
+    static func summary(_ rule: MockRule) -> JSONValue {
+        .object(summaryFields(rule))
+    }
+
+    private static func summaryFields(_ rule: MockRule) -> [String: JSONValue] {
         [
             "rule_id": .init(rule.id),
             "enabled": .bool(rule.isEnabled),
@@ -197,8 +234,7 @@ enum MockTools {
             "method": .init(rule.method),
             "url_pattern": .string(rule.urlPattern),
             "status": .integer(rule.statusCode),
-            "headers": Output.headers(rule.headers),
-            "body": .object(Output.bytes(rule.body, limit: bodyLimit)),
+            "body_bytes": .integer(rule.body.count),
             "delay_seconds": .double(rule.delay),
         ]
     }

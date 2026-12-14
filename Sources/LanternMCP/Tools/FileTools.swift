@@ -14,6 +14,8 @@ enum FileTools {
 
     /// Entries in one listing; a cache folder can hold tens of thousands.
     static let itemLimit = 1_000
+    /// Most bytes `files_read` returns: as base64 they still fit a result (1 MB).
+    static let readLimit = 524_288
 
     static let list = Tool(
         name: "files_list",
@@ -45,13 +47,13 @@ enum FileTools {
         inputSchema: Schema.object([
             "session_id": Schema.sessionID,
             "path": Schema.string("File path relative to the sandbox root, as files_list returns it."),
-            "max_bytes": Schema.integer("Most bytes to return.", minimum: 1, maximum: 1_048_576, default: 65_536),
+            "max_bytes": Schema.integer("Most bytes to return.", minimum: 1, maximum: readLimit, default: 65_536),
             "encoding": Schema.string("auto: text when the file is UTF-8, else base64.", oneOf: Encoding.allCases.map(\.rawValue)),
         ], required: ["path"]),
         annotations: .readOnly
     ) { call in
         let path = try call.arguments.requiredString("path")
-        let limit = try call.arguments.integer("max_bytes", in: 1...1_048_576) ?? 65_536
+        let limit = try call.arguments.integer("max_bytes", in: 1...readLimit) ?? 65_536
         let encoding = try call.arguments.choice("encoding", as: Encoding.self) ?? .auto
         let contents = try await call.session().readFile(path)
         var fields = Output.bytes(contents.data, totalSize: Int(clamping: contents.totalSize), limit: limit, forceBase64: encoding == .base64)
@@ -62,7 +64,10 @@ enum FileTools {
     static let delete = Tool(
         name: "files_delete",
         title: "Delete a file",
-        description: "Deletes a file or a whole folder from the app's sandbox. A symbolic link is removed, not its target.",
+        description: """
+            Deletes a file or a whole folder from the app's sandbox. A symbolic link is removed, not its target. \
+            Waits up to a minute for the app to confirm.
+            """,
         inputSchema: Schema.object([
             "session_id": Schema.sessionID,
             "path": Schema.string("Path relative to the sandbox root, as files_list returns it."),

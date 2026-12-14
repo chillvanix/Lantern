@@ -11,6 +11,8 @@ public enum SessionError: LocalizedError, Equatable {
     case disconnected(appName: String)
     case tooLarge(limit: Int)
     case timedOut(appName: String)
+    /// A delete wasn't confirmed in time: it may have happened, may still happen, or not.
+    case deleteUnconfirmed(appName: String, path: String)
     /// The app answered with an error of its own (a file it couldn't read, say).
     case refused(String)
 
@@ -22,6 +24,11 @@ public enum SessionError: LocalizedError, Equatable {
             "That change is too large to send to the app (limit \(ByteCountFormatter.string(fromByteCount: Int64(limit), countStyle: .file)))."
         case .timedOut(let appName):
             "\(appName) didn't answer in time. It may be paused in the debugger or busy; try again."
+        case .deleteUnconfirmed(let appName, let path):
+            // Not "try again": the app may still be deleting, and a retry could remove what
+            // replaced the item.
+            "\(appName) didn't confirm the delete in time, so whether \(path) is gone is unknown. "
+                + "List its folder (files_list) to check before deleting again."
         case .refused(let message):
             message
         }
@@ -136,8 +143,12 @@ extension AppConnection {
 
     // MARK: Files
 
+    // Paths are normalised before they are sent (``sandboxPath(_:)``), so the app is asked
+    // for the path it reports back and the answer can be matched by it.
+
     public func listDirectory(_ path: String) async throws -> DirectoryListing {
-        try await request(FilesChannel.self, .list(path: path), delivery: .exclusive) { message in
+        let path = Self.sandboxPath(path)
+        return try await request(FilesChannel.self, .list(path: path), delivery: .exclusive) { message in
             switch message {
             case .listing(let listing) where listing.path == path: return listing
             case .failure(path, let reason): throw SessionError.refused(reason)
@@ -147,10 +158,15 @@ extension AppConnection {
     }
 
     /// The first 8 MB of a file (the app's preview limit).
+    ///
+    /// Any contents answer the oldest read waiting: the app may name the file by where it
+    /// resolved to (a symbolic link's target, say) rather than as asked, and it answers reads
+    /// in the order they came (``ReplyRouter``). A failure still has to name the path.
     public func readFile(_ path: String) async throws -> FileContents {
-        try await request(FilesChannel.self, .read(path: path), delivery: .exclusive) { message in
+        let path = Self.sandboxPath(path)
+        return try await request(FilesChannel.self, .read(path: path), delivery: .exclusive) { message in
             switch message {
-            case .contents(let contents) where contents.path == path: return contents
+            case .contents(let contents): return contents
             case .failure(path, let reason): throw SessionError.refused(reason)
             default: return nil
             }
@@ -159,15 +175,34 @@ extension AppConnection {
 
     /// Deletes a file or folder and returns its parent's new listing, which is how the app
     /// confirms a delete.
-    public func removeItem(at path: String) async throws -> DirectoryListing {
+    ///
+    /// Waits a minute rather than the usual ten seconds: deleting a large folder takes the
+    /// app a while, and when the wait runs out the outcome is unknown (the delete may still
+    /// finish), which is worth avoiding. Throws ``SessionError/deleteUnconfirmed(appName:path:)``
+    /// then.
+    public func removeItem(at path: String, timeout: Duration = .seconds(60)) async throws -> DirectoryListing {
+        let path = Self.sandboxPath(path)
         let parent = path.split(separator: "/").dropLast().joined(separator: "/")
-        return try await request(FilesChannel.self, .delete(path: path), delivery: .exclusive) { message in
-            switch message {
-            case .listing(let listing) where listing.path == parent: return listing
-            case .failure(path, let reason): throw SessionError.refused(reason)
-            default: return nil
+        do {
+            return try await request(FilesChannel.self, .delete(path: path), delivery: .exclusive, timeout: timeout) { message in
+                switch message {
+                case .listing(let listing) where listing.path == parent: return listing
+                case .failure(path, let reason): throw SessionError.refused(reason)
+                default: return nil
+                }
             }
+        } catch SessionError.timedOut {
+            throw SessionError.deleteUnconfirmed(appName: appName, path: path)
         }
+    }
+
+    /// A sandbox path the way the app writes it: no leading `/` or `./`, no empty or `.`
+    /// segments. `/Documents//./a.txt` is `Documents/a.txt`; `..` is left for the app to
+    /// refuse.
+    public static func sandboxPath(_ path: String) -> String {
+        path.split(separator: "/", omittingEmptySubsequences: true)
+            .filter { $0 != "." }
+            .joined(separator: "/")
     }
 
     // MARK: Push

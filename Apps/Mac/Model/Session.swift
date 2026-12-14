@@ -149,8 +149,9 @@ final class Session: Identifiable {
 
     /// Routes a device message to the store that owns its plugin.
     func receive(_ envelope: Envelope) {
-        // An answer only the request that asked for it should see.
-        if replies.deliver(envelope) { return }
+        // An answer only the request that asked for it should see, unless the window asked
+        // the same question (the user opened the folder an agent is listing, say).
+        if replies.deliver(envelope), !files.isAwaiting(envelope) { return }
         do {
             switch envelope.plugin {
             case .app:

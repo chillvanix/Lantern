@@ -84,6 +84,77 @@ struct AppRequestsTests {
         #expect(parent.items.map(\.name) == ["b.txt"])
     }
 
+    /// Regression: two deletes in one folder at once both took the first listing, so the
+    /// second was confirmed before the app had deleted anything for it.
+    @Test func parallelDeletesInOneFolderGetTheirOwnListings() async throws {
+        app.files = ["Documents/a.txt": Data(), "Documents/b.txt": Data(), "Documents/c.txt": Data()]
+
+        async let first = app.removeItem(at: "Documents/a.txt")
+        async let second = app.removeItem(at: "Documents/b.txt")
+        let (afterFirst, afterSecond) = try await (first, second)
+
+        // Either may reach the app first; each listing is the one taken after its own delete.
+        #expect(!afterFirst.items.map(\.name).contains("a.txt"))
+        #expect(!afterSecond.items.map(\.name).contains("b.txt"))
+        #expect(Set([afterFirst.items.count, afterSecond.items.count]) == [1, 2])
+    }
+
+    @Test func pathsAreSentTheWayTheAppWritesThem() async throws {
+        app.files = ["Documents/a.txt": Data("hello".utf8)]
+
+        let contents = try await app.readFile("/Documents/./a.txt")
+
+        #expect(contents.data == Data("hello".utf8))
+        let sent = try #require(app.received.last).hostMessage(of: FilesChannel.self)
+        guard case .read(let path) = sent else {
+            Issue.record("sent \(sent) instead of a read")
+            return
+        }
+        #expect(path == "Documents/a.txt")
+        #expect(InMemoryApp.sandboxPath("./Library//Caches/") == "Library/Caches")
+        #expect(InMemoryApp.sandboxPath("/") == "")
+    }
+
+    /// The SDK may name a file by where it resolved to; the answer to a read is still its own.
+    @Test func aReadTakesContentsUnderAnotherName() async throws {
+        app.files = ["Documents/link": Data("target".utf8)]
+        app.renamesReads = { _ in "Documents/target.txt" }
+
+        let contents = try await app.readFile("/Documents/link")
+
+        #expect(contents.data == Data("target".utf8))
+        #expect(app.windowMessages.isEmpty)
+    }
+
+    @Test func aLateAnswerDoesNotReachTheWindow() async throws {
+        app.files = ["Documents/a.txt": Data()]
+        app.answerDelay = .milliseconds(100)
+
+        await #expect(throws: SessionError.timedOut(appName: "Brew")) {
+            try await app.request(FilesChannel.self, .list(path: "Documents"), delivery: .exclusive, timeout: .milliseconds(10)) { message in
+                if case .listing(let listing) = message { listing } else { nil }
+            }
+        }
+        for _ in 0..<100 where app.answeredCount == 0 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+
+        #expect(app.answeredCount == 1)
+        #expect(app.windowMessages.isEmpty, "the answer nobody waits for any more must not move the file browser")
+    }
+
+    @Test func anUnconfirmedDeleteIsReportedAsUnknown() async {
+        app.files = ["Documents/big": Data()]
+        app.isSilent = true
+
+        await #expect(throws: SessionError.deleteUnconfirmed(appName: "Brew", path: "Documents/big")) {
+            try await app.removeItem(at: "/Documents/big", timeout: .milliseconds(10))
+        }
+        let message = SessionError.deleteUnconfirmed(appName: "Brew", path: "Documents/big").localizedDescription
+        #expect(message.contains("unknown") && !message.contains("try again"))
+        #expect(app.replies.abandonedCount == 1, "its late listing will be dropped")
+    }
+
     // MARK: Network, logs, push
 
     @Test func clearsAndPushRequestsWaitForTheApp() async throws {

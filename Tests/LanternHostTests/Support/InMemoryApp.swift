@@ -21,24 +21,35 @@ final class InMemoryApp: AppConnection {
 
     /// Set to leave every message unanswered, like an app paused in the debugger.
     var isSilent = false
+    /// Set to answer late, like an app busy with something else.
+    var answerDelay: Duration?
     /// Values by suite (`nil` is `.standard`).
     var defaults: [String?: [String: PlistValue]] = [nil: [:]]
     var files: [String: Data] = [:]
     var deliveredNotifications = 2
+    /// Set to answer a read with the file under another path, as the SDK names a symbolic
+    /// link's target.
+    var renamesReads: ((String) -> String)?
 
     /// Every host message the app received, decoded.
     private(set) var received: [Envelope] = []
     /// Device messages the window would have seen.
     private(set) var windowMessages: [Envelope] = []
+    /// How many answers reached the host.
+    private(set) var answeredCount = 0
 
     func deliver(_ envelope: Envelope) {
         received.append(envelope)
         guard !isSilent, let reply = try? answer(to: envelope) else { return }
-        Task { @MainActor in self.receive(reply) }
+        Task { @MainActor [answerDelay] in
+            if let answerDelay { try? await Task.sleep(for: answerDelay) }
+            self.receive(reply)
+        }
     }
 
     /// The host side of `Session.receive`.
     private func receive(_ envelope: Envelope) {
+        answeredCount += 1
         if replies.deliver(envelope) { return }
         windowMessages.append(envelope)
     }
@@ -91,7 +102,8 @@ final class InMemoryApp: AppConnection {
             return try Envelope(FilesChannel.self, device: .listing(listing(of: path)))
         case .read(let path):
             guard let data = files[path] else { return try failure(path, "No such file.") }
-            return try Envelope(FilesChannel.self, device: .contents(FileContents(path: path, data: data, totalSize: Int64(data.count))))
+            let answered = renamesReads?(path) ?? path
+            return try Envelope(FilesChannel.self, device: .contents(FileContents(path: answered, data: data, totalSize: Int64(data.count))))
         case .delete(let path):
             guard files.removeValue(forKey: path) != nil else { return try failure(path, "No such file.") }
             let parent = path.split(separator: "/").dropLast().joined(separator: "/")

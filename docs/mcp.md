@@ -99,7 +99,8 @@ flowchart LR
 
 ## Conventions
 
-**Sessions.** A session is one launch of one app. Most tools take `session_id`; it may be omitted
+**Sessions.** A session is one launch of one app. Most tools take `session_id` (`list_sessions`,
+which lists them, and the `simulator_*` tools don't); it may be omitted
 when exactly one app is connected. A disconnected session stays readable (its requests and logs)
 until Lantern drops it; tools that need the app (`defaults_*`, `files_*`, clearing) say so when it
 isn't connected.
@@ -131,7 +132,9 @@ cover it.
   `returned_bytes` counts the bytes `content` holds: when a cut text ends inside a multi-byte
   character, that partial character is left out and not counted.
   Log messages over 4000 characters end in `… [truncated: N more characters]`. A result over 1 MB
-  is refused with a message asking for less.
+  is refused with a message asking for less. The size limits on arguments (`max_bytes`,
+  `max_body_bytes`, …) keep a result under it, base64 included, and tools that change something
+  return small results.
 
 **Errors.** Anything the model can fix or act on (a wrong argument, an app that isn't connected,
 a file that doesn't exist, a rule that fails validation) is a tool result with `isError: true` and a
@@ -174,8 +177,8 @@ delete or overwrite, `idempotentHint` when repeating a call changes nothing more
 | [`simulator_apps_list`](#simulator_apps_list) | Virtual devices and their apps | ✓ | | ✓ |
 | [`simulator_relaunch_with_lantern`](#simulator_relaunch_with_lantern) | Relaunch an app with Lantern inside | | ✓ | |
 
-`session_id` (string, optional) is accepted by every tool except the `simulator_*` ones and is not
-repeated in the tables below.
+`session_id` (string, optional) is accepted by every tool except `list_sessions` and the
+`simulator_*` ones, and is not repeated in the tables below.
 
 ### Sessions
 
@@ -218,9 +221,30 @@ omitted or `null` suite is the app's standard one. Values are typed:
 { "type": "string" | "integer" | "double" | "bool" | "date" | "data" | "array" | "dictionary", "value": … }
 ```
 
-Dates are ISO 8601 text, data is base64 text, arrays and dictionaries are plain JSON whose members
-are typed by their JSON type (string, integer, double, bool). A `double` that happens to be whole
-may be written without a decimal point (`1`); `type` keeps it a double.
+Dates are ISO 8601 text and data is base64 text. The members of an array or dictionary are typed
+values too, at every level, so a date, data or a whole double inside a dictionary keeps its type
+both ways:
+
+```json
+{ "type": "dictionary", "value": {
+    "seen": { "type": "date", "value": "2026-05-01T12:00:00.250Z" },
+    "ratio": { "type": "double", "value": 1 },
+    "tags": { "type": "array", "value": [ { "type": "string", "value": "new" } ] } } }
+```
+
+A `double` that happens to be whole may be written without a decimal point (`1`); `type` keeps it a
+double.
+
+A string or data value longer than `max_value_bytes` (and, across one answer, the values past
+384 KB in all) is cut, and says so the way a bytes object does: `value` holds the start, and the
+value carries `size` (its whole length in bytes), `returned_bytes` and `"truncated": true`.
+
+```json
+{ "type": "data", "value": "AAAA…", "size": 40960, "returned_bytes": 16384, "truncated": true }
+```
+
+Each answer's `value_truncated` says whether anything in that key's value was cut. `defaults_set`
+refuses a value marked `"truncated": true`, so a cut value isn't written back by mistake.
 
 #### `defaults_list`
 
@@ -236,9 +260,10 @@ may be written without a decimal point (`1`); `type` keeps it a double.
 | `suite` | string | Omit for the standard suite. |
 | `key` | string | One key. Omit for all. |
 | `prefix` | string | Only keys starting with this (when `key` is omitted). |
+| `max_value_bytes` | integer 0–262 144 | Longest string or data value returned. Default 16 384. |
 
-One key: `{ "suite": null, "key": "onboarded", "value": { "type": "bool", "value": true } }`.
-All keys (at most 500): `{ "suite": null, "total_keys": 18, "truncated": false, "entries": [ { "key": …, "value": {…} } ] }`.
+One key: `{ "suite": null, "key": "onboarded", "value": { "type": "bool", "value": true }, "value_truncated": false }`.
+All keys (at most 500): `{ "suite": null, "total_keys": 18, "truncated": false, "entries": [ { "key": …, "value": {…}, "value_truncated": false } ] }`.
 
 #### `defaults_set`
 
@@ -248,9 +273,10 @@ All keys (at most 500): `{ "suite": null, "total_keys": 18, "truncated": false, 
 | `value` | typed value, required | `{"type": "bool", "value": true}` |
 | `suite` | string | |
 
-Returns the key and value once the app reports it stored: `{ "suite": null, "key": …, "value": {…} }`.
+Returns the key and value once the app reports it stored, as `defaults_get` returns one key:
+`{ "suite": null, "key": …, "value": {…}, "value_truncated": false }`.
 The app's report confirms the write when it holds the same value at the wire's resolution: dates
-travel in milliseconds, so a date is compared to the millisecond, and a value read with
+travel in milliseconds, so dates less than a millisecond apart count as the same, and a value read with
 `defaults_get` can be written back as it is. Writing the value the key already holds changes
 nothing and returns at once.
 
@@ -286,7 +312,7 @@ network. `redirected_to` is set on a followed 3xx (the next hop is its own reque
 
 #### `network_get`
 
-`request_id` (required), `max_body_bytes` (0–1 048 576, default 16 384, per body). The summary
+`request_id` (required), `max_body_bytes` (0–262 144, default 16 384, per body). The summary
 fields plus:
 
 ```json
@@ -315,7 +341,7 @@ A rule answers matching requests inside the app instead of the network. Rules be
 (`app_id`), apply to every launch while Lantern is connected, and are tried in order: the first
 enabled match wins.
 
-A rule as returned:
+A rule as `mocks_list` returns it:
 
 ```json
 { "rule_id": "…", "enabled": true, "name": "Menu down", "method": "GET",
@@ -330,7 +356,7 @@ Rule fields as arguments (for `mocks_add` and `mocks_update`):
 | Argument | Type | |
 |---|---|---|
 | `url_pattern` | string | `*` matches any run of characters. Without `?` the query string is ignored. Case-insensitive. Required for `mocks_add`. |
-| `method` | string or `null` | `null` or omitted: any method. |
+| `method` | string or `null` | `null`, omitted or blank: any method. |
 | `status` | integer 100–599 | Default 200. |
 | `headers` | `[{name, value}]` | A JSON body without `Content-Type` gets `application/json`. |
 | `body` / `body_base64` | string | One of the two. |
@@ -341,20 +367,34 @@ Rule fields as arguments (for `mocks_add` and `mocks_update`):
 Every mock tool also takes `app_id`; without it, the app of `session_id` (or of the only connected
 app) is used. Results carry `app_id`.
 
+The tools that change rules return them without headers and body (the caller just sent those,
+and a body can be large), with the body's length instead:
+
+```json
+{ "rule_id": "…", "enabled": true, "name": "Menu down", "method": "GET",
+  "url_pattern": "https://api.example.com/menu*", "status": 503, "body_bytes": 16, "delay_seconds": 1.5 }
+```
+
 #### `mocks_list`
 
-`{ "app_id": "coffee.brew.ios", "rules": [ … ] }`. Bodies over 16 KB are cut.
+| Argument | Type | |
+|---|---|---|
+| `limit` | integer 1–500 | Rules from the top of the list. Default 50. |
+| `max_body_bytes` | integer 0–65 536 | Longest body returned, per rule. Default 4096. |
+
+`{ "app_id": "coffee.brew.ios", "total_rules": 3, "returned": 3, "rules": [ … ] }`.
 
 #### `mocks_add`
 
 Adds at the end of the list and sends the list to the app's connected sessions.
-`{ "app_id": …, "rule": { … } }`. Validated as Lantern's editor validates; a failure is a tool error
-saying why.
+`{ "app_id": …, "rule": { …without headers and body… } }`. Validated as Lantern's editor validates; a failure is a tool error
+saying why. The app receives an app's whole list in one message of at most 1 MB, bodies (as
+base64) included: a change that would take the list over it is refused, and nothing is changed.
 
 #### `mocks_update`
 
 `rule_id` (required) and any rule fields; the others stay. The rule keeps its place.
-`{ "app_id": …, "rule": { … } }`.
+`{ "app_id": …, "rule": { …without headers and body… } }`.
 
 #### `mocks_remove`
 
@@ -362,7 +402,8 @@ saying why.
 
 #### `mocks_set_enabled`
 
-`enabled` (required), and `rule_ids` or `all_rules: true`. `{ "app_id": …, "rules": [ … ] }`.
+`enabled` (required), and `rule_ids` or `all_rules: true`.
+`{ "app_id": …, "rules": [ { "rule_id": "…", "enabled": false, "name": "Menu down" } ] }`.
 All or nothing: if one of the rules fails validation (one saved by an older Lantern, say), the
 error names it and no rule is changed.
 
@@ -393,6 +434,8 @@ error names it and no rule is changed.
 
 Paths are relative to the app's sandbox root; `""` is the root. Shared containers (App Groups)
 appear at the root as `@group.id` folders. The app refuses paths that resolve outside these.
+A leading `/` or `./`, doubled slashes and `.` segments are dropped: `/Documents//./a.txt` is
+`Documents/a.txt`.
 
 #### `files_list`
 
@@ -408,13 +451,18 @@ appear at the root as `@group.id` folders. The app refuses paths that resolve ou
 
 #### `files_read`
 
-`path` (required), `max_bytes` (1–1 048 576, default 65 536), `encoding` (`auto` or `base64`).
-A bytes object plus `path`. The app reads at most the first 8 MB of a file.
+`path` (required), `max_bytes` (1–524 288, default 65 536), `encoding` (`auto` or `base64`).
+A bytes object plus `path`. The app reads at most the first 8 MB of a file. The `path` returned
+is the app's name for the file, which for a symbolic link may be its target's.
 
 #### `files_delete`
 
 `path` (required; not the root). Deletes a file or a whole folder; a symbolic link is removed, not
 its target. `{ "deleted": "Documents/notes.txt" }`.
+
+Waits up to a minute for the app to confirm (a large folder takes a while). When it doesn't, the
+error says the outcome is unknown: the delete may still finish. Check with `files_list` before
+deleting again.
 
 ### Push
 

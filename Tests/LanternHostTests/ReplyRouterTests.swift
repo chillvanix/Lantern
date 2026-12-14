@@ -12,6 +12,8 @@ import Testing
 @MainActor
 struct ReplyRouterTests {
     private let router = ReplyRouter()
+    /// One whose abandoned requests stop expecting an answer almost at once.
+    private let forgetfulRouter = ReplyRouter(abandonedAnswerLifetime: .milliseconds(1))
     private let cleared: Envelope
     private let history: Envelope
     private let networkCleared: Envelope
@@ -26,9 +28,11 @@ struct ReplyRouterTests {
     private func awaitCleared(
         delivery: ReplyRouter.Delivery = .shared,
         timeout: Duration = .seconds(10),
+        on router: ReplyRouter? = nil,
         send: @escaping () throws -> Void = {}
     ) -> Task<Void, any Error> {
-        Task {
+        let router = router ?? self.router
+        return Task {
             try await router.expect(LogsChannel.self, delivery: delivery, within: timeout, after: send) { message in
                 if case .cleared = message { () } else { nil }
             }
@@ -63,6 +67,22 @@ struct ReplyRouterTests {
         try await request.value
     }
 
+    /// Two deletes in one folder both wait for its listing; the first listing answers the
+    /// first delete, because the app answers in the order it was asked.
+    @Test func anExclusiveAnswerGoesToTheOldestRequestOnly() async throws {
+        let first = awaitCleared(delivery: .exclusive)
+        await waitForPending(1)
+        let second = awaitCleared(delivery: .exclusive)
+        await waitForPending(2)
+
+        #expect(router.deliver(cleared))
+        try await first.value
+        #expect(router.pendingCount == 1, "the second request still waits for its own answer")
+
+        #expect(router.deliver(cleared))
+        try await second.value
+    }
+
     @Test func oneMessageCanAnswerSeveralRequests() async throws {
         let first = awaitCleared()
         let second = awaitCleared()
@@ -89,6 +109,61 @@ struct ReplyRouterTests {
 
         await #expect(throws: CancellationError.self) { try await request.value }
         #expect(router.pendingCount == 0)
+    }
+
+    // MARK: Abandoned requests
+
+    @Test func theLateAnswerToATimedOutRequestIsDropped() async {
+        let request = awaitCleared(delivery: .exclusive, timeout: .milliseconds(20))
+        await #expect(throws: ReplyRouter.Timeout.self) { try await request.value }
+        #expect(router.abandonedCount == 1)
+
+        #expect(router.deliver(cleared), "kept from the window")
+        #expect(router.abandonedCount == 0)
+        #expect(!router.deliver(cleared), "only one answer was expected")
+    }
+
+    @Test func theLateAnswerToACancelledRequestIsDropped() async {
+        let request = awaitCleared(delivery: .exclusive)
+        await waitForPending(1)
+        request.cancel()
+        await #expect(throws: CancellationError.self) { try await request.value }
+
+        #expect(router.deliver(cleared))
+    }
+
+    @Test func anAbandonedRequestKeepsItsPlaceInLine() async throws {
+        let abandoned = awaitCleared(delivery: .exclusive, timeout: .milliseconds(20))
+        await #expect(throws: ReplyRouter.Timeout.self) { try await abandoned.value }
+        let next = awaitCleared(delivery: .exclusive)
+        await waitForPending(1)
+
+        #expect(router.deliver(cleared))
+        #expect(router.pendingCount == 1, "the first answer was the abandoned request's")
+
+        #expect(router.deliver(cleared))
+        try await next.value
+    }
+
+    @Test func lateAnswersAreExpectedOnlyForAWhile() async throws {
+        let request = awaitCleared(delivery: .exclusive, timeout: .milliseconds(20), on: forgetfulRouter)
+        await #expect(throws: ReplyRouter.Timeout.self) { try await request.value }
+        try await Task.sleep(for: .milliseconds(10))
+
+        #expect(forgetfulRouter.abandonedCount == 0)
+        #expect(!forgetfulRouter.deliver(cleared), "long after, it is the window's again")
+    }
+
+    @Test func sharedRequestsAndDisconnectsLeaveNothingBehind() async {
+        struct Gone: Error {}
+        let shared = awaitCleared(timeout: .milliseconds(20))
+        await #expect(throws: ReplyRouter.Timeout.self) { try await shared.value }
+        #expect(router.abandonedCount == 0, "the window sees a shared answer anyway")
+
+        let exclusive = awaitCleared(delivery: .exclusive, timeout: .milliseconds(20))
+        await #expect(throws: ReplyRouter.Timeout.self) { try await exclusive.value }
+        router.failAll(with: Gone())
+        #expect(router.abandonedCount == 0, "a disconnected app sends no late answers")
     }
 
     @Test func failAllFailsEveryWaiter() async {

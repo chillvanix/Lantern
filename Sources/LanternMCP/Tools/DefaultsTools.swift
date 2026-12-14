@@ -13,6 +13,13 @@ enum DefaultsTools {
 
     /// Entries in one answer; preference stores are small, but an app can abuse them.
     static let entryLimit = 500
+    /// Longest string or data value returned by default, in bytes; an app can keep a whole
+    /// cached response in a default.
+    static let valueLimit = 16_384
+    static let maximumValueLimit = 262_144
+    /// Most string and data bytes in one answer, all values together. As base64 (data is a
+    /// third larger) they still fit a result (1 MB).
+    static let answerBudget = 393_216
 
     private static let suite = Schema.string("Suite name from defaults_list. Omit for the app's standard defaults.")
 
@@ -40,31 +47,43 @@ enum DefaultsTools {
         description: """
             Reads one key, or every key of a suite. Values are typed: {"type": "string" | "integer" | \
             "double" | "bool" | "date" | "data" | "array" | "dictionary", "value": …}; dates are ISO 8601, \
-            data is base64, arrays and dictionaries are plain JSON.
+            data is base64, and the members of an array or dictionary are typed values too. A string or \
+            data value over max_value_bytes is cut and says so ("truncated": true, with "size" and \
+            "returned_bytes"); value_truncated says whether anything in an entry's value was cut.
             """,
         inputSchema: Schema.object([
             "session_id": Schema.sessionID,
             "suite": suite,
             "key": Schema.string("Exact key to read. Omit to read every key."),
             "prefix": Schema.string("Only keys starting with this text (case-sensitive). Ignored when key is given."),
+            "max_value_bytes": Schema.integer(
+                "Longest string or data value to return, in bytes.", minimum: 0, maximum: maximumValueLimit, default: valueLimit
+            ),
         ]),
         annotations: .readOnly
     ) { call in
         let suiteName = try call.arguments.string("suite")
+        let valueLimit = try call.arguments.integer("max_value_bytes", in: 0...maximumValueLimit) ?? valueLimit
         let snapshot = try await call.session().fetchDefaults(suite: suiteName)
+        var cut = ValueCut(valueLimit: valueLimit)
         if let key = try call.arguments.string("key") {
             guard let entry = snapshot.entries.first(where: { $0.key == key }) else {
                 throw ToolError("The key \"\(key)\" isn't set in \(describe(suiteName)). defaults_get without a key lists every key.")
             }
-            return ["suite": .init(suiteName), "key": .string(key), "value": typed(entry.value)]
+            return entry.value.typedEntry(key: key, suite: suiteName, cut: &cut)
         }
         let prefix = try call.arguments.string("prefix") ?? ""
         let entries = snapshot.entries.filter { $0.key.hasPrefix(prefix) }
+        var returned: [JSONValue] = []
+        for entry in entries.prefix(entryLimit) {
+            let value = typed(entry.value, cut: &cut)
+            returned.append(["key": .string(entry.key), "value": value, "value_truncated": .bool(cut.takeIsCut())])
+        }
         return [
             "suite": .init(suiteName),
             "total_keys": .integer(entries.count),
             "truncated": .bool(entries.count > entryLimit),
-            "entries": .array(entries.prefix(entryLimit).map { ["key": .string($0.key), "value": typed($0.value)] }),
+            "entries": .array(returned),
         ]
     }
 
@@ -84,7 +103,7 @@ enum DefaultsTools {
                 "value": Schema.anyOf(
                     ["string", "number", "integer", "boolean", "array", "object"],
                     "The value: a string, number or boolean for scalars; ISO 8601 text for a date; base64 text for "
-                        + "data; JSON for an array or dictionary (its members become strings, integers, doubles and booleans)."
+                        + "data; for an array, a JSON array of typed values; for a dictionary, a JSON object of typed values."
                 ),
             ], required: ["type", "value"]),
         ], required: ["key", "value"]),
@@ -95,7 +114,8 @@ enum DefaultsTools {
         let value = try plistValue(from: call.arguments.value("value"))
         let snapshot = try await call.session().writeDefault(key, to: value, suite: suiteName)
         let stored = snapshot.entries.first { $0.key == key }?.value ?? value
-        return ["suite": .init(suiteName), "key": .string(key), "value": typed(stored)]
+        var cut = ValueCut(valueLimit: valueLimit)
+        return stored.typedEntry(key: key, suite: suiteName, cut: &cut)
     }
 
     static let remove = Tool(
@@ -121,34 +141,93 @@ enum DefaultsTools {
 
     // MARK: - Values
 
-    /// `{"type": …, "value": …}`: the type keeps `1`, `1.0` and `true` apart, as they are in the app.
-    static func typed(_ value: PlistValue) -> JSONValue {
-        ["type": .string(value.kind.rawValue), "value": json(value)]
+    /// `{"type": …, "value": …}`, members of arrays and dictionaries included: the type keeps
+    /// `1`, `1.0` and `true` apart, and a date or data apart from a string, as they are in the
+    /// app. A string or data value longer than the cut allows is cut, and carries `size`,
+    /// `returned_bytes` and `"truncated": true`.
+    static func typed(_ value: PlistValue, cut: inout ValueCut) -> JSONValue {
+        var fields: [String: JSONValue] = ["type": .string(value.kind.rawValue)]
+        switch value {
+        case .string(let string):
+            fields.merge(cut.bytes(Data(string.utf8), asText: true)) { $1 }
+        case .data(let data):
+            fields.merge(cut.bytes(data, asText: false)) { $1 }
+        case .integer(let number):
+            fields["value"] = .integer(number)
+        case .double(let number) where number.isFinite:
+            fields["value"] = .double(number)
+        case .double(let number):
+            fields["value"] = .string(String(number)) // NaN and ±infinity have no JSON form.
+        case .bool(let flag):
+            fields["value"] = .bool(flag)
+        case .date(let date):
+            fields["value"] = .init(date)
+        case .array(let values):
+            var members: [JSONValue] = []
+            for member in values {
+                members.append(typed(member, cut: &cut))
+            }
+            fields["value"] = .array(members)
+        case .dictionary(let values):
+            var members: [String: JSONValue] = [:]
+            for (key, member) in values.sorted(by: { $0.key < $1.key }) {
+                members[key] = typed(member, cut: &cut)
+            }
+            fields["value"] = .object(members)
+        }
+        return .object(fields)
     }
 
-    /// The value as plain JSON: dates as ISO 8601, data as base64.
-    static func json(_ value: PlistValue) -> JSONValue {
-        switch value {
-        case .string(let string): .string(string)
-        case .integer(let number): .integer(number)
-        case .double(let number) where number.isFinite: .double(number)
-        case .double(let number): .string(String(number)) // NaN and ±infinity have no JSON form.
-        case .bool(let flag): .bool(flag)
-        case .date(let date): .init(date)
-        case .data(let data): .string(data.base64EncodedString())
-        case .array(let values): .array(values.map(json))
-        case .dictionary(let values): .object(values.mapValues(json))
+    /// How much of the string and data values in one answer is returned: each at most
+    /// `valueLimit` bytes, and all of them together at most ``answerBudget``.
+    struct ValueCut {
+        let valueLimit: Int
+        private var budget = DefaultsTools.answerBudget
+        /// Whether a value was cut since ``takeIsCut()`` last asked.
+        private var isCut = false
+
+        init(valueLimit: Int) {
+            self.valueLimit = valueLimit
+        }
+
+        /// The `value` field for these bytes (text or base64), with the cut spelled out when
+        /// there is one.
+        mutating func bytes(_ data: Data, asText: Bool) -> [String: JSONValue] {
+            let limit = min(valueLimit, budget)
+            guard data.count > limit else {
+                budget -= data.count
+                return ["value": .string(asText ? String(decoding: data, as: UTF8.self) : data.base64EncodedString())]
+            }
+            var fields = Output.bytes(data, limit: limit, forceBase64: !asText)
+            if case .integer(let returned)? = fields["returned_bytes"] { budget -= returned }
+            isCut = true
+            fields["value"] = fields.removeValue(forKey: "content")
+            fields["encoding"] = nil
+            return fields
+        }
+
+        /// Whether a value was cut since the last call, for an entry's `value_truncated`.
+        mutating func takeIsCut() -> Bool {
+            defer { isCut = false }
+            return isCut
         }
     }
 
-    /// Reads `{"type": …, "value": …}` into the value the app will store.
-    static func plistValue(from argument: JSONValue?) throws -> PlistValue {
+    /// Reads `{"type": …, "value": …}` into the value the app will store; the members of an
+    /// array or dictionary are typed values too. `name` says where in the argument it is.
+    static func plistValue(from argument: JSONValue?, name: String = "`value`") throws -> PlistValue {
         guard case .object(let fields)? = argument, case .string(let typeName)? = fields["type"], let raw = fields["value"] else {
-            throw ToolError("`value` must be an object with a `type` and a `value`, e.g. {\"type\": \"bool\", \"value\": true}.")
+            throw ToolError("\(name) must be an object with a `type` and a `value`, e.g. {\"type\": \"bool\", \"value\": true}.")
+        }
+        guard fields["truncated"] != .bool(true) else {
+            throw ToolError(
+                "\(name) is a value defaults_get cut short (\"truncated\": true); writing it back would store the cut. "
+                    + "Read the key again with a larger max_value_bytes."
+            )
         }
         guard let kind = PlistValue.Kind(rawValue: typeName) else {
             let kinds = PlistValue.Kind.allCases.map(\.rawValue).joined(separator: ", ")
-            throw ToolError("Unknown value type \"\(typeName)\"; use one of \(kinds).")
+            throw ToolError("Unknown value type \"\(typeName)\" in \(name); use one of \(kinds).")
         }
         switch (kind, raw) {
         case (.string, .string(let string)): return .string(string)
@@ -166,24 +245,25 @@ enum DefaultsTools {
                 throw ToolError("A data value must be base64 text.")
             }
             return .data(data)
-        case (.array, .array), (.dictionary, .object):
-            return try inferred(raw)
+        case (.array, .array(let members)):
+            return .array(try members.enumerated().map { index, member in
+                try plistValue(from: member, name: "item \(index) of \(name)")
+            })
+        case (.dictionary, .object(let members)):
+            return .dictionary(try members.reduce(into: [:]) { values, member in
+                values[member.key] = try plistValue(from: member.value, name: "member \"\(member.key)\" of \(name)")
+            })
         default:
             break
         }
         throw ToolError("A \(kind.rawValue) value can't be \(raw.typeName): \(raw.jsonString()).")
     }
+}
 
-    /// Plain JSON inside an array or dictionary, typed by its JSON type.
-    private static func inferred(_ value: JSONValue) throws -> PlistValue {
-        switch value {
-        case .string(let string): return .string(string)
-        case .integer(let number): return .integer(number)
-        case .double(let number): return .double(number)
-        case .bool(let flag): return .bool(flag)
-        case .array(let values): return .array(try values.map(inferred))
-        case .object(let fields): return .dictionary(try fields.mapValues(inferred))
-        case .null: throw ToolError("Defaults can't store null; leave the member out instead.")
-        }
+private extension PlistValue {
+    /// One key's answer: `{"suite", "key", "value", "value_truncated"}`.
+    func typedEntry(key: String, suite: String?, cut: inout DefaultsTools.ValueCut) -> JSONValue {
+        let value = DefaultsTools.typed(self, cut: &cut)
+        return ["suite": .init(suite), "key": .string(key), "value": value, "value_truncated": .bool(cut.takeIsCut())]
     }
 }
