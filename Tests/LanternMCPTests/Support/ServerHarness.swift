@@ -64,7 +64,8 @@ final class ServerHarness: Sendable {
         return ToolReply(response)
     }
 
-    private func nextReply() async -> JSONValue {
+    /// The next message the server sends, whatever it answers.
+    func nextReply() async -> JSONValue {
         var iterator = replies.makeAsyncIterator()
         return await iterator.next() ?? .null
     }

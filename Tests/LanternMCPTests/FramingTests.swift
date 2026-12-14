@@ -42,21 +42,40 @@ struct FramingTests {
         #expect(value.jsonString() == #"{"a":[1],"b":true,"d":1.5,"i":1,"n":null,"s":"x"}"#)
     }
 
+    private func parse(_ line: String) throws(JSONRPC.Failure) -> JSONRPC.Incoming? {
+        try JSONRPC.Line.parse(Data(line.utf8)).messages.first
+    }
+
     @Test func classifiesMessages() throws {
-        guard case .request(.number(3), "ping", nil) = try JSONRPC.Incoming.parse(Data(#"{"jsonrpc":"2.0","id":3,"method":"ping"}"#.utf8)) else {
+        guard case .request(.number(3), "ping", nil)? = try parse(#"{"jsonrpc":"2.0","id":3,"method":"ping"}"#) else {
             Issue.record("expected a request")
             return
         }
-        guard case .notification("notifications/initialized", _) =
-                try JSONRPC.Incoming.parse(Data(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.utf8)) else {
+        guard case .notification("notifications/initialized", _)? = try parse(#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#) else {
             Issue.record("expected a notification")
             return
         }
-        guard case .response(.string("x")) = try JSONRPC.Incoming.parse(Data(#"{"jsonrpc":"2.0","id":"x","result":{}}"#.utf8)) else {
+        guard case .response(.string("x"))? = try parse(#"{"jsonrpc":"2.0","id":"x","result":{}}"#) else {
             Issue.record("expected a response")
             return
         }
-        #expect(throws: JSONRPC.Failure.self) { try JSONRPC.Incoming.parse(Data(#"{"jsonrpc":"2.0","id":1}"#.utf8)) }
+        guard case .response(nil)? = try parse(#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"?"}}"#) else {
+            Issue.record("a response with a null id is still a response")
+            return
+        }
+        #expect(throws: JSONRPC.Failure.self) { try parse(#"{"jsonrpc":"2.0","id":1}"#) }
+        #expect(throws: JSONRPC.Failure.self) { try parse(#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#) }
+    }
+
+    @Test func aBatchKeepsItsElementsApart() throws {
+        let line = try JSONRPC.Line.parse(Data(#"[{"jsonrpc":"2.0","id":1,"method":"ping"},42,{"jsonrpc":"2.0","method":"x"}]"#.utf8))
+        guard case .batch(let results) = line else {
+            Issue.record("expected a batch")
+            return
+        }
+        #expect(results.count == 3)
+        #expect(line.messages.count == 2, "the element that isn't a message is left out")
+        #expect(throws: JSONRPC.Failure.self) { try JSONRPC.Line.parse(Data("[]".utf8)) }
     }
 
     /// The bridge answers what the app never did when it quits; a request the client
@@ -72,6 +91,15 @@ struct FramingTests {
         unanswered.clientSent(Data(#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"two"}}"#.utf8))
 
         #expect(unanswered.removeAll() == [.number(3)])
+        #expect(unanswered.ids.isEmpty)
+    }
+
+    /// The bridge relays batches unchanged; it counts the requests inside them.
+    @Test func theBridgeCountsRequestsInBatches() {
+        var unanswered = UnansweredRequests()
+        unanswered.clientSent(Data(#"[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","id":2,"method":"tools/call"}]"#.utf8))
+        #expect(unanswered.ids == [.number(1), .number(2)])
+        unanswered.appSent(Data(#"[{"jsonrpc":"2.0","id":2,"result":{}},{"jsonrpc":"2.0","id":1,"result":{}}]"#.utf8))
         #expect(unanswered.ids.isEmpty)
     }
 }

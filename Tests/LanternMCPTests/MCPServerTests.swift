@@ -73,9 +73,62 @@ struct MCPServerTests {
 
     @Test func malformedLinesGetJSONRPCErrors() async {
         #expect(await harness.exchange("{not json")["error"]?["code"] == .integer(-32700))
-        #expect(await harness.exchange(#"[{"jsonrpc":"2.0","id":1,"method":"ping"}]"#)["error"]?["code"] == .integer(-32600))
+        #expect(await harness.exchange("[]")["error"]?["code"] == .integer(-32600), "an empty batch")
         let wrongVersion = await harness.exchange(#"{"jsonrpc":"1.0","id":7,"method":"ping"}"#)
         #expect(wrongVersion["error"]?["code"] == .integer(-32600))
+    }
+
+    /// An id that is there but can't be echoed is a broken request, not a notification:
+    /// ignoring it would leave the client waiting for an answer.
+    @Test(arguments: ["1.5", "true", "null", #"{"n":1}"#, "[1]"])
+    func unusableIDsAreInvalidRequests(id: String) async {
+        let reply = await harness.exchange(#"{"jsonrpc":"2.0","id":\#(id),"method":"ping"}"#)
+        #expect(reply["error"]?["code"] == .integer(-32600))
+        #expect(reply["id"] == .null)
+    }
+
+    /// Responses are never answered, whatever their id: an error answering an error would
+    /// bounce between the two sides.
+    @Test func responsesGetNoAnswerWhateverTheirID() async {
+        await harness.server.receive(Data(#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"?"}}"#.utf8))
+        await harness.server.receive(Data(#"{"jsonrpc":"2.0","id":1.5,"result":{}}"#.utf8))
+        await harness.server.receive(Data(#"{"jsonrpc":"2.0","id":"x","result":{}}"#.utf8))
+        // The next reply belongs to the ping, so nothing was sent for the responses.
+        #expect(await harness.request("ping")["result"] == [:])
+    }
+
+    @Test func aBatchIsAnsweredWithOneArray() async throws {
+        let reply = await harness.exchange("""
+            [{"jsonrpc":"2.0","id":1,"method":"ping"},\
+            {"jsonrpc":"2.0","method":"notifications/initialized"},\
+            {"jsonrpc":"2.0","id":"x","result":{}},\
+            {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_sessions"}},\
+            {"jsonrpc":"1.0","id":3,"method":"ping"}]
+            """)
+        let responses = reply.array
+        #expect(responses.count == 3, "the ping, the call and the malformed element; not the notification or the response")
+        let byID = Dictionary(responses.map { ($0["id"] ?? .null, $0) }, uniquingKeysWith: { first, _ in first })
+        #expect(byID[1]?["result"] == [:])
+        #expect(ToolReply(try #require(byID[2])).text.contains("Brew"), "a tool call's answer waits for the call")
+        #expect(byID[.null]?["error"]?["code"] == .integer(-32600))
+    }
+
+    @Test func aBatchOfNotificationsGetsNoReply() async {
+        await harness.server.receive(Data(#"[{"jsonrpc":"2.0","method":"notifications/initialized"}]"#.utf8))
+        #expect(await harness.request("ping")["result"] == [:])
+    }
+
+    @Test func aCancelledCallInABatchIsLeftOutOfItsAnswer() async {
+        let session = FakeSession()
+        session.hangs = true
+        let harness = ServerHarness(inspector: FakeInspector(sessions: [session]))
+        await harness.server.receive(Data("""
+            [{"jsonrpc":"2.0","id":51,"method":"tools/call","params":{"name":"files_list"}},\
+            {"jsonrpc":"2.0","id":52,"method":"ping"}]
+            """.utf8))
+        await harness.send(method: "notifications/cancelled", params: ["requestId": 51], id: nil)
+        let answer = await harness.nextReply().array
+        #expect(answer.map { $0["id"] } == [52])
     }
 
     @Test func stringIDsAreEchoedExactly() async {

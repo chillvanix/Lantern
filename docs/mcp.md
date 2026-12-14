@@ -85,7 +85,10 @@ flowchart LR
   `tools/call` and `notifications/cancelled` over newline-delimited JSON. That is about as much code
   as an adapter to the official Swift SDK's types would be, and the package stays free of
   dependencies. Protocol versions `2025-11-25`, `2025-06-18`, `2025-03-26` and `2024-11-05` are
-  accepted; others are offered the newest.
+  accepted; others are offered the newest. JSON-RPC batches (part of `2025-03-26`, dropped later)
+  are served whatever the version: one array of answers, none for notifications. A request whose
+  `id` is neither a string nor an integer is answered with an error under a `null` id; responses
+  are never answered.
 - **Concurrency.** Each connection's server is an actor; tool calls run concurrently in their own
   tasks and hop to the main actor only to touch the model. Socket reads use dispatch sources and
   writes their own queue, so nothing blocks the main thread, and a cancelled call stops waiting for

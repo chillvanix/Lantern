@@ -16,6 +16,8 @@ import Foundation
 ///   error saying to open Lantern. The next message tries the app again.
 /// - **Lantern quits mid-call.** Requests the app never answered get an error response, so
 ///   the client isn't left waiting.
+///
+/// Lines are relayed unchanged, batches included: the bridge only reads them to keep count.
 public actor MCPBridge {
     private let socketPath: String
     private let client: LineChannel
@@ -85,25 +87,31 @@ public actor MCPBridge {
 }
 
 /// The requests a relay owes its client an answer for, read off the lines going each way.
+/// A batch counts as the messages in it.
 struct UnansweredRequests {
     private(set) var ids: Set<JSONRPC.RequestID> = []
 
     /// A line from the client: a request now awaits its answer, and a cancellation means
     /// the request it names won't get one (MCP), so the relay mustn't invent one later.
     mutating func clientSent(_ line: Data) {
-        guard let message = try? JSONRPC.Incoming.parse(line) else { return }
-        if case .request(let id, _, _) = message {
-            ids.insert(id)
-        } else if let cancelled = message.cancelledRequestID {
-            ids.remove(cancelled)
+        for message in Self.messages(in: line) {
+            if case .request(let id, _, _) = message {
+                ids.insert(id)
+            } else if let cancelled = message.cancelledRequestID {
+                ids.remove(cancelled)
+            }
         }
     }
 
     /// A line from the server: a response settles its request.
     mutating func appSent(_ line: Data) {
-        if case .response(let id)? = try? JSONRPC.Incoming.parse(line) {
+        for case .response(let id?) in Self.messages(in: line) {
             ids.remove(id)
         }
+    }
+
+    private static func messages(in line: Data) -> [JSONRPC.Incoming] {
+        (try? JSONRPC.Line.parse(line))?.messages ?? []
     }
 
     /// Every request still owed an answer, forgetting them.

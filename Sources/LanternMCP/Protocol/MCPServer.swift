@@ -34,7 +34,28 @@ public actor MCPServer {
     private let inspector: (any LanternInspector)?
     private let version: String
     private let send: @Sendable (Data) -> Void
-    private var running: [JSONRPC.RequestID: Task<Void, Never>] = [:]
+    private var running: [JSONRPC.RequestID: RunningCall] = [:]
+    /// Batches still waiting for some of their answers, by the number each was given on arrival.
+    private var batches: [Int: PendingBatch] = [:]
+    private var nextBatch = 0
+
+    /// Where a request's answer goes: straight to the client, or into the batch it came in,
+    /// which is answered as one array when its last request is.
+    private enum ReplyTo {
+        case client
+        case batch(Int)
+    }
+
+    private struct RunningCall {
+        let task: Task<Void, Never>
+        let replyTo: ReplyTo
+    }
+
+    private struct PendingBatch {
+        /// Requests in the batch not answered yet.
+        var remaining: Int
+        var responses: [Data] = []
+    }
 
     /// - Parameters:
     ///   - inspector: The host to inspect, or `nil` to answer every tool call with
@@ -51,50 +72,97 @@ public actor MCPServer {
         self.send = send
     }
 
-    /// Handles one line from the client.
+    /// Handles one line from the client: one message, or a batch of them.
     public func receive(_ line: Data) {
-        let message: JSONRPC.Incoming
         do {
-            message = try JSONRPC.Incoming.parse(line)
+            switch try JSONRPC.Line.parse(line) {
+            case .message(let message):
+                receive(message, replyTo: .client)
+            case .batch(let results):
+                receive(batch: results)
+            }
         } catch {
             send(JSONRPC.response(id: error.id, error: error.error))
-            return
         }
+    }
+
+    /// Stops every call in progress (the client went away).
+    public func cancelAll() {
+        running.values.forEach { $0.task.cancel() }
+        running = [:]
+        batches = [:]
+    }
+
+    private func receive(_ message: JSONRPC.Incoming, replyTo: ReplyTo) {
         switch message {
         case .request(let id, let method, let params):
-            handle(id: id, method: method, params: params)
+            handle(id: id, method: method, params: params, replyTo: replyTo)
         case .notification:
-            if let cancelled = message.cancelledRequestID {
+            if let cancelled = message.cancelledRequestID, let call = running[cancelled] {
                 // MCP: a cancelled request gets no response; `finish` drops it.
-                running[cancelled]?.cancel()
+                call.task.cancel()
             }
         case .response:
             break // This server never sends requests, so there is nothing to match.
         }
     }
 
-    /// Stops every call in progress (the client went away).
-    public func cancelAll() {
-        running.values.forEach { $0.cancel() }
-        running = [:]
+    /// JSON-RPC batches: every request and every malformed element is answered, notifications
+    /// and responses aren't, and the answers go out together as one array. A batch of
+    /// notifications only gets no reply at all.
+    private func receive(batch results: [Result<JSONRPC.Incoming, JSONRPC.Failure>]) {
+        let answered = results.count { result in
+            switch result {
+            case .success(.request), .failure: true
+            case .success(.notification), .success(.response): false
+            }
+        }
+        let batch = nextBatch
+        nextBatch += 1
+        if answered > 0 { batches[batch] = PendingBatch(remaining: answered) }
+        for result in results {
+            switch result {
+            case .success(let message): receive(message, replyTo: .batch(batch))
+            case .failure(let failure): reply(JSONRPC.response(id: failure.id, error: failure.error), to: .batch(batch))
+            }
+        }
+    }
+
+    /// Sends one answer where it belongs; `nil` settles a batch's request without an answer
+    /// (a cancelled call).
+    private func reply(_ response: Data?, to destination: ReplyTo) {
+        switch destination {
+        case .client:
+            if let response { send(response) }
+        case .batch(let id):
+            guard var batch = batches[id] else { return } // Cancelled with the connection.
+            if let response { batch.responses.append(response) }
+            batch.remaining -= 1
+            if batch.remaining > 0 {
+                batches[id] = batch
+            } else {
+                batches[id] = nil
+                if !batch.responses.isEmpty { send(JSONRPC.batchResponse(batch.responses)) }
+            }
+        }
     }
 
     // MARK: - Methods
 
-    private func handle(id: JSONRPC.RequestID, method: String, params: JSONValue?) {
+    private func handle(id: JSONRPC.RequestID, method: String, params: JSONValue?, replyTo: ReplyTo) {
         // Requests before `initialize` are served too: the bridge may have answered the client's
         // `initialize` itself while the app was closed, and the app then sees calls only.
         switch method {
         case "initialize":
-            send(JSONRPC.response(id: id, result: initializeResult(params)))
+            reply(JSONRPC.response(id: id, result: initializeResult(params)), to: replyTo)
         case "ping":
-            send(JSONRPC.response(id: id, result: [:]))
+            reply(JSONRPC.response(id: id, result: [:]), to: replyTo)
         case "tools/list":
-            send(JSONRPC.response(id: id, result: ["tools": .array(tools.map(\.definition))]))
+            reply(JSONRPC.response(id: id, result: ["tools": .array(tools.map(\.definition))]), to: replyTo)
         case "tools/call":
-            startCall(id: id, params: params)
+            startCall(id: id, params: params, replyTo: replyTo)
         default:
-            send(JSONRPC.response(id: id, error: .methodNotFound(method)))
+            reply(JSONRPC.response(id: id, error: .methodNotFound(method)), to: replyTo)
         }
     }
 
@@ -111,39 +179,51 @@ public actor MCPServer {
 
     // MARK: - Tool calls
 
-    private func startCall(id: JSONRPC.RequestID, params: JSONValue?) {
-        guard case .string(let name)? = params?["name"] else {
-            send(JSONRPC.response(id: id, error: .invalidParams("tools/call needs the tool's \"name\".")))
-            return
-        }
-        guard let tool = toolsByName[name] else {
-            send(JSONRPC.response(id: id, error: .invalidParams("Unknown tool \"\(name)\". tools/list lists the tools.")))
-            return
-        }
-        let arguments: [String: JSONValue]
-        switch params?["arguments"] {
-        case nil, .null?:
-            arguments = [:]
-        case .object(let fields)?:
-            arguments = fields
-        case let other?:
-            send(JSONRPC.response(id: id, error: .invalidParams("\"arguments\" must be an object, not \(other.typeName).")))
+    private func startCall(id: JSONRPC.RequestID, params: JSONValue?, replyTo: ReplyTo) {
+        let call: (tool: Tool, arguments: [String: JSONValue])
+        switch Self.parseCall(params, toolsByName: toolsByName) {
+        case .success(let parsed):
+            call = parsed
+        case .failure(let error):
+            reply(JSONRPC.response(id: id, error: error), to: replyTo)
             return
         }
         guard running[id] == nil else {
-            send(JSONRPC.response(id: id, error: .invalidRequest("Request id \(id) is already in use by a call in progress.")))
+            reply(JSONRPC.response(id: id, error: .invalidRequest("Request id \(id) is already in use by a call in progress.")), to: replyTo)
             return
         }
         let inspector = inspector
-        running[id] = Task {
-            let outcome = await Self.execute(tool, arguments: arguments, inspector: inspector)
+        let task = Task {
+            let outcome = await Self.execute(call.tool, arguments: call.arguments, inspector: inspector)
             finish(id, outcome)
+        }
+        running[id] = RunningCall(task: task, replyTo: replyTo)
+    }
+
+    /// The tool and arguments a `tools/call` names, or the protocol error refusing it.
+    private static func parseCall(
+        _ params: JSONValue?, toolsByName: [String: Tool]
+    ) -> Result<(tool: Tool, arguments: [String: JSONValue]), JSONRPC.ErrorObject> {
+        guard case .string(let name)? = params?["name"] else {
+            return .failure(.invalidParams("tools/call needs the tool's \"name\"."))
+        }
+        guard let tool = toolsByName[name] else {
+            return .failure(.invalidParams("Unknown tool \"\(name)\". tools/list lists the tools."))
+        }
+        switch params?["arguments"] {
+        case nil, .null?:
+            return .success((tool, [:]))
+        case .object(let fields)?:
+            return .success((tool, fields))
+        case let other?:
+            return .failure(.invalidParams("\"arguments\" must be an object, not \(other.typeName)."))
         }
     }
 
     private func finish(_ id: JSONRPC.RequestID, _ outcome: Result<JSONValue, ToolError>) {
-        guard let task = running.removeValue(forKey: id), !task.isCancelled else { return }
-        send(JSONRPC.response(id: id, result: Self.callResult(outcome)))
+        guard let call = running.removeValue(forKey: id) else { return } // Cancelled with the connection.
+        // A cancelled call gets no answer, but still settles its place in a batch.
+        reply(call.task.isCancelled ? nil : JSONRPC.response(id: id, result: Self.callResult(outcome)), to: call.replyTo)
     }
 
     /// Runs a tool on the main actor, where the host's model lives. Every failure becomes a
