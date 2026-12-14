@@ -59,7 +59,7 @@ struct ProtocolSample: Sendable, CustomTestStringConvertible {
         self.caseName = Self.topLevelKey(of: message)
     }
 
-    /// Every message is an object with exactly one key, the case's name (see docs/protocol.md).
+    /// Every message is an object with exactly one key, the case's name (see docs/protocol/encoding.md).
     private static func topLevelKey(of message: some Encodable) -> String {
         guard let data = try? WireCoding.encoder.encode(message),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

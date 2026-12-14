@@ -219,7 +219,7 @@ The repository is a Swift package plus two apps:
 | `Apps/Mac` | The Mac app (SwiftUI, Observation). |
 | `Apps/Demo` | *Brew*, a small iOS app that exercises every inspector. |
 
-The wire protocol is specified for any language in [docs/protocol.md](docs/protocol.md):
+The wire protocol is specified for any language in [docs/protocol](docs/protocol/README.md):
 framing, handshake, every message's exact JSON, limits, and discovery.
 [Tests/Fixtures/protocol](Tests/Fixtures/protocol) holds a golden sample of every message,
 recorded from the Swift models and checked both ways by `swift test`; other implementations
