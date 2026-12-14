@@ -71,4 +71,4 @@ app sends when a host connects. The fixture for a message is
 
 | Version | SDK | Changes |
 |---|---|---|
-| 2 | 0.2 – 0.4 | The first published version. Later releases only added optional fields (`HTTPTransaction.redirectedTo`, `AppInfo.isInjected`, …) and `network.setMocks` behind the `network.mocks` capability, which older apps ignore. |
+| 2 | 0.2 – 0.5 | The first published version. Later releases only added optional fields (`HTTPTransaction.redirectedTo`, `AppInfo.isInjected`, …) and `network.setMocks` behind the `network.mocks` capability, which older apps ignore. |

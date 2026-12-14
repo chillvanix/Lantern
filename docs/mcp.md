@@ -203,7 +203,7 @@ an app on this computer), `usb`, `demo`.
 
 ```json
 { "session": { …as in list_sessions… },
-  "app_build": "318", "device_model": "iPhone18,1", "sdk_version": "0.4.1", "is_injected": false,
+  "app_build": "318", "device_model": "iPhone18,1", "sdk_version": "0.5.0", "is_injected": false,
   "locale": "en_US", "time_zone": "America/Los_Angeles", "sandbox_path": "…",
   "inspectors": ["defaults", "network", "logs", "files", "push"], "capabilities": ["network.mocks"],
   "counts": { "requests": 16, "failed_requests": 2, "pending_requests": 1, "log_entries": 20,
