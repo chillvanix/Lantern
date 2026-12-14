@@ -94,7 +94,8 @@ struct DefaultsView: View {
         .sheet(isPresented: $isAdding) {
             AddDefaultSheet(
                 existingKeys: Set(store.entries.map(\.key)),
-                kinds: PlistValue.Kind.creatable(on: session.info?.platform)
+                kinds: PlistValue.Kind.creatable(on: session.info?.platform, suite: store.suite),
+                platform: session.info?.platform
             ) { session.setDefault($0, to: $1) }
         }
         .alert(
@@ -230,6 +231,19 @@ private struct DefaultsInspector: View {
             }
             .formStyle(.grouped)
             .frame(maxHeight: .infinity, alignment: .top)
+        case .stringSet(let strings) where !PlistValue.isEditableAsLines(strings):
+            // Editing one string per line would silently drop the empty or multi-line ones.
+            VStack(alignment: .leading, spacing: 10) {
+                Label(
+                    "Read-only here: this set holds an empty string or a string with a line break, which one-per-line editing can't keep.",
+                    systemImage: "info.circle"
+                )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                ContainerInspector(value: entry.value)
+            }
+            .padding(16)
+            .frame(maxHeight: .infinity, alignment: .top)
         case .string, .integer, .double, .long, .float, .stringSet:
             VStack(alignment: .leading, spacing: 10) {
                 TextField(entry.value.kind == .stringSet ? "One string per line" : "Value", text: $draft, axis: .vertical)
@@ -238,7 +252,7 @@ private struct DefaultsInspector: View {
                     .textFieldStyle(.roundedBorder)
                     .onSubmit(save)
                 if parsedDraft == nil {
-                    Label("Not a valid \(entry.value.kind.title.lowercased())", systemImage: "exclamationmark.triangle.fill")
+                    Label(PlistValue.invalidInputMessage(for: entry.value.kind, on: session.info?.platform), systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }
@@ -275,7 +289,7 @@ private struct DefaultsInspector: View {
         }
     }
 
-    private var parsedDraft: PlistValue? { PlistValue.parse(draft, as: entry.value.kind) }
+    private var parsedDraft: PlistValue? { PlistValue.parse(draft, as: entry.value.kind, on: session.info?.platform) }
     private var isDirty: Bool { parsedDraft != entry.value }
 
     private func resetDraft() {
@@ -301,8 +315,9 @@ private struct DefaultsInspector: View {
 
 private struct AddDefaultSheet: View {
     let existingKeys: Set<String>
-    /// What the app's platform can store; see `PlistValue.Kind.creatable(on:)`.
+    /// What the app's platform and the selected suite can store; see `PlistValue.Kind.creatable(on:suite:)`.
     let kinds: [PlistValue.Kind]
+    let platform: Platform?
     let onAdd: (String, PlistValue) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -316,7 +331,7 @@ private struct AddDefaultSheet: View {
         switch kind {
         case .bool: .bool(bool)
         case .date: .date(date)
-        default: PlistValue.parse(text, as: kind)
+        default: PlistValue.parse(text, as: kind, on: platform)
         }
     }
 

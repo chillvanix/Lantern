@@ -61,6 +61,28 @@ struct PlistValueTests {
         #expect(PlistValue.parse(text, as: kind) == expected)
     }
 
+    @Test func limitsAndroidIntegersToJavaInt() {
+        #expect(PlistValue.parse("2147483647", as: .integer, on: .android) == .integer(2_147_483_647))
+        #expect(PlistValue.parse("-2147483648", as: .integer, on: .android) == .integer(-2_147_483_648))
+        #expect(PlistValue.parse("2147483648", as: .integer, on: .android) == nil)
+        #expect(PlistValue.parse("5000000000", as: .integer, on: .android) == nil)
+        // Apple's `Int` is 64-bit, so the same number is fine there.
+        #expect(PlistValue.parse("5000000000", as: .integer, on: .iOS) == .integer(5_000_000_000))
+    }
+
+    @Test func offersDoubleOnlyWhereAndroidCanStoreIt() {
+        #expect(!PlistValue.Kind.creatable(on: .android, suite: nil).contains(.double))
+        #expect(!PlistValue.Kind.creatable(on: .android, suite: "prefs").contains(.double))
+        #expect(PlistValue.Kind.creatable(on: .android, suite: "datastore/settings").contains(.double))
+        #expect(PlistValue.Kind.creatable(on: .iOS, suite: nil) == [.string, .integer, .double, .bool, .date])
+    }
+
+    @Test func knowsWhichStringSetsLineEditingWouldDamage() {
+        #expect(PlistValue.isEditableAsLines(["decaf", "oat milk"]))
+        #expect(!PlistValue.isEditableAsLines(["", "decaf"]))
+        #expect(!PlistValue.isEditableAsLines(["two\nlines"]))
+    }
+
     @Test func keepsLongAndFloatDistinctFromIntegerAndDouble() throws {
         // The kind travels with the value, so an Android `Long` never comes back as an `Int`.
         let values: [PlistValue] = [.integer(7), .long(7), .double(0.5), .float(0.5)]
@@ -77,10 +99,9 @@ struct PlistValueTests {
     }
 
     @Test func offersOnlyKindsThePlatformCanStore() {
-        #expect(PlistValue.Kind.creatable(on: .android).contains(.long))
-        #expect(!PlistValue.Kind.creatable(on: .android).contains(.date))
-        #expect(PlistValue.Kind.creatable(on: .iOS) == [.string, .integer, .double, .bool, .date])
+        #expect(PlistValue.Kind.creatable(on: .android, suite: nil).contains(.long))
+        #expect(!PlistValue.Kind.creatable(on: .android, suite: nil).contains(.date))
         // An app too old to say which platform it runs on is an Apple one.
-        #expect(PlistValue.Kind.creatable(on: nil) == PlistValue.Kind.creatable(on: .iOS))
+        #expect(PlistValue.Kind.creatable(on: nil, suite: nil) == PlistValue.Kind.creatable(on: .iOS, suite: nil))
     }
 }
