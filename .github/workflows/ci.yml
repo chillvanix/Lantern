@@ -35,6 +35,12 @@ jobs:
         run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
       - name: swift test
         run: swift test --parallel
+      # The Claude Code hooks in .claude/hooks enforce the project's git and lint rules; their
+      # tests use throwaway repositories and need only git, jq and SwiftLint.
+      - name: Hook tests
+        run: |
+          command -v swiftlint > /dev/null || brew install swiftlint
+          .claude/hooks/test-hooks.sh
       - name: Generate project
         run: |
           brew install xcodegen

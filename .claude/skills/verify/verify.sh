@@ -40,6 +40,7 @@ build() {
 }
 
 step swiftlint swiftlint lint --strict --quiet
+step "hook tests" .claude/hooks/test-hooks.sh
 step "swift test" swift test --parallel
 if [[ $QUICK == 0 ]]; then
   step xcodegen bash -c 'cd Apps && xcodegen generate --quiet'

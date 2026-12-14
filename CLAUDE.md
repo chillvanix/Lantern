@@ -59,6 +59,8 @@ without a Simulator.
 - Before saying a change is done, run `/verify` (everything CI runs). For UI changes, look at
   the result in the running app, not only at the code; `/ui-check` prepares it for a person.
 - `/pr-review` reviews a PR the way this project expects; `/release` publishes a version.
+- Hooks in `.claude/hooks` enforce the hard rules (git, lint, the build); when one blocks a
+  command, its message says why and what to do instead.
 - Prefer moving logic down into `LanternKit` or the SDK, where `swift test` covers it, over
   adding it to SwiftUI views.
 - Keep the SDK harmless to the app it runs in: debug builds only, nothing that changes the app's
