@@ -1,0 +1,5 @@
+{
+  "fetch" : {
+    "suite" : "group.coffee.brew"
+  }
+}

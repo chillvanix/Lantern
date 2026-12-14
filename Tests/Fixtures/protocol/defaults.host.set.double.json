@@ -1,0 +1,9 @@
+{
+  "set" : {
+    "key" : "discount",
+    "value" : {
+      "type" : "double",
+      "value" : 0.15
+    }
+  }
+}

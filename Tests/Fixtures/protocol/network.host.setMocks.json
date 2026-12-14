@@ -1,0 +1,34 @@
+{
+  "setMocks" : {
+    "_0" : [
+      {
+        "body" : "eyJpdGVtcyI6W10sIm5vdGUiOiLQv9C+0YDQvtC20L3RjNC+In0=",
+        "delay" : 1.5,
+        "headers" : [
+          {
+            "name" : "Content-Type",
+            "value" : "application/json; charset=utf-8"
+          }
+        ],
+        "id" : "3F2504E0-4F89-11D3-9A0C-0305E82C3301",
+        "isEnabled" : true,
+        "method" : "GET",
+        "name" : "Empty cart ✨",
+        "statusCode" : 200,
+        "urlPattern" : "https://api.brew.coffee/v2/cart*"
+      },
+      {
+        "body" : "",
+        "delay" : 0,
+        "headers" : [
+
+        ],
+        "id" : "3F2504E0-4F89-11D3-9A0C-0305E82C3302",
+        "isEnabled" : false,
+        "name" : "",
+        "statusCode" : 204,
+        "urlPattern" : "*/analytics/*"
+      }
+    ]
+  }
+}

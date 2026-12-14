@@ -1,0 +1,9 @@
+{
+  "set" : {
+    "key" : "lastSync",
+    "value" : {
+      "type" : "date",
+      "value" : 1796290860000
+    }
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "status" : {
+    "_0" : {
+      "alertsEnabled" : true,
+      "authorization" : "authorized",
+      "badgesEnabled" : true,
+      "delivered" : [
+        {
+          "body" : "Flat White ×2 is waiting at the counter.",
+          "categoryIdentifier" : "ORDER",
+          "date" : 1796377250000,
+          "id" : "9E2C4F3A-0B1D-4C6E-8F4A-9D315A1B77C2",
+          "isRemote" : true,
+          "subtitle" : "",
+          "threadIdentifier" : "orders",
+          "title" : "Your order is ready",
+          "userInfoJSON" : "{\"aps\":{\"alert\":{\"body\":\"Flat White ×2\",\"title\":\"Ready\"}},\"orderId\":\"ord_51k2m\"}"
+        },
+        {
+          "body" : "Time for coffee ☕️",
+          "categoryIdentifier" : "",
+          "date" : 1796377240000,
+          "id" : "reminder-1",
+          "isRemote" : false,
+          "subtitle" : "",
+          "threadIdentifier" : "",
+          "title" : ""
+        }
+      ],
+      "isRegisteredForRemoteNotifications" : true,
+      "soundsEnabled" : false
+    }
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "listing" : {
+    "_0" : {
+      "items" : [
+        {
+          "childCount" : 3,
+          "isDirectory" : true,
+          "modified" : 1796377200000,
+          "name" : "Documents",
+          "path" : "Documents",
+          "size" : 0
+        },
+        {
+          "childCount" : 4,
+          "isDirectory" : true,
+          "modified" : 1796377140000,
+          "name" : "Library",
+          "path" : "Library",
+          "size" : 0
+        },
+        {
+          "isDirectory" : false,
+          "isSymbolicLink" : true,
+          "name" : "Latest.sqlite",
+          "path" : "Latest.sqlite",
+          "size" : 0
+        },
+        {
+          "childCount" : 2,
+          "isDirectory" : true,
+          "modified" : 1796377230000,
+          "name" : "@group.coffee.brew",
+          "path" : "@group.coffee.brew",
+          "size" : 0
+        },
+        {
+          "isDirectory" : false,
+          "modified" : 1796377259999,
+          "name" : "receipt 🧾.pdf",
+          "path" : "receipt 🧾.pdf",
+          "size" : 5368709120
+        }
+      ],
+      "path" : ""
+    }
+  }
+}
