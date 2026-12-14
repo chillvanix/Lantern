@@ -236,6 +236,12 @@ The repository is a Swift package plus two apps:
 | `Apps/Mac` | The Mac app (SwiftUI, Observation). |
 | `Apps/Demo` | *Brew*, a small iOS app that exercises every inspector. |
 
+The wire protocol is specified for any language in [docs/protocol](docs/protocol/README.md):
+framing, handshake, every message's exact JSON, limits, and discovery.
+[Tests/Fixtures/protocol](Tests/Fixtures/protocol) holds a golden sample of every message,
+recorded from the Swift models and checked both ways by `swift test`; other implementations
+are tested against the same files.
+
 ### Design notes
 
 **Typed messages per plugin.** Each inspector is a `Channel` with its own `HostMessage` and `DeviceMessage` enums. A frame carries the plugin id and that plugin's JSON body, so plugins evolve independently and an older Mac app ignores plugins it doesn't know.

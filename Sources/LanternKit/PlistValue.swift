@@ -24,8 +24,8 @@ public indirect enum PlistValue: Hashable, Sendable {
         public var title: String {
             switch self {
             case .string: "String"
-            case .integer: "Number"
-            case .double: "Decimal"
+            case .integer: "Int"
+            case .double: "Double"
             case .bool: "Boolean"
             case .date: "Date"
             case .data: "Data"

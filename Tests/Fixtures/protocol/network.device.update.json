@@ -1,0 +1,40 @@
+{
+  "update" : {
+    "_0" : [
+      {
+        "duration" : 0.245,
+        "id" : "A1B2C3D4-0000-4000-8000-000000000001",
+        "method" : "GET",
+        "requestHeaders" : [
+          {
+            "name" : "Accept",
+            "value" : "application/json"
+          },
+          {
+            "name" : "Authorization",
+            "value" : "<redacted by Lantern>"
+          }
+        ],
+        "responseBody" : {
+          "contentType" : "application/json",
+          "data" : "eyJkcmlua3MiOlsiRmxhdCBXaGl0ZSIsItCa0LDQv9GD0YfQuNC90L4iXSwib3BlbiI6dHJ1ZX0=",
+          "totalSize" : 56
+        },
+        "responseHeaders" : [
+          {
+            "name" : "Content-Type",
+            "value" : "application/json"
+          },
+          {
+            "name" : "Set-Cookie",
+            "value" : "<redacted by Lantern>"
+          }
+        ],
+        "startDate" : 1796377261000,
+        "state" : "completed",
+        "statusCode" : 200,
+        "url" : "https://api.brew.coffee/v2/menu?lang=uk&q=%D0%BA%D0%B0%D0%B2%D0%B0"
+      }
+    ]
+  }
+}

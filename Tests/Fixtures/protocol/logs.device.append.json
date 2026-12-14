@@ -1,0 +1,16 @@
+{
+  "append" : {
+    "_0" : [
+      {
+        "category" : "Sync",
+        "date" : 1796377260060,
+        "id" : "B0000000-0000-4000-8000-000000000006",
+        "level" : 5,
+        "location" : "Sync.swift:9",
+        "message" : "Привіт 👋🏽 مرحبا 你好 — \"quoted\" \\ back/slash\ttab\nnew line and a NUL \u0000 and a bell \u0007",
+        "origin" : "lantern",
+        "subsystem" : "coffee.brew"
+      }
+    ]
+  }
+}

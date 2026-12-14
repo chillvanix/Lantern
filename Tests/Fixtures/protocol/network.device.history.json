@@ -1,0 +1,142 @@
+{
+  "history" : {
+    "_0" : [
+      {
+        "duration" : 0.245,
+        "id" : "A1B2C3D4-0000-4000-8000-000000000001",
+        "method" : "GET",
+        "requestHeaders" : [
+          {
+            "name" : "Accept",
+            "value" : "application/json"
+          },
+          {
+            "name" : "Authorization",
+            "value" : "<redacted by Lantern>"
+          }
+        ],
+        "responseBody" : {
+          "contentType" : "application/json",
+          "data" : "eyJkcmlua3MiOlsiRmxhdCBXaGl0ZSIsItCa0LDQv9GD0YfQuNC90L4iXSwib3BlbiI6dHJ1ZX0=",
+          "totalSize" : 56
+        },
+        "responseHeaders" : [
+          {
+            "name" : "Content-Type",
+            "value" : "application/json"
+          },
+          {
+            "name" : "Set-Cookie",
+            "value" : "<redacted by Lantern>"
+          }
+        ],
+        "startDate" : 1796377261000,
+        "state" : "completed",
+        "statusCode" : 200,
+        "url" : "https://api.brew.coffee/v2/menu?lang=uk&q=%D0%BA%D0%B0%D0%B2%D0%B0"
+      },
+      {
+        "duration" : 1.032,
+        "id" : "A1B2C3D4-0000-4000-8000-000000000002",
+        "method" : "POST",
+        "requestBody" : {
+          "contentType" : "application/octet-stream",
+          "data" : "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/w==",
+          "totalSize" : 256
+        },
+        "requestHeaders" : [
+          {
+            "name" : "Content-Type",
+            "value" : "application/octet-stream"
+          }
+        ],
+        "responseBody" : {
+          "contentType" : "image/png",
+          "data" : "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+          "totalSize" : 3145728
+        },
+        "responseHeaders" : [
+          {
+            "name" : "Content-Type",
+            "value" : "image/png"
+          }
+        ],
+        "startDate" : 1796377262000,
+        "state" : "completed",
+        "statusCode" : 201,
+        "url" : "https://cdn.brew.coffee/upload"
+      },
+      {
+        "duration" : 0.002,
+        "errorDescription" : "The Internet connection appears to be offline.",
+        "id" : "A1B2C3D4-0000-4000-8000-000000000003",
+        "method" : "PUT",
+        "requestHeaders" : [
+
+        ],
+        "responseHeaders" : [
+
+        ],
+        "startDate" : 1796377263000,
+        "state" : "failed",
+        "url" : "https://api.brew.coffee/v2/orders"
+      },
+      {
+        "duration" : 0.051,
+        "id" : "A1B2C3D4-0000-4000-8000-000000000004",
+        "method" : "GET",
+        "redirectedTo" : "https://brew.coffee/menu",
+        "requestHeaders" : [
+
+        ],
+        "responseHeaders" : [
+          {
+            "name" : "Location",
+            "value" : "https://brew.coffee/menu"
+          }
+        ],
+        "startDate" : 1796377264000,
+        "state" : "completed",
+        "statusCode" : 301,
+        "url" : "http://brew.coffee/menu"
+      },
+      {
+        "duration" : 1.5,
+        "id" : "A1B2C3D4-0000-4000-8000-000000000005",
+        "method" : "GET",
+        "mockRuleID" : "3F2504E0-4F89-11D3-9A0C-0305E82C3301",
+        "requestHeaders" : [
+
+        ],
+        "responseBody" : {
+          "contentType" : "application/json; charset=utf-8",
+          "data" : "eyJpdGVtcyI6W10sIm5vdGUiOiLQv9C+0YDQvtC20L3RjNC+In0=",
+          "totalSize" : 38
+        },
+        "responseHeaders" : [
+          {
+            "name" : "Content-Type",
+            "value" : "application/json; charset=utf-8"
+          }
+        ],
+        "startDate" : 1796377265000,
+        "state" : "completed",
+        "statusCode" : 200,
+        "url" : "https://api.brew.coffee/v2/cart"
+      },
+      {
+        "id" : "A1B2C3D4-0000-4000-8000-000000000006",
+        "method" : "GET",
+        "requestHeaders" : [
+
+        ],
+        "responseHeaders" : [
+
+        ],
+        "startDate" : 1796377266000,
+        "state" : "pending",
+        "url" : "wss://live.brew.coffee/orders"
+      }
+    ]
+  }
+}
