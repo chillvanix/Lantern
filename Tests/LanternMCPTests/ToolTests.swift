@@ -96,11 +96,64 @@ struct ToolTests {
         #expect(!date.isError, "\(date.text)")
         #expect(session.defaults["group.brew"]?.first?.value == .date(Date(timeIntervalSince1970: 1_777_636_800)))
 
-        _ = await harness.call("defaults_set", ["key": "config", "value": ["type": "dictionary", "value": ["retries": 3, "beta": true]]])
+        _ = await harness.call("defaults_set", ["key": "config", "value": ["type": "dictionary", "value": [
+            "retries": ["type": "integer", "value": 3], "beta": ["type": "bool", "value": true],
+        ]]])
         #expect(session.defaults[nil]?.first { $0.key == "config" }?.value == .dictionary(["retries": .integer(3), "beta": .bool(true)]))
+
+        let plain = await harness.call("defaults_set", ["key": "x", "value": ["type": "array", "value": [1, 2]]])
+        #expect(plain.isError && plain.text.contains("item 0 of `value`"), "members are typed too")
 
         let mismatch = await harness.call("defaults_set", ["key": "x", "value": ["type": "integer", "value": "seven"]])
         #expect(mismatch.isError && mismatch.text.contains("integer"))
+    }
+
+    /// Regression: members of arrays and dictionaries went out as plain JSON and came back
+    /// typed by their JSON type, so a round trip turned dates and data into strings and a
+    /// whole double into an integer, and reported success.
+    @Test func defaultsRoundTripKeepsMemberTypes() async throws {
+        let value = PlistValue.dictionary([
+            "seen": .date(Date(timeIntervalSince1970: 1_777_636_800.25)),
+            "token": .data(Data([0xFF, 0x00])),
+            "ratio": .double(1),
+            "tags": .array([.string("a"), .array([.integer(1), .bool(false)])]),
+        ])
+        session.defaults[nil] = [DefaultsEntry(key: "state", value: value)]
+
+        let read = await harness.call("defaults_get", ["key": "state"])
+        let members = try #require(read["value"]?["value"])
+        #expect(members["ratio"] == ["type": "double", "value": 1])
+        #expect(members["token"] == ["type": "data", "value": "/wA="])
+        #expect(members["seen"]?["type"] == "date")
+        session.defaults[nil] = []
+
+        let written = await harness.call("defaults_set", ["key": "state", "value": try #require(read["value"])])
+
+        #expect(!written.isError, "\(written.text)")
+        let stored = try #require(session.defaults[nil]?.first { $0.key == "state" }?.value)
+        #expect(stored.isEquivalent(to: value))
+        #expect(written["value"] == read["value"])
+    }
+
+    @Test func defaultsCutLargeValuesAndRefuseToWriteThemBack() async throws {
+        let long = String(repeating: "a", count: 100)
+        session.defaults[nil] = [
+            DefaultsEntry(key: "cache", value: .array([.string(long), .data(Data(count: 100))])),
+            DefaultsEntry(key: "short", value: .string("ok")),
+        ]
+
+        let reply = await harness.call("defaults_get", ["max_value_bytes": 10])
+
+        let entries = reply["entries"]?.array ?? []
+        let members = try #require(entries.first?["value"]?["value"]?.array)
+        #expect(members[0] == ["type": "string", "value": "aaaaaaaaaa", "size": 100, "returned_bytes": 10, "truncated": true])
+        #expect(members[1]["type"] == "data" && members[1]["returned_bytes"] == 10)
+        #expect(entries.first?["value_truncated"] == true)
+        #expect(entries.last?["value_truncated"] == false)
+        #expect(entries.last?["value"] == ["type": "string", "value": "ok"])
+
+        let writeBack = await harness.call("defaults_set", ["key": "cache", "value": try #require(entries.first?["value"])])
+        #expect(writeBack.isError && writeBack.text.contains("max_value_bytes"))
     }
 
     @Test func defaultsRemoveSaysWhetherTheKeyExisted() async {

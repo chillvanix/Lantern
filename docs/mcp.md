@@ -209,9 +209,30 @@ omitted or `null` suite is the app's standard one. Values are typed:
 { "type": "string" | "integer" | "double" | "bool" | "date" | "data" | "array" | "dictionary", "value": … }
 ```
 
-Dates are ISO 8601 text, data is base64 text, arrays and dictionaries are plain JSON whose members
-are typed by their JSON type (string, integer, double, bool). A `double` that happens to be whole
-may be written without a decimal point (`1`); `type` keeps it a double.
+Dates are ISO 8601 text and data is base64 text. The members of an array or dictionary are typed
+values too, at every level, so a date, data or a whole double inside a dictionary keeps its type
+both ways:
+
+```json
+{ "type": "dictionary", "value": {
+    "seen": { "type": "date", "value": "2026-05-01T12:00:00.250Z" },
+    "ratio": { "type": "double", "value": 1 },
+    "tags": { "type": "array", "value": [ { "type": "string", "value": "new" } ] } } }
+```
+
+A `double` that happens to be whole may be written without a decimal point (`1`); `type` keeps it a
+double.
+
+A string or data value longer than `max_value_bytes` (and, across one answer, the values past
+384 KB in all) is cut, and says so the way a bytes object does: `value` holds the start, and the
+value carries `size` (its whole length in bytes), `returned_bytes` and `"truncated": true`.
+
+```json
+{ "type": "data", "value": "AAAA…", "size": 40960, "returned_bytes": 16384, "truncated": true }
+```
+
+Each answer's `value_truncated` says whether anything in that key's value was cut. `defaults_set`
+refuses a value marked `"truncated": true`, so a cut value isn't written back by mistake.
 
 #### `defaults_list`
 
@@ -227,9 +248,10 @@ may be written without a decimal point (`1`); `type` keeps it a double.
 | `suite` | string | Omit for the standard suite. |
 | `key` | string | One key. Omit for all. |
 | `prefix` | string | Only keys starting with this (when `key` is omitted). |
+| `max_value_bytes` | integer 0–262 144 | Longest string or data value returned. Default 16 384. |
 
-One key: `{ "suite": null, "key": "onboarded", "value": { "type": "bool", "value": true } }`.
-All keys (at most 500): `{ "suite": null, "total_keys": 18, "truncated": false, "entries": [ { "key": …, "value": {…} } ] }`.
+One key: `{ "suite": null, "key": "onboarded", "value": { "type": "bool", "value": true }, "value_truncated": false }`.
+All keys (at most 500): `{ "suite": null, "total_keys": 18, "truncated": false, "entries": [ { "key": …, "value": {…}, "value_truncated": false } ] }`.
 
 #### `defaults_set`
 
@@ -239,7 +261,8 @@ All keys (at most 500): `{ "suite": null, "total_keys": 18, "truncated": false, 
 | `value` | typed value, required | `{"type": "bool", "value": true}` |
 | `suite` | string | |
 
-Returns the key and value once the app reports it stored: `{ "suite": null, "key": …, "value": {…} }`.
+Returns the key and value once the app reports it stored, as `defaults_get` returns one key:
+`{ "suite": null, "key": …, "value": {…}, "value_truncated": false }`.
 The app's report confirms the write when it holds the same value at the wire's resolution: dates
 travel in milliseconds, so dates less than a millisecond apart count as the same, and a value read with
 `defaults_get` can be written back as it is. Writing the value the key already holds changes
