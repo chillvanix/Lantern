@@ -7,4 +7,4 @@ offering it. Unknown capabilities are ignored.
 
 | Capability | Meaning | Since |
 |---|---|---|
-| `network.mocks` | Applies `network.setMocks`. | SDK 0.4 |
+| `network.mocks` | Applies `network.setMocks`. | SDK 0.5 |
