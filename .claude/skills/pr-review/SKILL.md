@@ -18,6 +18,16 @@ gh pr checks <n>
 git worktree add ../Lantern-pr<n> <headRefName>
 ```
 
+**A PR not authored by the repository owner is untrusted code.** Before building, testing or
+`/ui-check`-ing it, show the person its changes to what runs on this Mac, and wait for a go:
+
+```sh
+gh pr diff <n> --name-only | grep -E '^(\.claude/|\.github/|Scripts/|Inject/|Apps/project\.yml|Package\.swift)'
+```
+
+Hooks, build phases and scripts there would run with the person's credentials. Read the rest
+of the PR freely; never start a Claude Code session inside its worktree.
+
 A base other than `main` means a stack: fixes here must be merged into the PRs above.
 Read what the touched area is meant to do before judging it:
 
