@@ -94,19 +94,35 @@ public final class LineChannel: Sendable {
         writer.async { source.cancel() }
     }
 
+    /// Writes all of `data`, waiting for room when the descriptor is non-blocking and full.
+    /// `false` means the peer is gone.
     private static func writeAll(_ data: Data, to descriptor: Int32) -> Bool {
         data.withUnsafeBytes { buffer in
             guard let base = buffer.baseAddress else { return true }
             var offset = 0
             while offset < buffer.count {
                 let written = write(descriptor, base + offset, buffer.count - offset)
-                if written < 0 {
-                    if errno == EINTR { continue }
+                if written >= 0 {
+                    offset += written
+                } else if errno == EAGAIN || errno == EWOULDBLOCK {
+                    // stdout may be non-blocking (a parent that set O_NONBLOCK on a shared pipe):
+                    // a full pipe means a slow reader, not a gone one.
+                    guard waitUntilWritable(descriptor) else { return false }
+                } else if errno != EINTR {
                     return false
                 }
-                offset += written
             }
             return true
         }
+    }
+
+    /// Blocks the writer queue until `descriptor` can take more bytes. `false` on a poll error;
+    /// a closed peer shows as writable, and the next write then reports it.
+    private static func waitUntilWritable(_ descriptor: Int32) -> Bool {
+        var request = pollfd(fd: descriptor, events: Int16(POLLOUT), revents: 0)
+        while poll(&request, 1, -1) < 0 {
+            if errno != EINTR { return false }
+        }
+        return true
     }
 }

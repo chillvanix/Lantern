@@ -8,9 +8,41 @@ import Foundation
 import Testing
 @testable import LanternMCP
 
-/// The byte-level transport: claiming the socket path.
+/// The byte-level transport: channels over pipes, and claiming the socket path.
 @Suite("MCP transport", .timeLimit(.minutes(1)))
 struct TransportTests {
+    // MARK: - LineChannel
+
+    /// A non-blocking descriptor that is full means a slow reader, not a gone one.
+    @Test func aFullNonBlockingPipeIsWaitedOnNotAbandoned() async throws {
+        let input = try makePipe()
+        let output = try makePipe()
+        defer { [input.read, input.write, output.write].forEach { Darwin.close($0) } }
+        _ = fcntl(output.write, F_SETFL, fcntl(output.write, F_GETFL) | O_NONBLOCK)
+        let channel = LineChannel(readDescriptor: input.read, writeDescriptor: output.write, ownsDescriptors: false, label: "test")
+
+        // Far more than a pipe's buffer (16 to 64 KB), so writing hits EAGAIN many times.
+        let payload = Data(repeating: UInt8(ascii: "a"), count: 1_000_000)
+        channel.send(payload)
+        channel.send(Data("end".utf8))
+        let expected = payload + Data("\nend\n".utf8)
+        let reader = Task.detached { () -> Data in
+            var received = Data()
+            var chunk = [UInt8](repeating: 0, count: 8_192)
+            while received.count < expected.count {
+                usleep(200) // A slow reader.
+                let count = read(output.read, &chunk, chunk.count)
+                guard count > 0 else { break }
+                received.append(contentsOf: chunk[0..<count])
+            }
+            return received
+        }
+        let received = await reader.value
+        #expect(received.count == expected.count)
+        #expect(received == expected)
+        channel.close()
+    }
+
     // MARK: - Claiming the socket path
 
     @Test func aSecondListenerOnTheSamePathIsInUse() throws {
@@ -43,4 +75,11 @@ struct TransportTests {
         let probe = try UnixSocket.connect(to: path)
         Darwin.close(probe)
     }
+}
+
+/// A raw pipe: bytes written to `write` come out of `read`.
+private func makePipe() throws -> (read: Int32, write: Int32) {
+    var descriptors: [Int32] = [0, 0]
+    guard pipe(&descriptors) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    return (descriptors[0], descriptors[1])
 }
