@@ -9,7 +9,9 @@ import Foundation
 /// `tools/list` and `tools/call`, and honours `notifications/cancelled`.
 ///
 /// Calls run concurrently, each in its own task, so a slow one (waiting for the app to list a
-/// big folder) doesn't hold up the others; answers go out as they finish, matched by id.
+/// big folder) doesn't hold up the others; answers go out as they finish, matched by id. At
+/// most ``maximumConcurrentCalls`` run at once: a client firing calls faster than the app
+/// answers gets told the server is busy rather than piling up work without bound.
 ///
 /// Why hand-written rather than the official Swift SDK: the protocol surface a tools-only
 /// server needs is these four methods over newline-delimited JSON, about as much code as an
@@ -22,6 +24,10 @@ public actor MCPServer {
     /// A result longer than this is replaced by an error asking for a narrower query: a model's
     /// context is finite, and a megabyte of JSON is never what it wanted.
     public static let maximumResultLength = 1_048_576
+
+    /// Tool calls one client may have running at once. Far above what an agent does (a few in
+    /// parallel); low enough that a runaway loop can't queue thousands of requests to the app.
+    public static let maximumConcurrentCalls = 32
 
     /// What `tools/call` answers when there is no host to inspect (the bridge, with the app closed).
     public static let offlineMessage = """
@@ -190,6 +196,11 @@ public actor MCPServer {
         }
         guard running[id] == nil else {
             reply(JSONRPC.response(id: id, error: .invalidRequest("Request id \(id) is already in use by a call in progress.")), to: replyTo)
+            return
+        }
+        guard running.count < Self.maximumConcurrentCalls else {
+            let message = "The server is busy: \(running.count) tool calls are in progress. Wait for some to finish, then retry."
+            reply(JSONRPC.response(id: id, error: .serverBusy(message)), to: replyTo)
             return
         }
         let inspector = inspector

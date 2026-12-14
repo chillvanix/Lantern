@@ -127,6 +127,8 @@ public enum JSONRPC {
         public static func methodNotFound(_ method: String) -> ErrorObject { ErrorObject(code: -32601, message: "Method not found: \(method)") }
         public static func invalidParams(_ detail: String) -> ErrorObject { ErrorObject(code: -32602, message: detail) }
         public static func internalError(_ detail: String) -> ErrorObject { ErrorObject(code: -32603, message: detail) }
+        /// In the range JSON-RPC leaves to servers (-32000 to -32099).
+        public static func serverBusy(_ detail: String) -> ErrorObject { ErrorObject(code: -32000, message: detail) }
     }
 
     // MARK: - Writing

@@ -192,4 +192,24 @@ struct MCPServerTests {
         #expect(!quick.isError)
         await harness.server.cancelAll()
     }
+
+    @Test func callsBeyondTheLimitAreToldTheServerIsBusy() async {
+        let slow = FakeSession()
+        slow.hangs = true
+        let harness = ServerHarness(inspector: FakeInspector(sessions: [slow]))
+        for id in 0..<MCPServer.maximumConcurrentCalls {
+            await harness.send(method: "tools/call", params: ["name": "defaults_list"], id: 1_000 + id)
+        }
+        let refused = await harness.request("tools/call", ["name": "defaults_list"])
+        #expect(refused["error"]?["code"] == .integer(-32000))
+        #expect(refused["error"]?["message"]?.string?.contains("busy") == true)
+        // Requests that start no call are still served.
+        #expect(await harness.request("ping")["result"] == [:])
+
+        // Calls that end free their places.
+        await harness.server.cancelAll()
+        let accepted = await harness.call("list_sessions")
+        #expect(!accepted.isError)
+        await harness.server.cancelAll()
+    }
 }

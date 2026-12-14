@@ -90,9 +90,10 @@ flowchart LR
   `id` is neither a string nor an integer is answered with an error under a `null` id; responses
   are never answered.
 - **Concurrency.** Each connection's server is an actor; tool calls run concurrently in their own
-  tasks and hop to the main actor only to touch the model. Socket reads use dispatch sources and
-  writes their own queue, so nothing blocks the main thread, and a cancelled call stops waiting for
-  the app.
+  tasks and hop to the main actor only to touch the model. At most 32 calls run at once per
+  connection; one more is refused with error `-32000` saying the server is busy. Socket reads use
+  dispatch sources and writes their own queue, so nothing blocks the main thread, and a cancelled
+  call stops waiting for the app.
 
 ## Conventions
 
