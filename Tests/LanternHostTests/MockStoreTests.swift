@@ -36,6 +36,13 @@ struct MockRuleCheckTests {
         #expect(normalized.id == rule.id)
     }
 
+    @Test(arguments: ["", "  "])
+    func aBlankMethodMeansAnyMethod(method: String) {
+        let rule = MockRule(method: method, urlPattern: "https://api.test/*").normalized()
+        #expect(rule.method == nil)
+        #expect(rule.matches(method: "POST", url: "https://api.test/a"))
+    }
+
     @Test func labelsAJSONBodyOnlyWhenNothingElseDoes() {
         let json = MockRule(urlPattern: "*", body: Data(#"{"ok":true}"#.utf8)).normalized()
         #expect(json.headers == [HTTPHeader(name: "Content-Type", value: "application/json")])
@@ -88,6 +95,22 @@ struct MockStoreTests {
         #expect(throws: InvalidMockRule.self) { try store.saveChecked([first, broken], for: app) }
 
         #expect(store.rules(for: app).allSatisfy { $0.isEnabled }, "the valid rule wasn't changed either")
+    }
+
+    /// Regression: rules over the message limit were saved and reported as saved, but the
+    /// session skipped sending them, so the app never had them.
+    @Test func refusesAListTheAppCouldNotBeSent() throws {
+        let small = MockRule(urlPattern: "https://api.test/a", body: Data(count: 1_000))
+        try store.saveChecked([small], for: app)
+        // Bodies travel as base64, a third larger: this one alone is over the limit.
+        let large = MockRule(urlPattern: "https://api.test/b", body: Data(count: WireFrame.maximumHostMessageLength * 3 / 4))
+
+        #expect {
+            try store.saveChecked([large], for: app)
+        } throws: { error in
+            (error as? InvalidMockRule)?.reason.contains("No rule was changed") == true
+        }
+        #expect(store.rules(for: app) == [small.normalized()])
     }
 
     @Test func savingReplacesInPlaceAndAppendsNewRules() throws {

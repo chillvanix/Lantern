@@ -321,7 +321,7 @@ Rule fields as arguments (for `mocks_add` and `mocks_update`):
 | Argument | Type | |
 |---|---|---|
 | `url_pattern` | string | `*` matches any run of characters. Without `?` the query string is ignored. Case-insensitive. Required for `mocks_add`. |
-| `method` | string or `null` | `null` or omitted: any method. |
+| `method` | string or `null` | `null`, omitted or blank: any method. |
 | `status` | integer 100–599 | Default 200. |
 | `headers` | `[{name, value}]` | A JSON body without `Content-Type` gets `application/json`. |
 | `body` / `body_base64` | string | One of the two. |
@@ -340,7 +340,8 @@ app) is used. Results carry `app_id`.
 
 Adds at the end of the list and sends the list to the app's connected sessions.
 `{ "app_id": …, "rule": { … } }`. Validated as Lantern's editor validates; a failure is a tool error
-saying why.
+saying why. The app receives an app's whole list in one message of at most 1 MB, bodies (as
+base64) included: a change that would take the list over it is refused, and nothing is changed.
 
 #### `mocks_update`
 
