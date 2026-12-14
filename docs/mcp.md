@@ -122,7 +122,9 @@ cover it.
   `returned_bytes` counts the bytes `content` holds: when a cut text ends inside a multi-byte
   character, that partial character is left out and not counted.
   Log messages over 4000 characters end in `… [truncated: N more characters]`. A result over 1 MB
-  is refused with a message asking for less.
+  is refused with a message asking for less. The size limits on arguments (`max_bytes`,
+  `max_body_bytes`, …) keep a result under it, base64 included, and tools that change something
+  return small results, so the refusal never follows a change that already happened.
 
 **Errors.** Anything the model can fix or act on (a wrong argument, an app that isn't connected,
 a file that doesn't exist, a rule that fails validation) is a tool result with `isError: true` and a
@@ -300,7 +302,7 @@ network. `redirected_to` is set on a followed 3xx (the next hop is its own reque
 
 #### `network_get`
 
-`request_id` (required), `max_body_bytes` (0–1 048 576, default 16 384, per body). The summary
+`request_id` (required), `max_body_bytes` (0–262 144, default 16 384, per body). The summary
 fields plus:
 
 ```json
@@ -329,7 +331,7 @@ A rule answers matching requests inside the app instead of the network. Rules be
 (`app_id`), apply to every launch while Lantern is connected, and are tried in order: the first
 enabled match wins.
 
-A rule as returned:
+A rule as `mocks_list` returns it:
 
 ```json
 { "rule_id": "…", "enabled": true, "name": "Menu down", "method": "GET",
@@ -355,21 +357,34 @@ Rule fields as arguments (for `mocks_add` and `mocks_update`):
 Every mock tool also takes `app_id`; without it, the app of `session_id` (or of the only connected
 app) is used. Results carry `app_id`.
 
+The tools that change rules return them without headers and body (the caller just sent those,
+and a body can be large), with the body's length instead:
+
+```json
+{ "rule_id": "…", "enabled": true, "name": "Menu down", "method": "GET",
+  "url_pattern": "https://api.example.com/menu*", "status": 503, "body_bytes": 16, "delay_seconds": 1.5 }
+```
+
 #### `mocks_list`
 
-`{ "app_id": "coffee.brew.ios", "rules": [ … ] }`. Bodies over 16 KB are cut.
+| Argument | Type | |
+|---|---|---|
+| `limit` | integer 1–500 | Rules from the top of the list. Default 50. |
+| `max_body_bytes` | integer 0–65 536 | Longest body returned, per rule. Default 4096. |
+
+`{ "app_id": "coffee.brew.ios", "total_rules": 3, "returned": 3, "rules": [ … ] }`.
 
 #### `mocks_add`
 
 Adds at the end of the list and sends the list to the app's connected sessions.
-`{ "app_id": …, "rule": { … } }`. Validated as Lantern's editor validates; a failure is a tool error
+`{ "app_id": …, "rule": { …without headers and body… } }`. Validated as Lantern's editor validates; a failure is a tool error
 saying why. The app receives an app's whole list in one message of at most 1 MB, bodies (as
 base64) included: a change that would take the list over it is refused, and nothing is changed.
 
 #### `mocks_update`
 
 `rule_id` (required) and any rule fields; the others stay. The rule keeps its place.
-`{ "app_id": …, "rule": { … } }`.
+`{ "app_id": …, "rule": { …without headers and body… } }`.
 
 #### `mocks_remove`
 
@@ -377,7 +392,8 @@ base64) included: a change that would take the list over it is refused, and noth
 
 #### `mocks_set_enabled`
 
-`enabled` (required), and `rule_ids` or `all_rules: true`. `{ "app_id": …, "rules": [ … ] }`.
+`enabled` (required), and `rule_ids` or `all_rules: true`.
+`{ "app_id": …, "rules": [ { "rule_id": "…", "enabled": false, "name": "Menu down" } ] }`.
 All or nothing: if one of the rules fails validation (one saved by an older Lantern, say), the
 error names it and no rule is changed.
 

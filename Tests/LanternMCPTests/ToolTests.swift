@@ -204,6 +204,13 @@ struct ToolTests {
         #expect(reply["request_body"] == .null)
     }
 
+    @Test func bodiesAreCappedBelowTheResultLimit() async {
+        let transaction = HTTPTransaction(url: "https://api.test/a", method: "GET")
+        session.transactions = [transaction]
+        let reply = await harness.call("network_get", ["request_id": .string(transaction.id.uuidString), "max_body_bytes": 1_048_576])
+        #expect(reply.isError && reply.text.contains("max_body_bytes"))
+    }
+
     @Test func networkAsCurlAndUnknownRequests() async {
         let transaction = HTTPTransaction(url: "https://api.test/a", method: "DELETE")
         session.transactions = [transaction]
@@ -254,6 +261,34 @@ struct ToolTests {
         let removed = await harness.call("mocks_remove", ["rule_ids": [.string(ruleID), .string(stranger)]])
         #expect(removed["removed"] == [.string(ruleID)])
         #expect(removed["not_found"] == [.string(stranger)])
+        #expect(inspector.mocks.rules(for: "coffee.brew").isEmpty)
+    }
+
+    /// The result cap only refuses a result after the tool ran, so tools that change rules
+    /// return small results whatever the bodies hold.
+    @Test func mockResultsStaySmall() async throws {
+        let body = String(repeating: "x", count: 600_000)
+        let added = await harness.call("mocks_add", ["url_pattern": "https://api.test/big", "body": .string(body)])
+        #expect(!added.isError, "\(added.text)")
+        #expect(added["rule"]?["body"] == nil && added["rule"]?["headers"] == nil)
+        #expect(added["rule"]?["body_bytes"] == 600_000)
+
+        let disabled = await harness.call("mocks_set_enabled", ["all_rules": true, "enabled": false])
+        #expect(disabled["rules"]?.array.first == [
+            "rule_id": .string(try #require(added["rule"]?["rule_id"]?.string)), "enabled": false, "name": "",
+        ])
+
+        inspector.mocks.save(MockRule(urlPattern: "https://api.test/second"), for: "coffee.brew")
+        let listed = await harness.call("mocks_list", ["limit": 1, "max_body_bytes": 10])
+        #expect(listed["total_rules"] == 2 && listed["returned"] == 1)
+        #expect(listed["rules"]?.array.first?["body"]?["returned_bytes"] == 10)
+        #expect(listed["rules"]?.array.first?["body"]?["size"] == 600_000)
+    }
+
+    @Test func aRuleListTooLargeToSendIsRefused() async {
+        let body = String(repeating: "x", count: 800_000)
+        let reply = await harness.call("mocks_add", ["url_pattern": "https://api.test/huge", "body": .string(body)])
+        #expect(reply.isError && reply.text.contains("No rule was changed"))
         #expect(inspector.mocks.rules(for: "coffee.brew").isEmpty)
     }
 
