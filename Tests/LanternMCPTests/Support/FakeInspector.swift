@@ -69,6 +69,8 @@ final class FakeSession: InspectedSession {
     private(set) var pushes: [String] = []
     /// Set to make device round trips wait until cancelled, like an app paused in the debugger.
     var hangs = false
+    /// Set to make device round trips fail with this error.
+    var failure: (any Error)?
 
     init(appName: String = "Brew", bundleID: String = "coffee.brew", id: UUID = UUID()) {
         self.id = id
@@ -83,6 +85,7 @@ final class FakeSession: InspectedSession {
 
     private func roundTrip() async throws {
         guard state == .connected else { throw FakeError("\(info?.appName ?? "The app") isn't connected.") }
+        if let failure { throw failure }
         if hangs {
             try await Task.sleep(for: .seconds(3_600))
         }

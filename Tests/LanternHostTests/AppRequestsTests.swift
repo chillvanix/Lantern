@@ -143,6 +143,18 @@ struct AppRequestsTests {
         #expect(app.windowMessages.isEmpty, "the answer nobody waits for any more must not move the file browser")
     }
 
+    @Test func anUnconfirmedDeleteIsReportedAsUnknown() async {
+        app.files = ["Documents/big": Data()]
+        app.isSilent = true
+
+        await #expect(throws: SessionError.deleteUnconfirmed(appName: "Brew", path: "Documents/big")) {
+            try await app.removeItem(at: "/Documents/big", timeout: .milliseconds(10))
+        }
+        let message = SessionError.deleteUnconfirmed(appName: "Brew", path: "Documents/big").localizedDescription
+        #expect(message.contains("unknown") && !message.contains("try again"))
+        #expect(app.replies.abandonedCount == 1, "its late listing will be dropped")
+    }
+
     // MARK: Network, logs, push
 
     @Test func clearsAndPushRequestsWaitForTheApp() async throws {

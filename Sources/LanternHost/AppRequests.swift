@@ -11,6 +11,8 @@ public enum SessionError: LocalizedError, Equatable {
     case disconnected(appName: String)
     case tooLarge(limit: Int)
     case timedOut(appName: String)
+    /// A delete wasn't confirmed in time: it may have happened, may still happen, or not.
+    case deleteUnconfirmed(appName: String, path: String)
     /// The app answered with an error of its own (a file it couldn't read, say).
     case refused(String)
 
@@ -22,6 +24,11 @@ public enum SessionError: LocalizedError, Equatable {
             "That change is too large to send to the app (limit \(ByteCountFormatter.string(fromByteCount: Int64(limit), countStyle: .file)))."
         case .timedOut(let appName):
             "\(appName) didn't answer in time. It may be paused in the debugger or busy; try again."
+        case .deleteUnconfirmed(let appName, let path):
+            // Not "try again": the app may still be deleting, and a retry could remove what
+            // replaced the item.
+            "\(appName) didn't confirm the delete in time, so whether \(path) is gone is unknown. "
+                + "List its folder (files_list) to check before deleting again."
         case .refused(let message):
             message
         }
@@ -171,16 +178,21 @@ extension AppConnection {
     ///
     /// Waits a minute rather than the usual ten seconds: deleting a large folder takes the
     /// app a while, and when the wait runs out the outcome is unknown (the delete may still
-    /// finish), which is worth avoiding.
-    public func removeItem(at path: String) async throws -> DirectoryListing {
+    /// finish), which is worth avoiding. Throws ``SessionError/deleteUnconfirmed(appName:path:)``
+    /// then.
+    public func removeItem(at path: String, timeout: Duration = .seconds(60)) async throws -> DirectoryListing {
         let path = Self.sandboxPath(path)
         let parent = path.split(separator: "/").dropLast().joined(separator: "/")
-        return try await request(FilesChannel.self, .delete(path: path), delivery: .exclusive, timeout: .seconds(60)) { message in
-            switch message {
-            case .listing(let listing) where listing.path == parent: return listing
-            case .failure(path, let reason): throw SessionError.refused(reason)
-            default: return nil
+        do {
+            return try await request(FilesChannel.self, .delete(path: path), delivery: .exclusive, timeout: timeout) { message in
+                switch message {
+                case .listing(let listing) where listing.path == parent: return listing
+                case .failure(path, let reason): throw SessionError.refused(reason)
+                default: return nil
+                }
             }
+        } catch SessionError.timedOut {
+            throw SessionError.deleteUnconfirmed(appName: appName, path: path)
         }
     }
 

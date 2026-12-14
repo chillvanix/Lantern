@@ -384,6 +384,8 @@ error names it and no rule is changed.
 
 Paths are relative to the app's sandbox root; `""` is the root. Shared containers (App Groups)
 appear at the root as `@group.id` folders. The app refuses paths that resolve outside these.
+A leading `/` or `./`, doubled slashes and `.` segments are dropped: `/Documents//./a.txt` is
+`Documents/a.txt`.
 
 #### `files_list`
 
@@ -399,13 +401,18 @@ appear at the root as `@group.id` folders. The app refuses paths that resolve ou
 
 #### `files_read`
 
-`path` (required), `max_bytes` (1–1 048 576, default 65 536), `encoding` (`auto` or `base64`).
-A bytes object plus `path`. The app reads at most the first 8 MB of a file.
+`path` (required), `max_bytes` (1–524 288, default 65 536), `encoding` (`auto` or `base64`).
+A bytes object plus `path`. The app reads at most the first 8 MB of a file. The `path` returned
+is the app's name for the file, which for a symbolic link may be its target's.
 
 #### `files_delete`
 
 `path` (required; not the root). Deletes a file or a whole folder; a symbolic link is removed, not
 its target. `{ "deleted": "Documents/notes.txt" }`.
+
+Waits up to a minute for the app to confirm (a large folder takes a while). When it doesn't, the
+error says the outcome is unknown: the delete may still finish. Check with `files_list` before
+deleting again.
 
 ### Push
 

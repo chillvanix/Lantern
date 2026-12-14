@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import LanternHost
 import LanternKit
 import LanternMCP
 import Testing
@@ -263,6 +264,21 @@ struct ToolTests {
         #expect(root2.isError && root2.text.contains("sandbox root"))
         let missing = await harness.call("files_read", ["path": "nope"])
         #expect(missing.isError && missing.text.contains("couldn’t be opened"))
+    }
+
+    @Test func anUnconfirmedDeleteIsReportedAsUnknown() async {
+        session.files = ["Documents/big": Data()]
+        session.failure = SessionError.deleteUnconfirmed(appName: "Brew", path: "Documents/big")
+
+        let reply = await harness.call("files_delete", ["path": "Documents/big"])
+
+        #expect(reply.isError && reply.text.contains("unknown") && reply.text.contains("files_list"))
+    }
+
+    @Test func readsAreCappedBelowTheResultLimit() async {
+        session.files = ["a.bin": Data(count: 16)]
+        let reply = await harness.call("files_read", ["path": "a.bin", "max_bytes": 1_048_576])
+        #expect(reply.isError && reply.text.contains("max_bytes"))
     }
 
     // MARK: Push
