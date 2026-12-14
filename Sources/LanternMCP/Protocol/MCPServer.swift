@@ -99,6 +99,14 @@ public actor MCPServer {
         batches = [:]
     }
 
+    /// Returns once the calls in progress have finished. The bridge awaits this after its
+    /// client closes stdin, so answers still being worked out are sent before it exits.
+    public func waitForCallsInProgress() async {
+        while let call = running.values.first {
+            await call.task.value
+        }
+    }
+
     private func receive(_ message: JSONRPC.Incoming, replyTo: ReplyTo) {
         switch message {
         case .request(let id, let method, let params):

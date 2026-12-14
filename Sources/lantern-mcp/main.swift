@@ -21,3 +21,5 @@ signal(SIGPIPE, SIG_IGN)
 let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "development"
 let stdio = LineChannel(readDescriptor: STDIN_FILENO, writeDescriptor: STDOUT_FILENO, ownsDescriptors: false, label: "stdio")
 await MCPBridge(client: stdio, version: version).run()
+// Returning exits the process: the last answers must be written first.
+await stdio.flush()

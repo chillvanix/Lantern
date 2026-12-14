@@ -13,6 +13,24 @@ import Testing
 struct TransportTests {
     // MARK: - LineChannel
 
+    /// `printf '…ping…' | lantern-mcp`: the client closes its side before reading the answer,
+    /// which must still be written.
+    @Test func aClientThatClosesItsSideFirstStillGetsTheAnswer() async throws {
+        let input = try makePipe()
+        let output = try makePipe()
+        let request = Data((#"{"jsonrpc":"2.0","id":1,"method":"ping"}"# + "\n").utf8)
+        _ = request.withUnsafeBytes { write(input.write, $0.baseAddress, $0.count) }
+        Darwin.close(input.write)
+
+        let client = LineChannel(readDescriptor: input.read, writeDescriptor: output.write, ownsDescriptors: true, label: "test")
+        await MCPBridge(client: client, socketPath: EndToEndTests.temporarySocketPath(), version: "test").run()
+        await client.flush()
+        client.close()
+
+        let answer = FileHandle(fileDescriptor: output.read, closeOnDealloc: true).readDataToEndOfFile()
+        #expect(String(decoding: answer, as: UTF8.self) == #"{"id":1,"jsonrpc":"2.0","result":{}}"# + "\n")
+    }
+
     /// A non-blocking descriptor that is full means a slow reader, not a gone one.
     @Test func aFullNonBlockingPipeIsWaitedOnNotAbandoned() async throws {
         let input = try makePipe()

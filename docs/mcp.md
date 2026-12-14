@@ -80,7 +80,9 @@ flowchart LR
   isn't a socket is never deleted (MCP stays off and says why).
 - **Why a bridge.** MCP clients start stdio servers as child processes; the state they need lives
   in the running app. The bridge relays lines both ways and, when the app is closed, answers by
-  itself as described above.
+  itself as described above. A client that writes its requests and closes stdin at once
+  (`printf … | lantern-mcp`) still gets every answer: the bridge waits up to 30 seconds for the app,
+  then writes out what it has before exiting.
 - **Hand-written JSON-RPC.** A tools-only server needs `initialize`, `ping`, `tools/list`,
   `tools/call` and `notifications/cancelled` over newline-delimited JSON. That is about as much code
   as an adapter to the official Swift SDK's types would be, and the package stays free of

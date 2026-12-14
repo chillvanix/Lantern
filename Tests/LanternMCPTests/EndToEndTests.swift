@@ -71,6 +71,31 @@ struct EndToEndTests {
         #expect(reply["error"]?["message"]?.string?.contains("Lantern quit") == true)
     }
 
+    /// An agent may write its requests and close stdin at once: the bridge answers them all,
+    /// waiting for the app, before it exits.
+    @Test func aOneShotClientGetsEveryAnswerBeforeTheBridgeExits() async throws {
+        let socketPath = Self.temporarySocketPath()
+        let inspector = await FakeInspector()
+        let listener = try MCPSocketListener(path: socketPath) { channel in
+            Task { await MCPServer.serve(channel, inspector: inspector, version: "e2e") }
+        }
+        defer { listener.stop() }
+
+        let output = try Agent.runToCompletion(socketPath: socketPath, input: """
+            {"jsonrpc":"2.0","id":1,"method":"ping"}
+            {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_sessions"}}
+
+            """)
+        let replies = try output.split(separator: UInt8(ascii: "\n")).map { try JSONDecoder().decode(JSONValue.self, from: Data($0)) }
+        #expect(replies.map { $0["id"] } == [1, 2])
+        #expect(!ToolReply(replies[1]).isError, "answered by the app")
+    }
+
+    @Test func aOneShotPingWithLanternClosedIsAnswered() throws {
+        let output = try Agent.runToCompletion(socketPath: Self.temporarySocketPath(), input: #"{"jsonrpc":"2.0","id":1,"method":"ping"}"# + "\n")
+        #expect(String(decoding: output, as: UTF8.self) == #"{"id":1,"jsonrpc":"2.0","result":{}}"# + "\n")
+    }
+
     @Test func aSecondServerOnTheSameSocketIsRefused() throws {
         let socketPath = Self.temporarySocketPath()
         let first = try MCPSocketListener(path: socketPath) { _ in }
@@ -123,6 +148,24 @@ private final class Agent {
     func stop() {
         try? input.fileHandleForWriting.close() // EOF on stdin: the bridge exits.
         process.waitUntilExit()
+    }
+
+    /// Runs the bridge with `input` on stdin, closed right after (`printf … | lantern-mcp`),
+    /// and returns all it wrote to stdout.
+    static func runToCompletion(socketPath: String, input: String) throws -> Data {
+        let process = Process()
+        process.executableURL = try bridgeURL()
+        process.environment = [MCPEndpoint.environmentKey: socketPath]
+        let stdin = Pipe()
+        let stdout = Pipe()
+        process.standardInput = stdin
+        process.standardOutput = stdout
+        try process.run()
+        try stdin.fileHandleForWriting.write(contentsOf: Data(input.utf8))
+        try stdin.fileHandleForWriting.close()
+        let output = stdout.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return output
     }
 
     /// `lantern-mcp` is built next to the test bundle (the test target depends on it).
