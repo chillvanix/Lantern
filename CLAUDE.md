@@ -30,7 +30,10 @@ cost no context until needed.
 
 | File | Read it when |
 |---|---|
-| [README.md](README.md) | Changing anything a user sees or sets up. *How it works* and *Design notes* explain the main decisions (actors on Network.framework queues, `URLProtocol` details, mocks); *Known limitations* lists trade-offs made on purpose. |
+| [README.md](README.md) | Changing anything a user sees or sets up; it stays short and links to `docs/` for detail. |
+| [docs/architecture.md](docs/architecture.md) | Before changing how the parts fit: architecture, repository map, design notes (actors on Network.framework queues, `URLProtocol` details, mocks). |
+| [docs/sdk.md](docs/sdk.md) | Touching the SDK's API or what it supports; *Known limitations* lists trade-offs made on purpose. |
+| [docs/simulator.md](docs/simulator.md), [docs/mocking.md](docs/mocking.md), [docs/security.md](docs/security.md) | Changing SDK-free injection, response mocks, or anything that affects who can reach the app. |
 | [docs/protocol/](docs/protocol/README.md) | Touching the wire protocol. Start at the index, then read only the topic at hand: |
 | ↳ [channels/](docs/protocol/channels) | A plugin's messages: one file per channel (`app`, `defaults`, `network`, `logs`, `files`, `push`). |
 | ↳ [handshake.md](docs/protocol/handshake.md) | The hello, `app.incompatible`, and when `protocolVersion` changes. |
