@@ -13,9 +13,11 @@ import Observation
 /// container or the app), which the store asks for each time, so it follows the app as it
 /// connects and disconnects.
 ///
-/// The chosen database is watched while the tab is open: when the app writes to it, the row
-/// counts are read again and a quick statement runs again by itself. A slow one isn't run
-/// over and over; ``hasNewData`` says the result is out of date instead.
+/// The chosen database is watched while the tab is open. When the app writes to it, a quick
+/// statement runs again by itself and the row counts follow (at most every few seconds: they
+/// read whole tables). A slow statement isn't run over and over, and nothing is repeated by
+/// itself on a database without a write-ahead log, where every read holds the app's writes
+/// back; ``hasNewData`` says the result is out of date instead.
 @MainActor @Observable
 final class DatabaseStore {
     private(set) var files: [DatabaseFile] = []
@@ -30,7 +32,11 @@ final class DatabaseStore {
     private(set) var schemaError: String?
 
     var sql = ""
-    private(set) var result: QueryResult?
+    private(set) var result: QueryResult? {
+        didSet { rows = (result?.rows ?? []).enumerated().map { ResultRow(id: $0.offset, values: $0.element) } }
+    }
+    /// ``result``'s rows as the table shows them, built once per result rather than on every redraw.
+    private(set) var rows: [ResultRow] = []
     private(set) var queryError: String?
     private(set) var isRunning = false
     /// The database changed after the result was read, and the statement wasn't run again.
@@ -38,12 +44,17 @@ final class DatabaseStore {
 
     /// A statement that finished within this runs again by itself when the database changes.
     static let liveRerunLimit: TimeInterval = 0.5
+    /// Row counts are read again at most this often while the app keeps writing.
+    static let countsInterval: Duration = .seconds(3)
 
     /// Set by the session: where to read from right now.
     @ObservationIgnored var source: () async -> Result<any DatabaseSource, any Error> = { .failure(CancellationError()) }
     @ObservationIgnored private var runningQuery: Task<Void, Never>?
     /// The statement behind ``result``, to run again (the editor may hold another by then).
     @ObservationIgnored private var lastQuery: DatabaseQuery?
+    /// A pending re-read of the row counts after a change.
+    @ObservationIgnored private var countsRefresh: Task<Void, Never>?
+    @ObservationIgnored private var countsRead = ContinuousClock.now
 
     var selectedFile: DatabaseFile? { files.first { $0.path == selectedPath } }
 
@@ -72,6 +83,11 @@ final class DatabaseStore {
 
     func select(_ path: String) async {
         guard path != selectedPath else { return }
+        // A statement still running on the previous database must not land under this one.
+        runningQuery?.cancel()
+        isRunning = false
+        countsRefresh?.cancel()
+        countsRefresh = nil
         selectedPath = path
         result = nil
         lastQuery = nil
@@ -94,26 +110,40 @@ final class DatabaseStore {
             if let path = selectedPath, let source = try? await source().get() {
                 for await _ in source.changes(of: path) {
                     guard path == selectedPath else { break } // another database was picked
-                    await databaseDidChange(path)
+                    databaseDidChange(path)
                 }
             }
             try? await Task.sleep(for: .seconds(1))
         }
     }
 
-    private func databaseDidChange(_ path: String) async {
-        await loadSchema(of: path)
+    private func databaseDidChange(_ path: String) {
+        scheduleCountsRefresh(of: path)
         guard let lastQuery, let result, lastQuery.path == path else { return }
-        if result.duration <= Self.liveRerunLimit, !isRunning {
+        if result.duration <= Self.liveRerunLimit, schema?.isWAL != false, !isRunning {
             run(lastQuery)
         } else {
             hasNewData = true
         }
     }
 
+    /// Reads the counts again once a few seconds have passed since the last time, so a burst
+    /// of writes costs one count of every table, not one per write.
+    private func scheduleCountsRefresh(of path: String) {
+        guard countsRefresh == nil, schema?.isWAL != false else { return }
+        let wait = max(.zero, countsRead + Self.countsInterval - .now)
+        countsRefresh = Task {
+            try? await Task.sleep(for: wait)
+            guard !Task.isCancelled else { return }
+            await loadSchema(of: path)
+            countsRefresh = nil
+        }
+    }
+
     private func loadSchema(of path: String) async {
         do {
             let loaded = try await source().get().schema(of: path)
+            countsRead = .now
             guard path == selectedPath else { return }
             schema = loaded
             schemaError = nil
@@ -145,15 +175,21 @@ final class DatabaseStore {
         runningQuery = Task {
             do {
                 let answer = try await source().get().run(query)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, query.path == selectedPath else { return }
                 result = answer
                 queryError = nil
                 hasNewData = false
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, query.path == selectedPath else { return }
                 queryError = error.localizedDescription
             }
             isRunning = false
         }
     }
+}
+
+/// One row of a result; its position is its id, so a live update keeps the selected row.
+struct ResultRow: Identifiable {
+    let id: Int
+    let values: [SQLValue]
 }

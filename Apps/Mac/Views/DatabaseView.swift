@@ -32,7 +32,7 @@ struct DatabaseView: View {
                 editor
                     .frame(height: 140)
                 Divider()
-                ResultTable(result: store.result, error: store.queryError, isRunning: store.isRunning, selection: $selectedRow)
+                ResultTable(result: store.result, rows: store.rows, error: store.queryError, isRunning: store.isRunning, selection: $selectedRow)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -114,8 +114,10 @@ struct DatabaseView: View {
                     .buttonStyle(.borderless)
                     .controlSize(.small)
                     .foregroundStyle(Color.lantern)
-                    .help("This statement takes a while, so it isn't run again by itself on every change.")
-                } else if store.result != nil {
+                    .help(store.schema?.isWAL == false
+                          ? "This database has no write-ahead log: while Lantern reads it, the app can't save, so it isn't read again by itself."
+                          : "This statement takes a while, so it isn't run again by itself on every change.")
+                } else if store.result != nil, store.schema?.isWAL != false {
                     Label("Live", systemImage: "dot.radiowaves.left.and.right")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -238,20 +240,12 @@ private struct DatabaseSidebar: View {
 
 // MARK: - Result
 
-private struct ResultRow: Identifiable {
-    let id: Int
-    let values: [SQLValue]
-}
-
 private struct ResultTable: View {
     let result: QueryResult?
+    let rows: [ResultRow]
     let error: String?
     let isRunning: Bool
     @Binding var selection: ResultRow.ID?
-
-    private var rows: [ResultRow] {
-        (result?.rows ?? []).enumerated().map { ResultRow(id: $0.offset, values: $0.element) }
-    }
 
     var body: some View {
         if let error {
