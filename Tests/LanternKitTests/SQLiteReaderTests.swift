@@ -90,9 +90,16 @@ struct SQLiteReaderTests {
     }
 
     /// A statement can build a value of any size; in the inspected app that memory is the app's.
-    @Test func refusesToBuildHugeValues() {
-        #expect(throws: SQLiteReaderError.tooBig) { try run("SELECT length(printf('%.*c', 300000000, 'x'))") }
+    @Test func refusesToBuildHugeValues() throws {
         #expect(throws: SQLiteReaderError.tooBig) { try run("SELECT zeroblob(\(SQLiteReader.maximumValueLength + 1))") }
+        // printf stops at the same limit, but how depends on SQLite's version: newer ones fail
+        // the statement, older ones (CI's) give NULL. Either way no such value is ever built.
+        do {
+            let result = try run("SELECT length(printf('%.*c', 300000000, 'x'))")
+            #expect(result.rows == [[.null]])
+        } catch {
+            #expect(error as? SQLiteReaderError == .tooBig)
+        }
     }
 
     /// The cap is for building values; blobs an app stores are well under it and still read (cut).
