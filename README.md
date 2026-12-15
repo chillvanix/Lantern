@@ -33,7 +33,7 @@
 | **Logs** | `os.Logger`, `NSLog`, `print()` and `Lantern.log(…)` in one console. |
 | **Push** | Send a notification to a Simulator app without a backend, through the real delivery path. |
 | **Files** | Browse the sandbox and App Groups, preview, save to your Mac, delete. |
-| **Database** | Core Data, SwiftData and SQLite tables, and read-only SQL queries against them. |
+| **Database** | Core Data, SwiftData and SQLite tables, live as the app writes, and read-only SQL queries against them. |
 | **Agents** | An MCP server, so Claude Code and other agents can do all of the above. |
 
 Sessions survive disconnects, so after a crash the requests and logs leading up to it stay readable.

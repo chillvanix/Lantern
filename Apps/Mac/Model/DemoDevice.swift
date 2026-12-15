@@ -156,6 +156,10 @@ final class DemoDevice {
         let entry = DemoContent.liveLog(tick)
         logs.append(entry)
         reply(LogsChannel.self, .append([entry]))
+        if tick.isMultiple(of: 3), let databaseFolder {
+            // The app places an order, so the Database tab has a live write to show.
+            DemoDatabases.placeOrder(in: databaseFolder, number: tick)
+        }
 
         guard tick.isMultiple(of: 2) else { return }
         var request = DemoContent.liveRequest(tick)
@@ -477,6 +481,19 @@ private enum DemoDatabases {
                 ('Cortado', 4.6, 130), ('Mocha', 5.4, 95), ('Espresso', 3.2, 65), ('Chai Latte', 4.7, NULL);
             INSERT INTO loyalty_events (customer, kind) VALUES ('Ivan', 'stamp'), ('Ivan', 'stamp'), ('Olena', 'reward'), ('Marta', 'stamp');
             """)
+    }
+
+    static func placeOrder(in folder: URL, number: Int) {
+        let drinks = ["Flat White", "Oat Latte", "Cold Brew", "Cortado", "Mocha"]
+        let placed = Date.now.timeIntervalSinceReferenceDate.rounded()
+        var handle: OpaquePointer?
+        guard sqlite3_open(folder.appending(path: "Library/Application Support/default.store").path, &handle) == SQLITE_OK else { return }
+        sqlite3_exec(handle, """
+            INSERT INTO ZORDER (Z_ENT, Z_OPT, ZDRINKNAME, ZSIZE, ZPRICE, ZPLACEDAT, ZNOTE, ZISPAID)
+            VALUES (2, 1, '\(drinks[number % drinks.count])', 2, 5.2, \(placed), NULL, 0);
+            UPDATE Z_PRIMARYKEY SET Z_MAX = Z_MAX + 1 WHERE Z_ENT = 2;
+            """, nil, nil, nil)
+        sqlite3_close(handle)
     }
 
     private static func run(at url: URL, _ sql: String) {

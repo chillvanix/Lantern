@@ -47,7 +47,9 @@ struct DatabaseView: View {
             }
             #endif
         }
-        .onChange(of: store.result) { selectedRow = nil }
+        .task(id: store.selectedPath) { await store.watchSelectedDatabase() }
+        // A live update keeps the selected row; a different statement's columns don't.
+        .onChange(of: store.result?.columns) { selectedRow = nil }
         .toolbar {
             ToolbarItemGroup {
                 Menu {
@@ -57,7 +59,7 @@ struct DatabaseView: View {
                     Label("Copy Result", systemImage: "doc.on.doc")
                 }
                 .disabled(store.result?.rows.isEmpty ?? true)
-                Button { Task { await store.reload() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+                Button { Task { await store.refresh() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
                     .keyboardShortcut("r", modifiers: .command)
             }
         }
@@ -105,6 +107,20 @@ struct DatabaseView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                if store.hasNewData {
+                    Button { Task { await store.refresh() } } label: {
+                        Label("The data changed — Refresh", systemImage: "arrow.clockwise")
+                    }
+                    .buttonStyle(.borderless)
+                    .controlSize(.small)
+                    .foregroundStyle(Color.lantern)
+                    .help("This statement takes a while, so it isn't run again by itself on every change.")
+                } else if store.result != nil {
+                    Label("Live", systemImage: "dot.radiowaves.left.and.right")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .help("Quick statements run again by themselves when the app writes to the database.")
+                }
                 Spacer()
                 Badge(text: "READ-ONLY", color: .secondary)
                     .help("Lantern runs SELECT, PRAGMA and EXPLAIN statements, never ones that change data.")
@@ -249,7 +265,9 @@ private struct ResultTable: View {
                     .width(min: 50, ideal: 140)
                 }
             }
-            .id(result.id) // new columns: a fresh table rather than one resized from the last
+            // New columns: a fresh table rather than one resized from the last. The same
+            // columns (a live update) keep the table, with its scroll position and selection.
+            .id(result.columns)
         } else if result != nil {
             ContentUnavailableView("No Rows", systemImage: "tablecells", description: Text("The statement returned no columns."))
         } else if !isRunning {
