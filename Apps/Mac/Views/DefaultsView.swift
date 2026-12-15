@@ -34,15 +34,17 @@ struct DefaultsView: View {
     var body: some View {
         Table(rows, selection: $selection, sortOrder: $sortOrder) {
             TableColumn("Key", value: \.key) { entry in
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(Color.lantern)
-                        .frame(width: 6, height: 6)
-                        .opacity(store.recentlyChanged.contains(entry.key) ? 1 : 0)
-                        .animation(.easeOut(duration: 0.6), value: store.recentlyChanged)
-                    Text(entry.key)
-                        .font(.code(.body))
-                }
+                // The changed-key dot sits in the margin, so keys line up with the column header.
+                Text(entry.key)
+                    .font(.code(.body))
+                    .overlay(alignment: .leading) {
+                        Circle()
+                            .fill(Color.lantern)
+                            .frame(width: 6, height: 6)
+                            .offset(x: -10)
+                            .opacity(store.recentlyChanged.contains(entry.key) ? 1 : 0)
+                            .animation(.easeOut(duration: 0.6), value: store.recentlyChanged)
+                    }
             }
             .width(min: 120, ideal: 280)
 

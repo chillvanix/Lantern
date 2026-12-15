@@ -225,8 +225,7 @@ struct Checkerboard: View {
     }
 }
 
-/// The filter row's height in every tool, so the list under it doesn't jump when switching
-/// tools: that of a segmented control, the tallest thing any of the rows holds.
+/// A filter row's height: that of a segmented control, the tallest thing any of them holds.
 private let toolFilterRowHeight: CGFloat = 24
 
 extension View {
@@ -240,7 +239,6 @@ extension View {
                 filters
                 ScrollView(.horizontal, showsIndicators: false) { filters }
             }
-            .frame(minHeight: toolFilterRowHeight)
             .filterBar()
             self
         }
@@ -260,7 +258,6 @@ extension View {
                 compact
                 ScrollView(.horizontal, showsIndicators: false) { compact }
             }
-            .frame(minHeight: toolFilterRowHeight)
             .filterBar()
             self
         }
@@ -269,7 +266,10 @@ extension View {
     /// A header bar over a tool or one of its panes. macOS 26 draws no material behind it: the
     /// window's own glass already sets the toolbar apart.
     func filterBar() -> some View {
-        padding(.horizontal, 12)
+        // One minimum height for every bar, so lists don't jump between tools and the two
+        // panes of a split tool (Push) end their headers on the same line.
+        frame(minHeight: toolFilterRowHeight)
+            .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .barBackground()
