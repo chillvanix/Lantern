@@ -32,7 +32,7 @@ struct DatabaseView: View {
                 editor
                     .frame(height: 140)
                 Divider()
-                ResultTable(result: store.result, rows: store.rows, error: store.queryError, isRunning: store.isRunning, selection: $selectedRow)
+                ResultTable(result: store.result, rows: store.rows, error: store.queryError, selection: $selectedRow)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -100,9 +100,10 @@ struct DatabaseView: View {
                 }
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(store.selectedPath == nil || store.sql.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                if store.isRunning {
-                    ProgressView().controlSize(.small)
-                }
+                // A slot of its own, so the status beside it never moves when the spinner shows.
+                ProgressView()
+                    .controlSize(.small)
+                    .opacity(store.showsProgress ? 1 : 0)
                 Text(status)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -244,8 +245,10 @@ private struct ResultTable: View {
     let result: QueryResult?
     let rows: [ResultRow]
     let error: String?
-    let isRunning: Bool
     @Binding var selection: ResultRow.ID?
+
+    // While a statement runs, whatever was shown stays until its answer replaces it: an empty
+    // pane in between, even for one frame, reads as a flicker.
 
     var body: some View {
         if let error {
@@ -264,7 +267,7 @@ private struct ResultTable: View {
             .id(result.columns)
         } else if result != nil {
             ContentUnavailableView("No Rows", systemImage: "tablecells", description: Text("The statement returned no columns."))
-        } else if !isRunning {
+        } else {
             ContentUnavailableView("Pick a Table", systemImage: "tablecells", description: Text("Or write a statement above and press ⌘↩."))
         }
     }

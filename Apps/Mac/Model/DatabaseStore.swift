@@ -39,6 +39,10 @@ final class DatabaseStore {
     private(set) var rows: [ResultRow] = []
     private(set) var queryError: String?
     private(set) var isRunning = false
+    /// A statement has been running for a moment: time to show a spinner. Most take a
+    /// millisecond, and a spinner shown for one frame only makes the bar flicker.
+    private(set) var showsProgress = false
+    @ObservationIgnored private var progressDelay: Task<Void, Never>?
     /// The database changed after the result was read, and the statement wasn't run again.
     private(set) var hasNewData = false
 
@@ -85,7 +89,7 @@ final class DatabaseStore {
         guard path != selectedPath else { return }
         // A statement still running on the previous database must not land under this one.
         runningQuery?.cancel()
-        isRunning = false
+        setRunning(false)
         countsRefresh?.cancel()
         countsRefresh = nil
         selectedPath = path
@@ -173,7 +177,7 @@ final class DatabaseStore {
         // A fresh id, so an answer to the run it replaces can't be taken for this one.
         let query = DatabaseQuery(path: statement.path, sql: statement.sql, maxRows: statement.maxRows)
         lastQuery = query
-        isRunning = true
+        setRunning(true)
         runningQuery = Task {
             do {
                 let answer = try await source().get().run(query)
@@ -185,7 +189,20 @@ final class DatabaseStore {
                 guard !Task.isCancelled, query.path == selectedPath else { return }
                 queryError = error.localizedDescription
             }
-            isRunning = false
+            setRunning(false)
+        }
+    }
+
+    private func setRunning(_ running: Bool) {
+        isRunning = running
+        progressDelay?.cancel()
+        guard running else {
+            showsProgress = false
+            return
+        }
+        progressDelay = Task {
+            try? await Task.sleep(for: .milliseconds(200))
+            if !Task.isCancelled, isRunning { showsProgress = true }
         }
     }
 }
