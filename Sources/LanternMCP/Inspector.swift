@@ -65,6 +65,12 @@ public protocol InspectedSession: AnyObject {
     func readFile(_ path: String) async throws -> FileContents
     func removeFile(_ path: String) async throws
 
+    /// The app's SQLite databases (``SQLiteReader`` reads them, on the Mac from a Simulator
+    /// app's container, otherwise in the app).
+    func listDatabases() async throws -> [DatabaseFile]
+    func databaseSchema(_ path: String) async throws -> DatabaseSchema
+    func runDatabaseQuery(_ query: DatabaseQuery) async throws -> QueryResult
+
     func fetchPushStatus() async throws -> PushStatus
     /// Validates and delivers a push payload (JSON text); throws with the reason if it wasn't delivered.
     func deliverPush(_ payload: String) async throws

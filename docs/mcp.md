@@ -3,7 +3,7 @@
 Lantern runs a [Model Context Protocol](https://modelcontextprotocol.io) server, so an AI agent
 (Claude Code, Claude Desktop, Cursor, anything that speaks MCP) can read everything Lantern sees in
 a running app and do everything a user can do from the window: read and edit defaults, search
-requests and logs, add response mocks, browse and delete files, send pushes, relaunch Simulator
+requests and logs, add response mocks, browse and delete files, query SQLite databases, send pushes, relaunch Simulator
 apps with Lantern inside.
 
 This page is also the **contract** for the tools. Every Lantern host (the Mac app today, other
@@ -171,6 +171,9 @@ delete or overwrite, `idempotentHint` when repeating a call changes nothing more
 | [`files_list`](#files_list) | List a folder | ✓ | | ✓ |
 | [`files_read`](#files_read) | Read a file | ✓ | | ✓ |
 | [`files_delete`](#files_delete) | Delete a file or folder | | ✓ | ✓ |
+| [`database_list`](#database_list) | SQLite databases in the app | ✓ | | ✓ |
+| [`database_schema`](#database_schema) | Tables, columns, row counts | ✓ | | ✓ |
+| [`database_query`](#database_query) | Run a read-only SQL statement | ✓ | | ✓ |
 | [`push_status`](#push_status) | Permission, Notification Center | ✓ | | ✓ |
 | [`push_send`](#push_send) | Deliver a push | | | |
 | [`push_clear_delivered`](#push_clear_delivered) | Empty Notification Center | | ✓ | ✓ |
@@ -464,6 +467,57 @@ its target. `{ "deleted": "Documents/notes.txt" }`.
 Waits up to a minute for the app to confirm (a large folder takes a while). When it doesn't, the
 error says the outcome is unknown: the delete may still finish. Check with `files_list` before
 deleting again.
+
+### Databases
+
+The app's SQLite databases (Core Data, SwiftData, GRDB, plain SQLite), **read-only**. Paths are the
+files tools' paths. For a Simulator app the host reads the files from the app's container itself,
+so these tools also work for a disconnected session while its container exists; elsewhere they
+need the app connected, with an SDK that has the database plugin (0.6 or later).
+
+#### `database_list`
+
+No arguments. Every file in the sandbox and App Group containers that starts with SQLite's header,
+whatever its name, sorted by path.
+
+```json
+{ "databases": [ { "path": "Library/Application Support/default.store", "size": 421888,
+    "wal_size": 32992, "modified": "…" } ] }
+```
+
+`wal_size` is `null` when there is no write-ahead log next to the file.
+
+#### `database_schema`
+
+`path` (required).
+
+```json
+{ "path": "Library/Application Support/default.store", "tables": [ {
+    "name": "ZORDER", "kind": "table", "internal": false, "row_count": 48, "sql": "CREATE TABLE ZORDER (…)",
+    "columns": [ { "name": "Z_PK", "type": "INTEGER", "primary_key": true, "nullable": true } ] } ] }
+```
+
+`kind` is `table` or `view`. `internal` marks the store's own bookkeeping (`sqlite_*`, and Core
+Data's `Z_*` tables such as `Z_PRIMARYKEY`); Core Data and SwiftData name an entity's table `Z` +
+its name (`ZORDER`) and its attributes the same way (`ZDRINKNAME`). `row_count` is `null` for views
+and for tables not counted within 5 seconds.
+
+#### `database_query`
+
+`path` and `sql` (required), `max_rows` (1–1000, default 100). Exactly one statement, and only one
+that reads: `SELECT`, `WITH …`, read-only `PRAGMA`s, `EXPLAIN`. Anything that could change data is
+refused with an error; a statement is stopped after 5 seconds.
+
+```json
+{ "path": "…", "columns": ["ZDRINKNAME", "ZPRICE", "ZPHOTO"], "returned": 1, "has_more_rows": true,
+  "duration_ms": 3, "rows": [ [ "Flat White", 4.8,
+    { "encoding": "base64", "content": "/9g=", "size": 2, "returned_bytes": 2, "truncated": false } ] ] }
+```
+
+Values are JSON where JSON has the type: `null`, integers, numbers, strings. NaN and infinities are
+the strings `"NaN"`, `"+Infinity"`, `"-Infinity"`. Text over 1000 characters ends in
+`… [truncated: N more characters]`; a blob is a bytes object (base64, at most 256 bytes).
+`has_more_rows` is `true` when the statement had more rows than `max_rows` (or than about 8 MB).
 
 ### Push
 

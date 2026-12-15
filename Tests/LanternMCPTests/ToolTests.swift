@@ -7,6 +7,7 @@ import Foundation
 import LanternHost
 import LanternKit
 import LanternMCP
+import SQLite3
 import Testing
 
 /// What each tool asks of the host and how it reports the answer.
@@ -370,6 +371,43 @@ struct ToolTests {
         session.files = ["a.bin": Data(count: 16)]
         let reply = await harness.call("files_read", ["path": "a.bin", "max_bytes": 1_048_576])
         #expect(reply.isError && reply.text.contains("max_bytes"))
+    }
+
+    // MARK: Databases
+
+    @Test func databaseListSchemaAndQuery() async throws {
+        let container = FileManager.default.temporaryDirectory.appending(path: "LanternMCP-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: container.appending(path: "Library"), withIntermediateDirectories: true)
+        var handle: OpaquePointer?
+        #expect(sqlite3_open(container.appending(path: "Library/default.store").path, &handle) == SQLITE_OK)
+        sqlite3_exec(handle, """
+            CREATE TABLE ZORDER (Z_PK INTEGER PRIMARY KEY, ZNAME TEXT, ZPRICE REAL, ZPHOTO BLOB);
+            CREATE TABLE Z_METADATA (Z_VERSION INTEGER);
+            INSERT INTO ZORDER (ZNAME, ZPRICE, ZPHOTO) VALUES ('Flat White', 4.8, x'FFD8'), ('\(String(repeating: "a", count: 1_500))', NULL, NULL);
+            """, nil, nil, nil)
+        sqlite3_close(handle)
+        session.databaseContainer = container
+
+        let list = await harness.call("database_list")
+        #expect(list["databases"]?.array.first?["path"] == "Library/default.store")
+
+        let schema = await harness.call("database_schema", ["path": "Library/default.store"])
+        let tables = try #require(schema["tables"]?.array)
+        #expect(tables.map { $0["name"] } == ["Z_METADATA", "ZORDER"])
+        #expect(tables.map { $0["internal"] } == [true, false])
+        #expect(tables.last?["row_count"] == 2)
+
+        let rows = await harness.call("database_query", ["path": "Library/default.store", "sql": "SELECT ZNAME, ZPRICE, ZPHOTO FROM ZORDER", "max_rows": 1])
+        #expect(rows["columns"] == ["ZNAME", "ZPRICE", "ZPHOTO"])
+        #expect(rows["rows"]?.array.first?.array.prefix(2) == ["Flat White", 4.8])
+        #expect(rows["rows"]?.array.first?.array.last?["content"] == "/9g=")
+        #expect(rows["has_more_rows"] == true)
+
+        let long = await harness.call("database_query", ["path": "Library/default.store", "sql": "SELECT ZNAME FROM ZORDER WHERE ZPRICE IS NULL"])
+        #expect(long["rows"]?.array.first?.array.first?.string?.hasSuffix("[truncated: 500 more characters]") == true)
+
+        let write = await harness.call("database_query", ["path": "Library/default.store", "sql": "DELETE FROM ZORDER"])
+        #expect(write.isError && write.text.contains("only reads"))
     }
 
     // MARK: Push
