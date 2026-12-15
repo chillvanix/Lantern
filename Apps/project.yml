@@ -59,6 +59,8 @@ targets:
         LSApplicationCategoryType: public.app-category.developer-tools
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         NSHumanReadableCopyright: © 2026 Ivan Basai. MIT License.
+        # Resources/Fonts lands flat in Contents/Resources; this registers the fonts there.
+        ATSApplicationFontsPath: .
     settings:
       base:
         PRODUCT_NAME: Lantern

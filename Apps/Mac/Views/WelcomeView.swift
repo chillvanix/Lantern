@@ -133,7 +133,7 @@ private struct SetupStep: View {
                 Text(detail).font(.callout).foregroundStyle(.secondary)
                 HStack(alignment: .top) {
                     Text(code)
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(.code(size: 12))
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     CopyButton(text: { code })

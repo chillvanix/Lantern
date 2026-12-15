@@ -77,7 +77,7 @@ struct DatabaseView: View {
         @Bindable var store = store
         return VStack(spacing: 0) {
             TextEditor(text: $store.sql)
-                .font(.system(size: 12.5, design: .monospaced))
+                .font(.code(size: 12.5))
                 .scrollContentBackground(.hidden)
                 .padding(6)
                 .background(Color.codeBackground)
@@ -85,7 +85,7 @@ struct DatabaseView: View {
                 .overlay(alignment: .topLeading) {
                     if store.sql.isEmpty {
                         Text("SELECT * FROM … — pick a table, or write a statement")
-                            .font(.system(size: 12.5, design: .monospaced))
+                            .font(.code(size: 12.5))
                             .foregroundStyle(.tertiary)
                             .padding(.horizontal, 11)
                             .padding(.vertical, 6)
@@ -214,7 +214,7 @@ private struct DatabaseSidebar: View {
                                 .foregroundStyle(Color.lantern)
                                 .frame(width: 16)
                             Text(table.name)
-                                .font(.system(.callout, design: .monospaced))
+                                .font(.code(.callout))
                                 .lineLimit(1)
                             Spacer(minLength: 4)
                             if let count = table.rowCount {
@@ -329,7 +329,7 @@ private struct RowInspector: View {
             Text("NULL").italic().foregroundStyle(.tertiary)
         default:
             Text(value.summary)
-                .font(.system(.callout, design: .monospaced))
+                .font(.code(.callout))
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }

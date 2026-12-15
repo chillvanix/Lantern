@@ -56,7 +56,7 @@ struct MocksView: View {
             }
             Spacer()
             Text(session.bundleID)
-                .font(.caption.monospaced())
+                .font(.code(.caption))
                 .foregroundStyle(.secondary)
         }
     }
@@ -158,7 +158,7 @@ private struct MockRuleRow: View {
                     Text(rule.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                 }
                 Text(rule.urlPattern)
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(.code(size: 12))
                     .foregroundStyle(rule.name.isEmpty ? .primary : .secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -217,7 +217,7 @@ struct MockEditorView: View {
                         ForEach(Self.methods, id: \.self) { Text($0).tag(Optional($0)) }
                     }
                     TextField("URL", text: $rule.urlPattern, prompt: Text("https://api.example.com/users/*"))
-                        .font(.system(.body, design: .monospaced))
+                        .font(.code(.body))
                         .multilineTextAlignment(.leading)
                     Text("`*` matches anything. Without a `?` in the pattern the query string is ignored.")
                         .font(.caption)

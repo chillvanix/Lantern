@@ -15,7 +15,7 @@ struct Badge: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 10.5, weight: .semibold, design: monospaced ? .monospaced : .rounded))
+            .font(monospaced ? .code(size: 10.5, weight: .semibold) : .system(size: 10.5, weight: .semibold, design: .rounded))
             .foregroundStyle(color)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
@@ -155,7 +155,7 @@ struct InfoRow: View {
             Text(label).foregroundStyle(.secondary)
             Spacer(minLength: 12)
             Text(value)
-                .font(monospaced ? .system(.body, design: .monospaced) : .body)
+                .font(monospaced ? .code(.body) : .body)
                 .multilineTextAlignment(.trailing)
                 .textSelection(.enabled)
                 .lineLimit(2)
@@ -197,7 +197,7 @@ struct CodeBlock: View {
     var body: some View {
         ScrollView {
             Text(text)
-                .font(.system(size: 12, design: .monospaced))
+                .font(.code(size: 12))
                 .lineSpacing(2)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .topLeading)

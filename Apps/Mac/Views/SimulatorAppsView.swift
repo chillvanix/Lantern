@@ -99,7 +99,7 @@ struct SimulatorAppsView: View {
             icon(for: app)
             VStack(alignment: .leading, spacing: 2) {
                 Text(app.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                Text(app.bundleID).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                Text(app.bundleID).font(.code(.caption)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
             if let session = liveSession(for: app) {
@@ -276,7 +276,7 @@ private struct XcodeSchemeSetup: View {
                 .frame(width: 40, alignment: .leading)
                 .padding(.top, 2)
             Text(value)
-                .font(.system(size: 11.5, design: .monospaced))
+                .font(.code(size: 11.5))
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
             CopyButton(text: { value })

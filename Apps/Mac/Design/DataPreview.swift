@@ -113,11 +113,11 @@ struct PlistOutline: View {
         List(roots, children: \.children) { node in
             HStack(spacing: 8) {
                 Text(node.key)
-                    .font(.system(.callout, design: .monospaced))
+                    .font(.code(.callout))
                 Spacer(minLength: 12)
                 if !node.value.isContainer {
                     Text(node.value.summary)
-                        .font(.system(.callout, design: .monospaced))
+                        .font(.code(.callout))
                         .foregroundStyle(node.value.kind.color)
                         .lineLimit(1)
                         .truncationMode(.middle)

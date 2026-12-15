@@ -164,4 +164,5 @@ See [`.claude/`](.claude). Releases: [RELEASING.md](RELEASING.md).
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). The Mac app bundles the [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) font,
+under the SIL Open Font License 1.1 ([its license](Apps/Mac/Resources/Fonts/JetBrainsMono-OFL.txt)).

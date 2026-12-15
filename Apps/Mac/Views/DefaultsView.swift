@@ -43,7 +43,7 @@ struct DefaultsView: View {
                             .opacity(store.recentlyChanged.contains(entry.key) ? 1 : 0)
                             .animation(.easeOut(duration: 0.6), value: store.recentlyChanged)
                         Text(entry.key)
-                            .font(.system(.body, design: .monospaced))
+                            .font(.code(.body))
                     }
                 }
                 .width(min: 120, ideal: 280)
@@ -158,13 +158,13 @@ private struct ValueCell: View {
     var body: some View {
         if case .bool(let value) = entry.value {
             Toggle(isOn: Binding(get: { value }, set: { onSet(.bool($0)) })) {
-                Text(value ? "true" : "false").font(.system(.body, design: .monospaced)).foregroundStyle(.secondary)
+                Text(value ? "true" : "false").font(.code(.body)).foregroundStyle(.secondary)
             }
             .toggleStyle(.switch)
             .controlSize(.mini)
         } else {
             Text(entry.value.displayText)
-                .font(.system(.body, design: .monospaced))
+                .font(.code(.body))
                 .foregroundStyle(entry.value.isContainer ? .secondary : .primary)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -187,7 +187,7 @@ private struct DefaultsInspector: View {
             VStack(alignment: .leading, spacing: 8) {
                 Badge(text: entry.value.kind.title, color: entry.value.kind.color)
                 Text(entry.key)
-                    .font(.system(.title3, design: .monospaced).weight(.semibold))
+                    .font(.code(.title3, weight: .semibold))
                     .textSelection(.enabled)
                 Text(entry.value.summary)
                     .font(.caption)
@@ -222,7 +222,7 @@ private struct DefaultsInspector: View {
         case .string, .integer, .double:
             VStack(alignment: .leading, spacing: 10) {
                 TextField("Value", text: $draft, axis: .vertical)
-                    .font(.system(.body, design: .monospaced))
+                    .font(.code(.body))
                     .lineLimit(3...12)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit(save)
@@ -315,7 +315,7 @@ private struct AddDefaultSheet: View {
                 .padding([.horizontal, .top], 20)
             Form {
                 TextField("Key", text: $key, prompt: Text("settings.newFlag"))
-                    .font(.system(.body, design: .monospaced))
+                    .font(.code(.body))
                 if existingKeys.contains(trimmedKey) {
                     Text("A key with this name exists; adding will overwrite it.")
                         .font(.caption)
@@ -327,7 +327,7 @@ private struct AddDefaultSheet: View {
                 switch kind {
                 case .bool: Toggle("Value", isOn: $bool)
                 case .date: DatePicker("Value", selection: $date)
-                default: TextField("Value", text: $text).font(.system(.body, design: .monospaced))
+                default: TextField("Value", text: $text).font(.code(.body))
                 }
             }
             .formStyle(.grouped)

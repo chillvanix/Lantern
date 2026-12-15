@@ -17,6 +17,60 @@ extension Color {
     static let well = Color.primary.opacity(0.06)
 }
 
+/// Code and data (URLs, log lines, JSON, SQL, keys) are set in JetBrains Mono, bundled under the
+/// SIL Open Font License. It's the NL cut, without ligatures: an inspector shows text exactly as
+/// the app sent it, so `->` and `!=` must not turn into arrows and signs.
+extension Font {
+    static func code(_ style: Font.TextStyle, weight: Font.Weight = .regular) -> Font {
+        .custom(CodeFace.name(for: weight), size: CodeFace.fitted(CodeFace.size(for: style)), relativeTo: style)
+    }
+
+    static func code(size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        .custom(CodeFace.name(for: weight), size: CodeFace.fitted(size))
+    }
+}
+
+extension NSFont {
+    /// The AppKit twin of `Font.code`, for text views; SF Mono if the bundled face is missing.
+    static func code(size: CGFloat) -> NSFont {
+        NSFont(name: CodeFace.name(for: .regular), size: CodeFace.fitted(size)) ?? .monospacedSystemFont(ofSize: size, weight: .regular)
+    }
+}
+
+private enum CodeFace {
+    /// Bundled weights; lighter or heavier requests take the nearest.
+    static func name(for weight: Font.Weight) -> String {
+        switch weight {
+        case .medium: "JetBrainsMonoNL-Medium"
+        case .semibold: "JetBrainsMonoNL-SemiBold"
+        case .bold, .heavy, .black: "JetBrainsMonoNL-Bold"
+        default: "JetBrainsMonoNL-Regular"
+        }
+    }
+
+    /// JetBrains Mono runs larger than SF at the same point size: half a point less lines it up
+    /// with the text around it. Small sizes stay, where half a point costs legibility.
+    static func fitted(_ size: CGFloat) -> CGFloat {
+        size >= 12 ? size - 0.5 : size
+    }
+
+    /// The macOS text style sizes.
+    static func size(for style: Font.TextStyle) -> CGFloat {
+        switch style {
+        case .largeTitle: 26
+        case .title: 22
+        case .title2: 17
+        case .title3: 15
+        case .headline, .body: 13
+        case .callout: 12
+        case .subheadline: 11
+        case .footnote, .caption: 10
+        case .caption2: 10
+        @unknown default: 13
+        }
+    }
+}
+
 extension LogLevel {
     var color: Color {
         switch self {

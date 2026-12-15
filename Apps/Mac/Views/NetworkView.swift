@@ -88,7 +88,7 @@ struct NetworkView: View {
                                 .help("Answered by a mock rule; the network wasn't asked.")
                         }
                     }
-                    .font(.system(.body, design: .monospaced))
+                    .font(.code(.body))
                     .lineLimit(1)
                 }
                 .width(min: 100, ideal: 520)
@@ -295,7 +295,7 @@ struct TransactionDetailView: View {
                 }
             }
             Text(transaction.url)
-                .font(.system(.callout, design: .monospaced))
+                .font(.code(.callout))
                 .textSelection(.enabled)
                 .lineLimit(5)
             if let mockTitle {
@@ -309,7 +309,7 @@ struct TransactionDetailView: View {
                 // The next hop is its own row; this one ended by being followed.
                 Label {
                     Text(target)
-                        .font(.system(.callout, design: .monospaced))
+                        .font(.code(.callout))
                         .textSelection(.enabled)
                         .lineLimit(3)
                 } icon: {
@@ -352,7 +352,7 @@ private struct BodyView: View {
                 HStack(spacing: 8) {
                     if let type = content.contentType {
                         Text(type)
-                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .font(.code(size: 10.5, weight: .semibold))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -424,7 +424,7 @@ private struct HeadersView: View {
                             Text(header.value)
                                 .textSelection(.enabled)
                         }
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(.code(size: 12))
                     }
                 }
             }

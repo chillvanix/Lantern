@@ -81,10 +81,21 @@ struct LogsView: View {
         }
     }
 
+    /// Level chips drop their names when the window is too narrow for them, rather than
+    /// wrapping inside the chip.
     private var filterBar: some View {
+        ViewThatFits(in: .horizontal) {
+            filterBarContent(showsLevelTitles: true)
+            filterBarContent(showsLevelTitles: false)
+        }
+        .filterBar()
+    }
+
+    private func filterBarContent(showsLevelTitles: Bool) -> some View {
         HStack(spacing: 6) {
             ForEach(LogLevel.allCases, id: \.self) { level in
-                LevelChip(level: level, count: store.entries.count { $0.level == level }, isOn: levels.contains(level)) {
+                LevelChip(level: level, count: store.entries.count { $0.level == level }, isOn: levels.contains(level),
+                          showsTitle: showsLevelTitles) {
                     if levels.contains(level) { levels.remove(level) } else { levels.insert(level) }
                 }
             }
@@ -107,12 +118,12 @@ struct LogsView: View {
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
-            Spacer()
+            Spacer(minLength: 8)
             Text("\(rows.count) of \(store.entries.count)")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
+                .fixedSize()
         }
-        .filterBar()
     }
 
     @ViewBuilder private func emptyState(_ rows: [LogEntry]) -> some View {
@@ -145,7 +156,7 @@ private struct LogRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(Format.clock(entry.date))
-                .font(.system(size: 11, design: .monospaced))
+                .font(.code(size: 11))
                 .foregroundStyle(.tertiary)
             Image(systemName: entry.level.symbol)
                 .font(.system(size: 11, weight: .semibold))
@@ -158,18 +169,18 @@ private struct LogRow: View {
                 .frame(width: 92, alignment: .leading)
                 .lineLimit(1)
             Text(entry.message)
-                .font(.system(size: 12, design: .monospaced))
+                .font(.code(size: 12))
                 .foregroundStyle(entry.level == .debug ? .secondary : .primary)
                 .lineLimit(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let location = entry.location {
                 Text(location)
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(.code(size: 10.5))
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
             } else if entry.origin == .osLog {
                 Text(entry.subsystem)
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(.code(size: 10.5))
                     .foregroundStyle(.tertiary)
                     .lineLimit(1)
             }
@@ -189,18 +200,23 @@ private struct LevelChip: View {
     let level: LogLevel
     let count: Int
     let isOn: Bool
+    var showsTitle = true
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 4) {
                 Image(systemName: level.symbol).font(.system(size: 10, weight: .semibold))
-                Text(level.title)
+                if showsTitle {
+                    Text(level.title)
+                }
                 if count >= 1 {
                     Text("\(count)").monospacedDigit().opacity(0.7)
                 }
             }
             .font(.system(size: 11, weight: .medium))
+            .lineLimit(1)
+            .fixedSize()
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .foregroundStyle(isOn ? level.color : .secondary)
@@ -209,6 +225,7 @@ private struct LevelChip: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("\(level.title), \(count)")
         .help(isOn ? "Hide \(level.title.lowercased()) messages" : "Show \(level.title.lowercased()) messages")
     }
 }
