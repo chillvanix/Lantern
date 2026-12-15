@@ -64,7 +64,9 @@ targets:
     settings:
       base:
         PRODUCT_NAME: Lantern
-        PRODUCT_BUNDLE_IDENTIFIER: dev.lantern.mac
+        # UI tests build with LANTERN_BUNDLE_ID_SUFFIX=.isolated: XCUITest quits any running app
+        # with the tested bundle ID, and a Lantern in use on this Mac must keep running.
+        PRODUCT_BUNDLE_IDENTIFIER: dev.lantern.mac$(LANTERN_BUNDLE_ID_SUFFIX)
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         ENABLE_HARDENED_RUNTIME: YES
@@ -94,6 +96,23 @@ targets:
           DEST="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/libLanternInject.dylib.gz"
           mkdir -p "$(dirname "$DEST")"
           gzip -9 -n -c "$LIB" > "$DEST.tmp" && mv -f "$DEST.tmp" "$DEST"
+
+  # The Mac app driven as a person would, against an `-isolated` copy with only the demo app.
+  # Not in CI: XCUITest needs this Mac's Automation Mode. Run them with the LanternMac scheme's
+  # test action (see CLAUDE.md).
+  LanternMacUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources: [MacUITests]
+    dependencies:
+      - target: LanternMac
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.lantern.mac.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: LanternMac
+        # XCTestCase's initialisers are nonisolated; tests that touch the UI say @MainActor.
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
 
   # The wire protocol, compiled from the package's sources rather than taken as a package
   # product: app developers adding Lantern then see only the Lantern product, while
@@ -243,6 +262,10 @@ schemes:
         LanternMac: all
     run:
       config: Debug
+    test:
+      config: Debug
+      targets:
+        - LanternMacUITests
   LanternDemo:
     build:
       targets:

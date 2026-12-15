@@ -6,6 +6,7 @@ included:
   - Sources
   - Tests
   - Apps/Mac
+  - Apps/MacUITests
   - Apps/Demo
   # Only the injector's own code; its other sources are symlinks to Sources/.
   - Inject/Sources/LanternInject

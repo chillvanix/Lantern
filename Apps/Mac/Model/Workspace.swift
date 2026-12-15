@@ -61,11 +61,16 @@ final class Workspace: Sendable {
         }
     }
 
+    /// `-isolated`, for UI tests and screenshots: a copy of Lantern with only the demo app, which
+    /// finds no real apps, serves no agents and keeps no mock rules on disk, so it can run next
+    /// to a Lantern already in use without taking its apps, its socket or its rules.
+    static let isIsolated = ProcessInfo.processInfo.arguments.contains("-isolated")
+
     func start() {
-        if ProcessInfo.processInfo.arguments.contains("-demo") {
+        if ProcessInfo.processInfo.arguments.contains("-demo") || Self.isIsolated {
             openDemo()
         }
-        guard scanTask == nil else { return }
+        guard scanTask == nil, !Self.isIsolated else { return }
         // Keeps the library that Xcode schemes point at in step with this version of Lantern.
         Task.detached { _ = try? SimulatorLauncher.installLibrary() }
         scanTask = Task { [weak self] in

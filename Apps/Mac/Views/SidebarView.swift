@@ -76,10 +76,12 @@ struct SidebarView: View {
             let isSelected = session.id == workspace.selection
             SessionRow(session: session, showsFailures: !isSelected)
                 .tag(SidebarItem.session(session.id))
+                .accessibilityIdentifier("sidebar.app.\(session.bundleID)")
             if isSelected {
                 ForEach(Tool.allCases) { tool in
                     ToolRow(tool: tool, session: session)
                         .tag(SidebarItem.tool(tool))
+                        .accessibilityIdentifier("sidebar.tool.\(tool.rawValue)")
                 }
             }
         }
@@ -112,6 +114,7 @@ private struct ToolRow: View {
             Spacer(minLength: 4)
             if tool == .network, session.network.failedCount > 0 {
                 FailedCountBadge(count: session.network.failedCount)
+                    .accessibilityIdentifier("sidebar.network.failures")
             } else if let count, count > 0 {
                 Text("\(count)")
                     .font(.caption.monospacedDigit())
