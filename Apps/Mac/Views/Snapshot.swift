@@ -46,6 +46,7 @@ enum Snapshot {
             workspace.selectedSession?.tool = Tool(rawValue: request.target) ?? .overview
         }
         if request.target == "readme" { return renderReadmeImage(workspace, request) }
+        if request.target == "sidebar" { workspace.showUninspectedAppForSnapshot() }
         if let session = workspace.selectedSession, request.target.hasPrefix("mock") {
             seedMocks(workspace.mocks, for: session.bundleID)
         }

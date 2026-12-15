@@ -35,8 +35,26 @@ final class Workspace: Sendable {
     /// Like incompatible apps, their ports aren't re-probed while they keep listening.
     private(set) var testRunRoutes: Set<Link.Route> = []
 
-    /// The "Inspect a Simulator App" sheet.
+    /// The Simulator apps popover.
     var isShowingSimulatorApps = false
+
+    /// An app running in a booted Simulator that Lantern can't see: built without the SDK and
+    /// not relaunched with it. The sidebar offers to inspect it.
+    struct UninspectedApp: Identifiable, Hashable {
+        let app: SimulatorApp
+        let device: SimulatorDevice
+        var id: String { "\(device.udid)/\(app.bundleID)" }
+    }
+
+    /// The user's apps running in booted Simulators, as last seen.
+    private var runningSimulatorApps: [UninspectedApp] = []
+
+    /// Of those, the ones without a live session: one that just connected leaves at once.
+    var uninspectedApps: [UninspectedApp] {
+        runningSimulatorApps.filter { item in
+            !liveSessions.contains { $0.bundleID == item.app.bundleID && $0.info?.simulatorUDID == item.device.udid }
+        }
+    }
 
     /// Response mock rules for every app, pushed to its live sessions when they change.
     let mocks: MockStore
@@ -45,6 +63,11 @@ final class Workspace: Sendable {
     /// An app just relaunched with Lantern: its session is selected when it connects.
     @ObservationIgnored private var expectedLaunch: (bundleID: String, udid: String, deadline: Date)?
     @ObservationIgnored private var scanTask: Task<Void, Never>?
+    @ObservationIgnored private var simulatorTask: Task<Void, Never>?
+    /// Each Simulator's installed apps, re-read only when an app runs that isn't among them.
+    @ObservationIgnored private var installedApps: [String: [SimulatorApp]] = [:]
+    /// Less often than discovery: each look is two `simctl` calls per booted Simulator.
+    private let simulatorInterval: Duration = .seconds(4)
     private let recentLimit = 12
     private let scanInterval: Duration = .seconds(1.5)
 
@@ -79,6 +102,12 @@ final class Workspace: Sendable {
                 try? await Task.sleep(for: self?.scanInterval ?? .seconds(2))
             }
         }
+        simulatorTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.findUninspectedApps()
+                try? await Task.sleep(for: self?.simulatorInterval ?? .seconds(4))
+            }
+        }
     }
 
     func openDemo() {
@@ -92,6 +121,36 @@ final class Workspace: Sendable {
     }
 
     /// Relaunches a Simulator app with libLanternInject.dylib and selects it once it connects.
+    #if DEBUG
+    /// Snapshot hook: one made-up app running without Lantern, so the sidebar shows its section.
+    func showUninspectedAppForSnapshot() {
+        runningSimulatorApps = [UninspectedApp(
+            app: SimulatorApp(bundleID: "com.example.notes", name: "Field Notes", bundlePath: "/nonexistent"),
+            device: SimulatorDevice(udid: "SNAPSHOT", name: "iPhone 17 Pro", system: "iOS 26.1")
+        )]
+    }
+    #endif
+
+    /// The user's own apps (the ones `simctl listapps` calls User) running in booted Simulators.
+    private func findUninspectedApps() async {
+        guard let devices = try? await SimulatorLauncher.bootedDevices() else { return }
+        var found: [UninspectedApp] = []
+        for device in devices {
+            guard let running = try? await SimulatorLauncher.runningBundleIDs(on: device.udid) else { continue }
+            var installed = installedApps[device.udid] ?? []
+            let known = Set(installed.map(\.bundleID))
+            if running.contains(where: { !$0.hasPrefix("com.apple.") && !known.contains($0) }),
+               let fresh = try? await SimulatorLauncher.installedApps(on: device.udid) {
+                installed = fresh
+                installedApps[device.udid] = fresh
+            }
+            for app in installed where running.contains(app.bundleID) {
+                found.append(UninspectedApp(app: app, device: device))
+            }
+        }
+        if found != runningSimulatorApps { runningSimulatorApps = found }
+    }
+
     func relaunchWithLantern(_ bundleID: String, on udid: String) async throws {
         try await SimulatorLauncher.relaunchWithLantern(bundleID, on: udid, interceptsAllSessions: SimulatorLauncher.interceptsAllSessions)
         expectedLaunch = (bundleID, udid, .now.addingTimeInterval(20))

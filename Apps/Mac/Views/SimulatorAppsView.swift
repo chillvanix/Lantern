@@ -128,23 +128,7 @@ struct SimulatorAppsView: View {
     }
 
     private func icon(for app: SimulatorApp) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 32 * 0.225, style: .continuous)
-        return Group {
-            if let image = icons[app.id] {
-                Image(nsImage: image).resizable().interpolation(.high)
-            } else {
-                let tint = Palette.color(for: app.bundleID)
-                ZStack {
-                    LinearGradient(colors: [tint.opacity(0.85), tint], startPoint: .top, endPoint: .bottom)
-                    Text(String(app.name.prefix(1)).uppercased())
-                        .font(.system(size: 16, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
-                }
-            }
-        }
-        .frame(width: 32, height: 32)
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(.black.opacity(0.08), lineWidth: 0.5))
+        SimulatorAppIcon(app: app, image: icons[app.id])
     }
 
     /// The note on its own line, the controls under it: side by side in the popover's width,
@@ -305,5 +289,32 @@ private struct XcodeSchemeSetup: View {
         }
         .padding(8)
         .background(Color.well, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+}
+
+/// A Simulator app's home-screen icon, or its initial on a colour of its own.
+struct SimulatorAppIcon: View {
+    let app: SimulatorApp
+    let image: NSImage?
+    var size: CGFloat = 32
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
+        Group {
+            if let image {
+                Image(nsImage: image).resizable().interpolation(.high)
+            } else {
+                let tint = Palette.color(for: app.bundleID)
+                ZStack {
+                    LinearGradient(colors: [tint.opacity(0.85), tint], startPoint: .top, endPoint: .bottom)
+                    Text(String(app.name.prefix(1)).uppercased())
+                        .font(.system(size: size * 0.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(.black.opacity(0.08), lineWidth: 0.5))
     }
 }

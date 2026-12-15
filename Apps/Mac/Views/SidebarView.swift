@@ -28,6 +28,12 @@ struct SidebarView: View {
             if !workspace.liveSessions.isEmpty {
                 Section("Connected") { sessionRows(workspace.liveSessions) }
             }
+            if !workspace.uninspectedApps.isEmpty {
+                // Running in a Simulator but out of Lantern's sight: one click to look inside.
+                Section("In Simulator") {
+                    ForEach(workspace.uninspectedApps) { UninspectedRow(item: $0) }
+                }
+            }
             if !workspace.incompatibleApps.isEmpty {
                 Section("Needs Update") {
                     ForEach(Array(workspace.incompatibleApps.values), id: \.self) { IncompatibleRow(incompatibility: $0) }
@@ -61,7 +67,7 @@ struct SidebarView: View {
                 .disabled(ids.isEmpty)
         }
         .overlay {
-            if workspace.sessions.isEmpty && workspace.incompatibleApps.isEmpty {
+            if workspace.sessions.isEmpty && workspace.incompatibleApps.isEmpty && workspace.uninspectedApps.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "dot.radiowaves.left.and.right")
                         .font(.system(size: 28, weight: .light))
@@ -225,6 +231,59 @@ private struct SessionRow: View {
             StatusDot(status: session.status)
         }
         .padding(.vertical, 4)
+    }
+}
+
+/// An app running in a Simulator without Lantern inside, with the button that puts it there.
+private struct UninspectedRow: View {
+    @Environment(Workspace.self) private var workspace
+    let item: Workspace.UninspectedApp
+    @State private var icon: NSImage?
+    @State private var isLaunching = false
+    @State private var error: String?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            SimulatorAppIcon(app: item.app, image: icon, size: 34)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.app.name)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                // The Inspect button beside it says the rest; the device tells two Simulators apart.
+                Text(error ?? item.device.name)
+                    .font(.caption)
+                    .foregroundStyle(error == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
+                    .lineLimit(1)
+                    .help(error ?? "Running without Lantern: no SDK inside")
+            }
+            Spacer(minLength: 4)
+            if isLaunching {
+                ProgressView().controlSize(.small)
+            } else {
+                Button("Inspect", action: inspect)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Relaunch \(item.app.name) with Lantern inside: no SDK, no code changes")
+            }
+        }
+        .padding(.vertical, 4)
+        .task(id: item.app.bundlePath) {
+            let app = item.app
+            icon = await Task.detached { SimulatorLauncher.icon(for: app) }.value
+        }
+    }
+
+    private func inspect() {
+        isLaunching = true
+        error = nil
+        Task {
+            do {
+                try await workspace.relaunchWithLantern(item.app.bundleID, on: item.device.udid)
+            } catch {
+                self.error = error.localizedDescription
+            }
+            isLaunching = false
+        }
     }
 }
 
