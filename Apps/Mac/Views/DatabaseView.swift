@@ -194,7 +194,10 @@ private struct DatabaseSidebar: View {
                 section("Views", tables.filter { $0.kind == .view })
                 section("Internal", tables.filter { $0.kind == .table && $0.isInternal })
             }
-            .listStyle(.sidebar)
+            // Not `.sidebar`: inside the content, that style lays the sidebar's own material
+            // under the list, a second glowing sidebar next to the window's.
+            .listStyle(.inset)
+            .scrollContentBackground(.hidden)
             .overlay {
                 if let error = store.schemaError {
                     ContentUnavailableView("Can't Open Database", systemImage: "exclamationmark.triangle", description: Text(error))
@@ -226,6 +229,7 @@ private struct DatabaseSidebar: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .listRowSeparator(.hidden)
                     .help(table.columns.map { "\($0.name) \($0.type)".trimmingCharacters(in: .whitespaces) }.joined(separator: "\n"))
                 }
             }
