@@ -186,7 +186,8 @@ struct SimulatorAppsView: View {
     private func liveSession(for app: SimulatorApp) -> Session? {
         guard let deviceID else { return nil }
         return workspace.liveSessions.first {
-            SimulatorProcesses.session(bundleID: $0.bundleID, simulatorUDID: $0.info?.simulatorUDID, isApp: app.bundleID, on: deviceID)
+            SimulatorProcesses.session(bundleID: $0.bundleID, isSimulator: $0.info?.isSimulator == true,
+                                       simulatorUDID: $0.info?.simulatorUDID, isApp: app.bundleID, on: deviceID)
         }
     }
 

@@ -39,6 +39,8 @@ struct LogsView: View {
 
     var body: some View {
         let rows = rows
+        // Counted once for both versions of the filter bar, not once per chip or per version.
+        let counts = levelCounts
         ScrollViewReader { proxy in
             List(rows, selection: $selection) { entry in
                 LogRow(entry: entry)
@@ -66,7 +68,11 @@ struct LogsView: View {
         }
         .onCopyCommand { copy(selection).map { [NSItemProvider(object: $0 as NSString)] } ?? [] }
         .overlay { emptyState(rows) }
-        .filters { filterContent(showsLevelTitles: true) } compact: { filterContent(showsLevelTitles: false) }
+        .filters {
+            filterBarContent(showsLevelTitles: true, counts: counts, shown: rows.count)
+        } compact: {
+            filterBarContent(showsLevelTitles: false, counts: counts, shown: rows.count)
+        }
         .searchable(text: $query, placement: .toolbar, prompt: "Filter messages")
         .toolbar {
             ToolbarItemGroup {
@@ -81,10 +87,8 @@ struct LogsView: View {
 
     /// Level chips drop their names when the window is too narrow for them, rather than
     /// wrapping inside the chip; narrower still, the compact row scrolls sideways.
-    private func filterContent(showsLevelTitles: Bool) -> some View {
-        // Counted here, once for each version shown, not once per chip.
-        let counts = Dictionary(grouping: store.entries, by: \.level).mapValues(\.count)
-        return filterBarContent(showsLevelTitles: showsLevelTitles, counts: counts, shown: rows.count)
+    private var levelCounts: [LogLevel: Int] {
+        Dictionary(grouping: store.entries, by: \.level).mapValues(\.count)
     }
 
     private func filterBarContent(showsLevelTitles: Bool, counts: [LogLevel: Int], shown: Int) -> some View {

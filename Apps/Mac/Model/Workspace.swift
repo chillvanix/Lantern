@@ -36,8 +36,14 @@ final class Workspace: Sendable {
     /// Like incompatible apps, their ports aren't re-probed while they keep listening.
     private(set) var testRunRoutes: Set<Link.Route> = []
 
-    /// The Simulator apps sheet (⇧⌘L, the welcome screen, the empty sidebar).
-    var isShowingSimulatorApps = false
+    /// Where the Simulator apps list is open, if anywhere: in a popover under the toolbar
+    /// button, or a sheet (⇧⌘L, the welcome screen, the empty sidebar: shown whether or not the
+    /// toolbar is). One at a time: opening either closes the other.
+    enum SimulatorAppsPresentation { case popover, sheet }
+    var simulatorApps: SimulatorAppsPresentation?
+
+    /// For the menu command and buttons away from the toolbar.
+    func showSimulatorApps() { simulatorApps = .sheet }
 
     /// An app running in a booted Simulator that Lantern can't see: built without the SDK and
     /// not relaunched with it. The sidebar offers to inspect it.
@@ -54,10 +60,13 @@ final class Workspace: Sendable {
     /// leaves at once) and not an app whose SDK speaks another protocol, which has Lantern
     /// inside already and would get a second copy.
     var uninspectedApps: [UninspectedApp] {
-        let incompatible = Set(incompatibleApps.values.map(\.bundleID))
+        // Found on this Mac's loopback, where Simulator apps listen; not one on a cabled device.
+        let incompatible = Set(incompatibleApps.compactMap { route, app -> String? in
+            if case .simulator = route { app.bundleID } else { nil }
+        })
         return runningSimulatorApps.filter { item in
             !incompatible.contains(item.app.bundleID) && !liveSessions.contains {
-                SimulatorProcesses.session(bundleID: $0.bundleID, simulatorUDID: $0.info?.simulatorUDID,
+                SimulatorProcesses.session(bundleID: $0.bundleID, isSimulator: $0.info?.isSimulator == true, simulatorUDID: $0.info?.simulatorUDID,
                                            isApp: item.app.bundleID, on: item.device.udid)
             }
         }
@@ -144,27 +153,28 @@ final class Workspace: Sendable {
 
     /// The user's own apps (the ones `simctl listapps` calls User) running in booted Simulators.
     ///
-    /// Only while Simulator.app is open: without it nobody is looking at a Simulator, and
-    /// `xcrun` on a Mac without Xcode would offer to install the developer tools every 4 s.
+    /// Only with an Xcode installed: `xcrun` without one offers to install the developer tools,
+    /// and there's no Simulator to look at anyway. A look that fails keeps what the last one
+    /// found, so one `simctl` hiccup doesn't empty the section for the next eight seconds.
     private func findUninspectedApps() async {
-        let simulatorIsOpen = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.iphonesimulator").isEmpty == false
-        guard simulatorIsOpen, let devices = try? await SimulatorLauncher.bootedDevices() else {
-            if !runningSimulatorApps.isEmpty { runningSimulatorApps = [] }
-            seenRunning = []
-            return
-        }
+        guard Simctl.hasXcode else { return }
+        guard let devices = try? await SimulatorLauncher.bootedDevices() else { return }
         var found: [UninspectedApp] = []
         var seen: Set<String> = []
         for device in devices {
-            guard let running = try? await SimulatorLauncher.runningBundleIDs(on: device.udid) else { continue }
+            guard let running = try? await SimulatorLauncher.runningBundleIDs(on: device.udid) else {
+                let kept = runningSimulatorApps.filter { $0.device.udid == device.udid }
+                found += kept
+                seen.formUnion(kept.map(\.id))
+                continue
+            }
             // A UI test is driving this Simulator: relaunching its app would end the test.
             guard !running.contains(where: { $0.hasSuffix(".xctrunner") }) else { continue }
-            if running.contains(where: { !$0.hasPrefix("com.apple.") && listedBundleIDs[device.udid]?.contains($0) != true }) {
-                if let fresh = try? await SimulatorLauncher.installedApps(on: device.udid) {
-                    installedApps[device.udid] = fresh
-                }
-                // Remembered whether kept or not, so a running app listapps leaves out isn't
-                // a reason to list again on every look.
+            if running.contains(where: { !$0.hasPrefix("com.apple.") && listedBundleIDs[device.udid]?.contains($0) != true }),
+               let fresh = try? await SimulatorLauncher.installedApps(on: device.udid) {
+                installedApps[device.udid] = fresh
+                // Remembered whether kept or not, so a running app listapps leaves out isn't a
+                // reason to list again on every look. Only after a read that worked.
                 listedBundleIDs[device.udid, default: []].formUnion(running)
             }
             for app in installedApps[device.udid] ?? [] where running.contains(app.bundleID) {

@@ -26,7 +26,10 @@ struct ContentView: View {
         }
         // ⇧⌘L, the welcome screen and the empty sidebar: a sheet, which shows whether or not the
         // toolbar (and the button's popover with it) is on screen.
-        .sheet(isPresented: $workspace.isShowingSimulatorApps) {
+        .sheet(isPresented: Binding(
+            get: { workspace.simulatorApps == .sheet },
+            set: { if !$0, workspace.simulatorApps == .sheet { workspace.simulatorApps = nil } }
+        )) {
             SimulatorAppsView()
         }
     }
@@ -70,17 +73,20 @@ struct SessionView: View {
 
 /// The Simulator apps, one click from every screen: a popover under its toolbar button.
 private struct SimulatorAppsButton: View {
-    @State private var isShowingApps = false
+    @Environment(Workspace.self) private var workspace
 
     var body: some View {
         Button {
-            isShowingApps.toggle()
+            workspace.simulatorApps = workspace.simulatorApps == .popover ? nil : .popover
         } label: {
             Label("Inspect Simulator App", systemImage: "iphone.badge.play")
         }
         .help("Inspect an app in a Simulator, without the SDK (⇧⌘L)")
         .accessibilityIdentifier("toolbar.simulatorApps")
-        .popover(isPresented: $isShowingApps, arrowEdge: .bottom) {
+        .popover(isPresented: Binding(
+            get: { workspace.simulatorApps == .popover },
+            set: { if !$0, workspace.simulatorApps == .popover { workspace.simulatorApps = nil } }
+        ), arrowEdge: .bottom) {
             SimulatorAppsView()
         }
     }

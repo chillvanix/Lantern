@@ -32,6 +32,16 @@ enum Simctl {
         }.value
     }
 
+    /// Whether an Xcode is installed, so `xcrun simctl` can run: the selected developer
+    /// directory is in an app, or one sits in /Applications. Without it there are no Simulators,
+    /// and `xcrun` would offer to install the command line tools instead.
+    static var hasXcode: Bool {
+        let selected = (try? FileManager.default.destinationOfSymbolicLink(atPath: "/var/db/xcode_select_link")) ?? ""
+        if selected.contains(".app/") { return true }
+        let applications = (try? FileManager.default.contentsOfDirectory(atPath: "/Applications")) ?? []
+        return applications.contains { $0.hasPrefix("Xcode") && $0.hasSuffix(".app") }
+    }
+
     /// `xcode-select` often points at the Command Line Tools, which have no `simctl`.
     /// In that case point `DEVELOPER_DIR` at an installed Xcode.
     private static func developerEnvironment() -> [String: String] {

@@ -38,7 +38,7 @@ struct LanternApp: App {
             SidebarCommands()
             InspectorCommands()
             CommandGroup(after: .newItem) {
-                Button("Inspect Simulator App…") { workspace.isShowingSimulatorApps = true }
+                Button("Inspect Simulator App…") { workspace.showSimulatorApps() }
                     .keyboardShortcut("l", modifiers: [.command, .shift])
                 Button("Open Demo App") { workspace.openDemo() }
                     .keyboardShortcut("d", modifiers: [.command, .shift])

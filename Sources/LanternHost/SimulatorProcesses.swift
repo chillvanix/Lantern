@@ -25,10 +25,13 @@ public enum SimulatorProcesses {
         return bundleIDs
     }
 
-    /// Whether a session is that Simulator app: same bundle ID, on that Simulator. A session
-    /// from an SDK too old to say which Simulator it runs on counts for any.
-    public static func session(bundleID: String, simulatorUDID: String?, isApp appBundleID: String, on udid: String) -> Bool {
-        bundleID == appBundleID && (simulatorUDID == nil || simulatorUDID == udid)
+    /// Whether a session is that Simulator app: same bundle ID, running in a Simulator, that
+    /// one. A Simulator session from an SDK too old to say which Simulator counts for any; a
+    /// device or Mac session (no Simulator at all) never does.
+    public static func session(
+        bundleID: String, isSimulator: Bool, simulatorUDID: String?, isApp appBundleID: String, on udid: String
+    ) -> Bool {
+        bundleID == appBundleID && isSimulator && (simulatorUDID == nil || simulatorUDID == udid)
     }
 
     /// The filter of the Simulator apps list: name or bundle ID containing the query, ignoring

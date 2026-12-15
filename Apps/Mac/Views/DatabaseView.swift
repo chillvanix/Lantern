@@ -198,6 +198,11 @@ private struct DatabaseSidebar: View {
             // under the list, a second glowing sidebar next to the window's.
             .listStyle(.inset)
             .scrollContentBackground(.hidden)
+            // Picking the highlighted table again doesn't change the selection: a double-click
+            // (or Return) browses it afresh, as clicking its row used to.
+            .contextMenu(forSelectionType: String.self) { _ in } primaryAction: { names in
+                if let table = tables.first(where: { names.contains($0.name) }) { store.browse(table) }
+            }
             .overlay {
                 if let error = store.schemaError {
                     ContentUnavailableView("Can't Open Database", systemImage: "exclamationmark.triangle", description: Text(error))

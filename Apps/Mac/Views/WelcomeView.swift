@@ -36,7 +36,7 @@ struct WelcomeView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Button {
-                        workspace.isShowingSimulatorApps = true
+                        workspace.showSimulatorApps()
                     } label: {
                         Label("Inspect a Simulator App…", systemImage: "play.fill")
                             .padding(.horizontal, 6)

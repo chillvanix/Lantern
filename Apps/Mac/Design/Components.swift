@@ -227,7 +227,15 @@ extension View {
     /// inspector open beside the list, say), the bar scrolls sideways: filters that insist on
     /// their width make the split view wider than the window, which then cuts off both edges.
     func filters<Filters: View>(@ViewBuilder _ filters: () -> Filters) -> some View {
-        self.filters(filters, compact: filters)
+        let filters = filters()
+        return VStack(spacing: 0) {
+            ViewThatFits(in: .horizontal) {
+                filters
+                ScrollView(.horizontal, showsIndicators: false) { filters }
+            }
+            .filterBar()
+            self
+        }
     }
 
     /// The same, with a shorter version of the filters to try before scrolling. Not nested
@@ -255,9 +263,15 @@ extension View {
         padding(.horizontal, 12)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                if #unavailable(macOS 26) { Rectangle().fill(.bar) }
-            }
+            .barBackground()
             .overlay(alignment: .bottom) { Divider() }
+    }
+
+    /// The bar material behind a strip at the top or bottom of a list, before macOS 26 only:
+    /// there the window's glass already sets it apart.
+    func barBackground() -> some View {
+        background {
+            if #unavailable(macOS 26) { Rectangle().fill(.bar) }
+        }
     }
 }

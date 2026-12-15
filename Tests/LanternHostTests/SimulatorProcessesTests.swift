@@ -29,10 +29,16 @@ struct SimulatorProcessesTests {
     }
 
     @Test func aSessionIsTheAppOnThatSimulatorOrOnAnyWhenItDoesntSay() {
-        #expect(SimulatorProcesses.session(bundleID: "a.b", simulatorUDID: "S1", isApp: "a.b", on: "S1"))
-        #expect(!SimulatorProcesses.session(bundleID: "a.b", simulatorUDID: "S2", isApp: "a.b", on: "S1"))
-        #expect(!SimulatorProcesses.session(bundleID: "a.c", simulatorUDID: "S1", isApp: "a.b", on: "S1"))
-        #expect(SimulatorProcesses.session(bundleID: "a.b", simulatorUDID: nil, isApp: "a.b", on: "S1"))
+        #expect(SimulatorProcesses.session(bundleID: "a.b", isSimulator: true, simulatorUDID: "S1", isApp: "a.b", on: "S1"))
+        #expect(!SimulatorProcesses.session(bundleID: "a.b", isSimulator: true, simulatorUDID: "S2", isApp: "a.b", on: "S1"))
+        #expect(!SimulatorProcesses.session(bundleID: "a.c", isSimulator: true, simulatorUDID: "S1", isApp: "a.b", on: "S1"))
+        #expect(SimulatorProcesses.session(bundleID: "a.b", isSimulator: true, simulatorUDID: nil, isApp: "a.b", on: "S1"))
+    }
+
+    /// Regression: the same app on a cabled iPhone (or as a Mac app) has no Simulator ID either,
+    /// and took the Simulator copy's place.
+    @Test func aDeviceSessionIsNeverTheSimulatorApp() {
+        #expect(!SimulatorProcesses.session(bundleID: "a.b", isSimulator: false, simulatorUDID: nil, isApp: "a.b", on: "S1"))
     }
 
     @Test func theAppFilterLooksAtNameAndBundleIDIgnoringCaseAndAccents() {

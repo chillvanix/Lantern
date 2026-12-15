@@ -78,7 +78,7 @@ struct SidebarView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
-                    Button("Inspect Simulator App…") { workspace.isShowingSimulatorApps = true }
+                    Button("Inspect Simulator App…") { workspace.showSimulatorApps() }
                         .controlSize(.small)
                         .padding(.top, 4)
                 }
@@ -332,11 +332,8 @@ private struct DiscoveryFooter: View {
         .foregroundStyle(.secondary)
         .padding(.horizontal, 14)
         .padding(.bottom, 10)
-        // Before macOS 26 the sidebar's rows would show through under it once the list scrolls;
-        // the glass sidebar of macOS 26 needs nothing.
-        .background {
-            if #unavailable(macOS 26) { Rectangle().fill(.bar) }
-        }
+        // Before macOS 26 the sidebar's rows would show through under it once the list scrolls.
+        .barBackground()
     }
 
     private var sourcesText: String {
