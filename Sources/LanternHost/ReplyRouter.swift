@@ -178,7 +178,9 @@ public final class ReplyRouter {
     /// request took it, or it was the late answer to an abandoned one, so the stores must not
     /// see it.
     public func deliver(_ envelope: Envelope) -> Bool {
-        if listeners.contains(where: { $0.plugin == envelope.plugin && $0.take(envelope) }) { return true }
+        for listener in listeners where listener.plugin == envelope.plugin {
+            if listener.take(envelope) { return true }
+        }
         pruneTombstones()
         let fitting = waiters.filter { $0.plugin == envelope.plugin && ($0.delivery == .shared || $0.fits(envelope)) }
         for waiter in fitting where waiter.delivery == .shared {

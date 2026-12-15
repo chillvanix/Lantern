@@ -136,6 +136,8 @@ final class DatabaseStore {
             try? await Task.sleep(for: wait)
             guard !Task.isCancelled else { return }
             await loadSchema(of: path)
+            // Cancelled meanwhile (another database was picked): the slot may be a newer task's.
+            guard !Task.isCancelled else { return }
             countsRefresh = nil
         }
     }

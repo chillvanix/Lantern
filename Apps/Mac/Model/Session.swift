@@ -85,8 +85,9 @@ final class Session: Identifiable {
     @ObservationIgnored private var demoDevice: DemoDevice?
     /// Requests waiting for the app's answer (the `AppConnection` requests).
     @ObservationIgnored let replies = ReplyRouter()
-    /// A Simulator app's App Group containers, looked up once with `simctl`.
-    @ObservationIgnored private var groupContainers: [String: URL]?
+    /// A Simulator app's App Group containers, looked up once with `simctl`. A task, so that
+    /// callers asking at the same time (the window and an agent) share one lookup.
+    @ObservationIgnored private var groupContainerLookup: Task<[String: URL], Never>?
 
     init(info: AppInfo) {
         self.id = info.sessionID
@@ -210,12 +211,19 @@ extension Session {
             return .success(ContainerDatabases(roots: SandboxRoots(sandbox: demoDevice.databaseContainer())))
         }
         guard let info else { return .failure(SessionError.disconnected(appName: appName)) }
-        if info.isSimulator, groupContainers == nil, let udid = info.simulatorUDID {
-            let output = try? await Simctl.run(["get_app_container", udid, info.bundleID, "groups"])
-            groupContainers = output.flatMap { $0.status == 0 ? DatabaseSources.parseGroupContainers($0.output) : nil } ?? [:]
-        }
-        return DatabaseSources.source(for: info, connection: self, groupContainers: groupContainers ?? [:])
+        let groups = await groupContainers(of: info)
+        return DatabaseSources.source(for: info, connection: self, groupContainers: groups)
             .mapError { $0 as any Error }
+    }
+
+    private func groupContainers(of info: AppInfo) async -> [String: URL] {
+        guard info.isSimulator, let udid = info.simulatorUDID else { return [:] }
+        let lookup = groupContainerLookup ?? Task {
+            guard let result = try? await Simctl.run(["get_app_container", udid, info.bundleID, "groups"]), result.status == 0 else { return [:] }
+            return DatabaseSources.parseGroupContainers(result.output)
+        }
+        groupContainerLookup = lookup
+        return await lookup.value
     }
 
     func listDatabases() async throws -> [DatabaseFile] {

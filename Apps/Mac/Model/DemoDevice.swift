@@ -158,7 +158,8 @@ final class DemoDevice {
         reply(LogsChannel.self, .append([entry]))
         if tick.isMultiple(of: 3), let databaseFolder {
             // The app places an order, so the Database tab has a live write to show.
-            DemoDatabases.placeOrder(in: databaseFolder, number: tick)
+            let tick = tick
+            Task.detached(priority: .utility) { DemoDatabases.placeOrder(in: databaseFolder, number: tick) }
         }
 
         guard tick.isMultiple(of: 2) else { return }
@@ -483,7 +484,8 @@ private enum DemoDatabases {
             """)
     }
 
-    static func placeOrder(in folder: URL, number: Int) {
+    /// A write, as the app makes one; off the main thread like a real app's would be.
+    nonisolated static func placeOrder(in folder: URL, number: Int) {
         let drinks = ["Flat White", "Oat Latte", "Cold Brew", "Cortado", "Mocha"]
         let placed = Date.now.timeIntervalSinceReferenceDate.rounded()
         var handle: OpaquePointer?
