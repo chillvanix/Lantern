@@ -22,20 +22,12 @@ struct ContentView: View {
             }
         }
         .toolbar {
-            // In the window's toolbar, not the sidebar's: there on every tool, the welcome
-            // screen and a hidden sidebar alike, so ⇧⌘L always has somewhere to open from.
-            ToolbarItem(placement: .navigation) {
-                Button {
-                    workspace.isShowingSimulatorApps.toggle()
-                } label: {
-                    Label("Inspect Simulator App", systemImage: "iphone.badge.play")
-                }
-                .help("Inspect an app in a Simulator, without the SDK (⇧⌘L)")
-                .accessibilityIdentifier("toolbar.simulatorApps")
-                .popover(isPresented: $workspace.isShowingSimulatorApps, arrowEdge: .bottom) {
-                    SimulatorAppsView()
-                }
-            }
+            ToolbarItem(placement: .navigation) { SimulatorAppsButton() }
+        }
+        // ⇧⌘L, the welcome screen and the empty sidebar: a sheet, which shows whether or not the
+        // toolbar (and the button's popover with it) is on screen.
+        .sheet(isPresented: $workspace.isShowingSimulatorApps) {
+            SimulatorAppsView()
         }
     }
 }
@@ -73,5 +65,23 @@ struct SessionView: View {
     private var subtitle: String {
         let app = [session.appName, session.deviceName, session.systemDescription].filter { !$0.isEmpty }.joined(separator: " · ")
         return session.status.isDisconnected ? "\(app) — disconnected" : app
+    }
+}
+
+/// The Simulator apps, one click from every screen: a popover under its toolbar button.
+private struct SimulatorAppsButton: View {
+    @State private var isShowingApps = false
+
+    var body: some View {
+        Button {
+            isShowingApps.toggle()
+        } label: {
+            Label("Inspect Simulator App", systemImage: "iphone.badge.play")
+        }
+        .help("Inspect an app in a Simulator, without the SDK (⇧⌘L)")
+        .accessibilityIdentifier("toolbar.simulatorApps")
+        .popover(isPresented: $isShowingApps, arrowEdge: .bottom) {
+            SimulatorAppsView()
+        }
     }
 }

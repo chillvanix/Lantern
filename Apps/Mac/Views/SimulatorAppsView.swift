@@ -3,6 +3,7 @@
 //  Copyright © 2026 Ivan Basai. Licensed under the MIT License.
 //
 
+import LanternHost
 import SwiftUI
 
 /// Lists the apps installed on booted Simulators and relaunches one with Lantern inserted:
@@ -43,6 +44,9 @@ struct SimulatorAppsView: View {
         .frame(width: 560, height: 520)
         .task { await reload() }
         .task(id: deviceID) { await loadApps() }
+        // The field only shows for longer lists: a filter left from another Simulator would hide
+        // apps with no field left to clear it.
+        .onChange(of: deviceID) { query = "" }
     }
 
     private var header: some View {
@@ -174,15 +178,16 @@ struct SimulatorAppsView: View {
     }
 
     private var shownApps: [SimulatorApp] {
-        let query = query.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return apps }
-        return apps.filter { $0.name.localizedStandardContains(query) || $0.bundleID.localizedStandardContains(query) }
+        apps.filter { SimulatorProcesses.app(named: $0.name, bundleID: $0.bundleID, matches: query) }
     }
 
     // MARK: - Actions
 
     private func liveSession(for app: SimulatorApp) -> Session? {
-        workspace.liveSessions.first { $0.bundleID == app.bundleID && $0.info?.simulatorUDID == deviceID }
+        guard let deviceID else { return nil }
+        return workspace.liveSessions.first {
+            SimulatorProcesses.session(bundleID: $0.bundleID, simulatorUDID: $0.info?.simulatorUDID, isApp: app.bundleID, on: deviceID)
+        }
     }
 
     private func reload() async {

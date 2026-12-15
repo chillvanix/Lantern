@@ -49,12 +49,10 @@ struct SidebarView: View {
             if old?.app == new?.app { highlightsApp = false }
         }
         .contextMenu(forSelectionType: SidebarItem.self) { items in
-            // A tool row stands for the app it belongs to, the selected one.
+            // App rows only: on a tool row, "Remove" would read as clearing that tool and take
+            // the whole app away instead.
             let ids = Set(items.compactMap { item -> Session.ID? in
-                switch item {
-                case .session(let id): id
-                case .tool: workspace.selection
-                }
+                if case .session(let id) = item { id } else { nil }
             })
             if ids.count == 1, let session = workspace.sessions.first(where: { ids.contains($0.id) }),
                let udid = session.info?.simulatorUDID, SimulatorLauncher.libraryURL != nil {
@@ -63,8 +61,9 @@ struct SidebarView: View {
                 }
                 Divider()
             }
-            Button("Remove", role: .destructive) { workspace.remove(ids) }
-                .disabled(ids.isEmpty)
+            if !ids.isEmpty {
+                Button("Remove", role: .destructive) { workspace.remove(ids) }
+            }
         }
         .overlay {
             if workspace.sessions.isEmpty && workspace.incompatibleApps.isEmpty && workspace.uninspectedApps.isEmpty {
@@ -273,12 +272,16 @@ private struct UninspectedRow: View {
         }
     }
 
+    /// The spinner stays until the app connects and its row goes away: back as a button any
+    /// sooner, a second click would relaunch the app it's waiting for. If it doesn't connect
+    /// within the 20 s a relaunch is given, the button comes back.
     private func inspect() {
         isLaunching = true
         error = nil
         Task {
             do {
                 try await workspace.relaunchWithLantern(item.app.bundleID, on: item.device.udid)
+                try? await Task.sleep(for: .seconds(20))
             } catch {
                 self.error = error.localizedDescription
             }

@@ -308,7 +308,11 @@ private struct ConnectionSection: View {
     private var rows: [InfoRows.Row] {
         var rows: [InfoRows.Row] = [.init(label: "Status", value: statusText)]
         if let route = session.route {
-            rows.append(.init(label: "Transport", value: "\(route.title) · loopback"))
+            let path = switch route {
+            case .simulator: "loopback"
+            case .usb: "usbmuxd"
+            }
+            rows.append(.init(label: "Transport", value: "\(route.title) · \(path)"))
         }
         if let since = session.connectedSince {
             rows.append(.init(label: "Connected at", value: since.formatted(date: .omitted, time: .standard)))

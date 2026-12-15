@@ -27,4 +27,18 @@ struct SimulatorProcessesTests {
         #expect(SimulatorProcesses.runningBundleIDs(inLaunchctlList: "").isEmpty)
         #expect(SimulatorProcesses.runningBundleIDs(inLaunchctlList: "PID\tStatus\tLabel\n-\t0\tUIKitApplication:a.b[1][rb-legacy]").isEmpty)
     }
+
+    @Test func aSessionIsTheAppOnThatSimulatorOrOnAnyWhenItDoesntSay() {
+        #expect(SimulatorProcesses.session(bundleID: "a.b", simulatorUDID: "S1", isApp: "a.b", on: "S1"))
+        #expect(!SimulatorProcesses.session(bundleID: "a.b", simulatorUDID: "S2", isApp: "a.b", on: "S1"))
+        #expect(!SimulatorProcesses.session(bundleID: "a.c", simulatorUDID: "S1", isApp: "a.b", on: "S1"))
+        #expect(SimulatorProcesses.session(bundleID: "a.b", simulatorUDID: nil, isApp: "a.b", on: "S1"))
+    }
+
+    @Test func theAppFilterLooksAtNameAndBundleIDIgnoringCaseAndAccents() {
+        #expect(SimulatorProcesses.app(named: "Café", bundleID: "com.x.cafe", matches: "cafe"))
+        #expect(SimulatorProcesses.app(named: "Brew", bundleID: "coffee.brew.ios", matches: "COFFEE"))
+        #expect(SimulatorProcesses.app(named: "Brew", bundleID: "coffee.brew.ios", matches: "  "))
+        #expect(!SimulatorProcesses.app(named: "Brew", bundleID: "coffee.brew.ios", matches: "notes"))
+    }
 }

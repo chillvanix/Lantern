@@ -3,6 +3,8 @@
 //  Copyright © 2026 Ivan Basai. Licensed under the MIT License.
 //
 
+import Foundation
+
 /// Which apps are running in a booted Simulator, so the Mac app can offer the ones it can't
 /// see yet (no SDK, not relaunched with Lantern) right in the sidebar.
 public enum SimulatorProcesses {
@@ -21,5 +23,20 @@ public enum SimulatorProcesses {
             if !bundleID.isEmpty { bundleIDs.insert(String(bundleID)) }
         }
         return bundleIDs
+    }
+
+    /// Whether a session is that Simulator app: same bundle ID, on that Simulator. A session
+    /// from an SDK too old to say which Simulator it runs on counts for any.
+    public static func session(bundleID: String, simulatorUDID: String?, isApp appBundleID: String, on udid: String) -> Bool {
+        bundleID == appBundleID && (simulatorUDID == nil || simulatorUDID == udid)
+    }
+
+    /// The filter of the Simulator apps list: name or bundle ID containing the query, ignoring
+    /// case and diacritics. An empty query keeps everything.
+    public static func app(named name: String, bundleID: String, matches query: String) -> Bool {
+        let query = query.trimmingCharacters(in: .whitespaces)
+        return query.isEmpty
+            || name.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+            || bundleID.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
     }
 }
