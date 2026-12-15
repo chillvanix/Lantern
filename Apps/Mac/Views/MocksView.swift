@@ -210,7 +210,7 @@ struct MockEditorView: View {
     var body: some View {
         VStack(spacing: 0) {
             Form {
-                Section {
+                Section("Request") {
                     TextField("Name", text: $rule.name, prompt: Text("Optional, e.g. Empty cart"))
                         .multilineTextAlignment(.leading)
                     Picker("Method", selection: $rule.method) {
@@ -231,10 +231,12 @@ struct MockEditorView: View {
                         .foregroundStyle(.secondary)
                 }
                 Section("Response") {
-                    HStack {
+                    // Value controls on the form's trailing column, like Name, Method and URL above.
+                    LabeledContent("Status") {
                         TextField("Status", value: $rule.statusCode, format: .number.grouping(.never))
-                            .multilineTextAlignment(.leading)
-                            .frame(width: 150)
+                            .labelsHidden()
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 60)
                         Menu {
                             ForEach(Self.commonStatuses, id: \.self) { code in
                                 Button("\(code) \(MockRule.reason(forStatus: code))") {
@@ -246,17 +248,18 @@ struct MockEditorView: View {
                         }
                         .fixedSize()
                     }
-                    HStack {
+                    LabeledContent("Delay") {
                         TextField("Delay", value: $rule.delay, format: .number.precision(.fractionLength(0...2)))
-                            .multilineTextAlignment(.leading)
-                            .frame(width: 150)
+                            .labelsHidden()
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 60)
                         Text("seconds").foregroundStyle(.secondary)
                     }
-                    LabeledContent("Headers") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Headers")
                         CodeEditor(text: $headersText, highlightsJSON: false)
                             .frame(height: 64)
-                            .padding(4)
-                            .background(Color.well, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .editorFrame()
                     }
                 }
                 Section {
@@ -306,8 +309,7 @@ struct MockEditorView: View {
         } else {
             CodeEditor(text: $bodyText)
                 .frame(minHeight: 200)
-                .padding(4)
-                .background(Color.well, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .editorFrame()
         }
     }
 
@@ -391,5 +393,14 @@ extension MockRule {
         case 400..<500: .orange
         default: .red
         }
+    }
+}
+
+private extension View {
+    /// A text editor's edge: a hairline around the full-width field, like a system text field,
+    /// rather than a grey well around a white one.
+    func editorFrame() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        return clipShape(shape).overlay(shape.strokeBorder(Color.hairline, lineWidth: 1))
     }
 }
