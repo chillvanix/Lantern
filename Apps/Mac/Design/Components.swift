@@ -223,12 +223,31 @@ struct Checkerboard: View {
 }
 
 extension View {
-    /// Bar under the toolbar holding a tool's filters.
+    /// A tool's filters above its list. On macOS 26 the list scrolls on under them, behind the
+    /// system's scroll edge effect, as it does under the toolbar; earlier, a bar with a divider.
+    @ViewBuilder
+    func filters<Filters: View>(@ViewBuilder _ filters: () -> Filters) -> some View {
+        if #available(macOS 26, *) {
+            safeAreaBar(edge: .top) {
+                filters()
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        } else {
+            safeAreaInset(edge: .top, spacing: 0) { filters().filterBar() }
+        }
+    }
+
+    /// A header bar over one pane (or, before macOS 26, over a whole tool). macOS 26 draws no
+    /// material behind it: the window's own glass already sets the toolbar apart.
     func filterBar() -> some View {
         padding(.horizontal, 12)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.bar)
+            .background {
+                if #unavailable(macOS 26) { Rectangle().fill(.bar) }
+            }
             .overlay(alignment: .bottom) { Divider() }
     }
 }

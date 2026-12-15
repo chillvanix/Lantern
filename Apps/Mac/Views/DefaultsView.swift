@@ -32,43 +32,41 @@ struct DefaultsView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            filterBar
-            Table(rows, selection: $selection, sortOrder: $sortOrder) {
-                TableColumn("Key", value: \.key) { entry in
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(Color.lantern)
-                            .frame(width: 6, height: 6)
-                            .opacity(store.recentlyChanged.contains(entry.key) ? 1 : 0)
-                            .animation(.easeOut(duration: 0.6), value: store.recentlyChanged)
-                        Text(entry.key)
-                            .font(.code(.body))
-                    }
-                }
-                .width(min: 120, ideal: 280)
-
-                TableColumn("Type", value: \.kindTitle) { entry in
-                    Badge(text: entry.value.kind.title, color: entry.value.kind.color)
-                }
-                .width(min: 64, ideal: 86, max: 110)
-
-                TableColumn("Value") { entry in
-                    ValueCell(entry: entry) { session.setDefault(entry.key, to: $0) }
-                }
-                .width(min: 100, ideal: 360)
-            }
-            .contextMenu(forSelectionType: DefaultsEntry.ID.self) { keys in
-                if let key = keys.first, let entry = store.entries.first(where: { $0.key == key }) {
-                    Button("Copy Key") { Pasteboard.copy(entry.key) }
-                    Button("Copy Value") { Pasteboard.copy(entry.value.copyText) }
-                    Divider()
-                    Button("Delete…", role: .destructive) { keyPendingDeletion = entry.key }
+        Table(rows, selection: $selection, sortOrder: $sortOrder) {
+            TableColumn("Key", value: \.key) { entry in
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(Color.lantern)
+                        .frame(width: 6, height: 6)
+                        .opacity(store.recentlyChanged.contains(entry.key) ? 1 : 0)
+                        .animation(.easeOut(duration: 0.6), value: store.recentlyChanged)
+                    Text(entry.key)
+                        .font(.code(.body))
                 }
             }
-            .onDeleteCommand { keyPendingDeletion = selection }
-            .overlay { emptyState }
+            .width(min: 120, ideal: 280)
+
+            TableColumn("Type", value: \.kindTitle) { entry in
+                Badge(text: entry.value.kind.title, color: entry.value.kind.color)
+            }
+            .width(min: 64, ideal: 86, max: 110)
+
+            TableColumn("Value") { entry in
+                ValueCell(entry: entry) { session.setDefault(entry.key, to: $0) }
+            }
+            .width(min: 100, ideal: 360)
         }
+        .contextMenu(forSelectionType: DefaultsEntry.ID.self) { keys in
+            if let key = keys.first, let entry = store.entries.first(where: { $0.key == key }) {
+                Button("Copy Key") { Pasteboard.copy(entry.key) }
+                Button("Copy Value") { Pasteboard.copy(entry.value.copyText) }
+                Divider()
+                Button("Delete…", role: .destructive) { keyPendingDeletion = entry.key }
+            }
+        }
+        .onDeleteCommand { keyPendingDeletion = selection }
+        .overlay { emptyState }
+        .filters { filterContent }
         .searchable(text: $query, placement: .toolbar, prompt: "Filter keys and values")
         #if DEBUG
         .task { if snapshotSelectsFirstRow { selection = "cart.items" } }
@@ -107,7 +105,7 @@ struct DefaultsView: View {
         }
     }
 
-    private var filterBar: some View {
+    private var filterContent: some View {
         HStack(spacing: 10) {
             Menu {
                 Picker("Suite", selection: Binding(get: { store.suite }, set: { session.selectSuite($0) })) {
@@ -136,7 +134,6 @@ struct DefaultsView: View {
                 }
             }
         }
-        .filterBar()
     }
 
     @ViewBuilder private var emptyState: some View {

@@ -39,36 +39,34 @@ struct LogsView: View {
 
     var body: some View {
         let rows = rows
-        VStack(spacing: 0) {
-            filterBar
-            ScrollViewReader { proxy in
-                List(rows, selection: $selection) { entry in
-                    LogRow(entry: entry)
-                        .tag(entry.id)
-                        .id(entry.id)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 8))
-                        .listRowBackground(entry.level >= .error ? entry.level.color.opacity(0.08) : nil)
-                }
-                .listStyle(.plain)
-                .environment(\.defaultMinListRowHeight, 22)
-                .onChange(of: rows.last?.id) { _, last in
-                    guard follows, let last else { return }
-                    withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(last, anchor: .bottom) }
-                }
-                .onAppear {
-                    if let last = rows.last?.id { proxy.scrollTo(last, anchor: .bottom) }
-                }
+        ScrollViewReader { proxy in
+            List(rows, selection: $selection) { entry in
+                LogRow(entry: entry)
+                    .tag(entry.id)
+                    .id(entry.id)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 8))
+                    .listRowBackground(entry.level >= .error ? entry.level.color.opacity(0.08) : nil)
             }
-            .contextMenu(forSelectionType: LogEntry.ID.self) { ids in
-                Button("Copy") { copy(ids) }
-                if let id = ids.first, let entry = store.entries.first(where: { $0.id == id }) {
-                    Button("Show Only “\(entry.category)”") { category = entry.category }
-                }
+            .listStyle(.plain)
+            .environment(\.defaultMinListRowHeight, 22)
+            .onChange(of: rows.last?.id) { _, last in
+                guard follows, let last else { return }
+                withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(last, anchor: .bottom) }
             }
-            .onCopyCommand { copy(selection).map { [NSItemProvider(object: $0 as NSString)] } ?? [] }
-            .overlay { emptyState(rows) }
+            .onAppear {
+                if let last = rows.last?.id { proxy.scrollTo(last, anchor: .bottom) }
+            }
         }
+        .contextMenu(forSelectionType: LogEntry.ID.self) { ids in
+            Button("Copy") { copy(ids) }
+            if let id = ids.first, let entry = store.entries.first(where: { $0.id == id }) {
+                Button("Show Only “\(entry.category)”") { category = entry.category }
+            }
+        }
+        .onCopyCommand { copy(selection).map { [NSItemProvider(object: $0 as NSString)] } ?? [] }
+        .overlay { emptyState(rows) }
+        .filters { filterContent }
         .searchable(text: $query, placement: .toolbar, prompt: "Filter messages")
         .toolbar {
             ToolbarItemGroup {
@@ -83,12 +81,11 @@ struct LogsView: View {
 
     /// Level chips drop their names when the window is too narrow for them, rather than
     /// wrapping inside the chip.
-    private var filterBar: some View {
+    private var filterContent: some View {
         ViewThatFits(in: .horizontal) {
             filterBarContent(showsLevelTitles: true)
             filterBarContent(showsLevelTitles: false)
         }
-        .filterBar()
     }
 
     private func filterBarContent(showsLevelTitles: Bool) -> some View {

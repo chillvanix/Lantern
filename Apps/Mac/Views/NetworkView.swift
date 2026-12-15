@@ -61,77 +61,75 @@ struct NetworkView: View {
     private var selected: HTTPTransaction? { store.transactions.first { $0.id == selection } }
 
     var body: some View {
-        VStack(spacing: 0) {
-            filterBar
-            Table(rows, selection: $selection, sortOrder: $sortOrder) {
-                TableColumn("Status", value: \.sortStatus) { StatusBadge(transaction: $0) }
-                    .width(min: 40, ideal: 58, max: 70)
-                TableColumn("Method", value: \.method) { MethodBadge(method: $0.method) }
-                    .width(min: 48, ideal: 64, max: 80)
-                TableColumn("URL", value: \.url) { transaction in
-                    // The host stays whole; the path gives way when space is short.
-                    HStack(spacing: 0) {
-                        Text(transaction.host)
-                            .foregroundStyle(.secondary)
-                            .layoutPriority(1)
-                        Text(transaction.pathAndQuery)
-                            .truncationMode(.middle)
-                        if let operation = transaction.graphQLOperation {
-                            Badge(text: operation, color: .pink)
-                                .padding(.leading, 6)
-                                .layoutPriority(2)
-                        }
-                        if transaction.mockRuleID != nil {
-                            Badge(text: "MOCK", color: .purple)
-                                .padding(.leading, 6)
-                                .layoutPriority(2)
-                                .help("Answered by a mock rule; the network wasn't asked.")
-                        }
-                    }
-                    .font(.code(.body))
-                    .lineLimit(1)
-                }
-                .width(min: 100, ideal: 520)
-                TableColumn("Duration", value: \.sortDuration) { transaction in
-                    DurationCell(duration: transaction.duration, slowest: slowest)
-                }
-                .width(min: 64, ideal: 96, max: 160)
-                TableColumn("Size", value: \.responseSize) { transaction in
-                    Text(transaction.responseBody == nil ? "—" : Format.compactBytes(transaction.responseSize))
-                        .monospacedDigit()
+        Table(rows, selection: $selection, sortOrder: $sortOrder) {
+            TableColumn("Status", value: \.sortStatus) { StatusBadge(transaction: $0) }
+                .width(min: 40, ideal: 58, max: 70)
+            TableColumn("Method", value: \.method) { MethodBadge(method: $0.method) }
+                .width(min: 48, ideal: 64, max: 80)
+            TableColumn("URL", value: \.url) { transaction in
+                // The host stays whole; the path gives way when space is short.
+                HStack(spacing: 0) {
+                    Text(transaction.host)
                         .foregroundStyle(.secondary)
+                        .layoutPriority(1)
+                    Text(transaction.pathAndQuery)
+                        .truncationMode(.middle)
+                    if let operation = transaction.graphQLOperation {
+                        Badge(text: operation, color: .pink)
+                            .padding(.leading, 6)
+                            .layoutPriority(2)
+                    }
+                    if transaction.mockRuleID != nil {
+                        Badge(text: "MOCK", color: .purple)
+                            .padding(.leading, 6)
+                            .layoutPriority(2)
+                            .help("Answered by a mock rule; the network wasn't asked.")
+                    }
                 }
-                .width(min: 48, ideal: 64, max: 90)
-                TableColumn("Time", value: \.startDate) { transaction in
-                    Text(Format.time(transaction.startDate))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .help(Format.clock(transaction.startDate))
-                }
-                .width(min: 60, ideal: 72, max: 100)
+                .font(.code(.body))
+                .lineLimit(1)
             }
-            .contextMenu(forSelectionType: HTTPTransaction.ID.self) { ids in
-                if let transaction = store.transactions.first(where: { ids.contains($0.id) }) {
-                    Button("Copy URL") { Pasteboard.copy(transaction.url) }
-                    Button("Copy as cURL") { Pasteboard.copy(transaction.curlCommand) }
-                    if let body = transaction.responseBody, let text = String(data: body.data, encoding: .utf8) {
-                        Button("Copy Response Body") { Pasteboard.copy(text) }
-                    }
-                    Divider()
-                    // Only the captured prefix of a truncated body was recorded; a mock of it would
-                    // hand the app a cut-off response.
-                    let isTruncated = transaction.responseBody?.isTruncated == true
-                    Button(isTruncated ? "Mock This Response… (body too large to copy)" : "Mock This Response…") {
-                        mocksSheet = MocksSheet(draft: MockRule(recreating: transaction))
-                    }
-                    .disabled(!session.supportsMocks || isTruncated)
-                    if let id = transaction.mockRuleID, session.mocks.contains(where: { $0.id == id }) {
-                        Button("Show Mock Rule") { mocksSheet = MocksSheet() }
-                    }
-                }
+            .width(min: 100, ideal: 520)
+            TableColumn("Duration", value: \.sortDuration) { transaction in
+                DurationCell(duration: transaction.duration, slowest: slowest)
             }
-            .overlay { emptyState }
+            .width(min: 64, ideal: 96, max: 160)
+            TableColumn("Size", value: \.responseSize) { transaction in
+                Text(transaction.responseBody == nil ? "—" : Format.compactBytes(transaction.responseSize))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            .width(min: 48, ideal: 64, max: 90)
+            TableColumn("Time", value: \.startDate) { transaction in
+                Text(Format.time(transaction.startDate))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .help(Format.clock(transaction.startDate))
+            }
+            .width(min: 60, ideal: 72, max: 100)
         }
+        .contextMenu(forSelectionType: HTTPTransaction.ID.self) { ids in
+            if let transaction = store.transactions.first(where: { ids.contains($0.id) }) {
+                Button("Copy URL") { Pasteboard.copy(transaction.url) }
+                Button("Copy as cURL") { Pasteboard.copy(transaction.curlCommand) }
+                if let body = transaction.responseBody, let text = String(data: body.data, encoding: .utf8) {
+                    Button("Copy Response Body") { Pasteboard.copy(text) }
+                }
+                Divider()
+                // Only the captured prefix of a truncated body was recorded; a mock of it would
+                // hand the app a cut-off response.
+                let isTruncated = transaction.responseBody?.isTruncated == true
+                Button(isTruncated ? "Mock This Response… (body too large to copy)" : "Mock This Response…") {
+                    mocksSheet = MocksSheet(draft: MockRule(recreating: transaction))
+                }
+                .disabled(!session.supportsMocks || isTruncated)
+                if let id = transaction.mockRuleID, session.mocks.contains(where: { $0.id == id }) {
+                    Button("Show Mock Rule") { mocksSheet = MocksSheet() }
+                }
+            }
+        }
+        .overlay { emptyState }
+        .filters { filterContent }
         .searchable(text: $query, placement: .toolbar, prompt: "Filter URLs")
         #if DEBUG
         .task { if snapshotSelectsFirstRow { selection = rows.first { $0.method == "POST" }?.id ?? rows.first?.id } }
@@ -175,7 +173,7 @@ struct NetworkView: View {
         }
     }
 
-    private var filterBar: some View {
+    private var filterContent: some View {
         HStack(spacing: 12) {
             Picker("Filter", selection: $filter) {
                 ForEach(Filter.allCases) { filter in
@@ -205,7 +203,6 @@ struct NetworkView: View {
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
         }
-        .filterBar()
     }
 
     private func label(for filter: Filter) -> String {
