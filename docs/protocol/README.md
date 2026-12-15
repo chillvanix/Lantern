@@ -24,7 +24,7 @@ The key words MUST, SHOULD and MAY are used as in RFC 2119.
 | [Framing](framing.md) | The length-prefixed frame and what a receiver must reject |
 | [Message encoding](encoding.md) | JSON rules, scalar types, typed values (`PlistValue`) |
 | [Handshake and versions](handshake.md) | Hello, incompatibility, when the version changes |
-| [Channels](#channels) | One file per plugin: [app](channels/app.md) · [defaults](channels/defaults.md) · [network](channels/network.md) · [logs](channels/logs.md) · [files](channels/files.md) · [push](channels/push.md) |
+| [Channels](#channels) | One file per plugin: [app](channels/app.md) · [defaults](channels/defaults.md) · [network](channels/network.md) · [logs](channels/logs.md) · [files](channels/files.md) · [database](channels/database.md) · [push](channels/push.md) |
 | [Capabilities](capabilities.md) | Behaviour an app announces beyond its plugins |
 | [Limits](limits.md) | Every size, rate and timeout |
 | [Security](security.md) | Who can connect, and what an app accepts |
@@ -47,7 +47,7 @@ The key words MUST, SHOULD and MAY are used as in RFC 2119.
 - One connection carries one host's session with one app process. An app accepts any number
   of hosts at once; each gets the same live updates.
 - All traffic is **frames** ([Framing](framing.md)). A frame names a **plugin** — `app`, `defaults`, `network`,
-  `logs`, `files`, `push` — and carries one JSON message of that plugin's **channel** ([Channels](#channels)).
+  `logs`, `files`, `database`, `push` — and carries one JSON message of that plugin's **channel** ([Channels](#channels)).
 - Each channel has two message types: **host messages** (host → app) and **device messages**
   (app → host).
 - The app never starts a conversation: it says nothing until a host has introduced itself.
@@ -65,10 +65,11 @@ app sends when a host connects. The fixture for a message is
 | [network](channels/network.md) | `network` | Recorded HTTP traffic and mock rules |
 | [logs](channels/logs.md) | `logs` | Log entries from every source the SDK captures |
 | [files](channels/files.md) | `files` | The sandbox's files: listing, reading, deleting |
+| [database](channels/database.md) | `database` | SQLite databases: finding them, their tables, read-only queries |
 | [push](channels/push.md) | `push` | Notification permission and delivered notifications |
 
 ## History
 
 | Version | SDK | Changes |
 |---|---|---|
-| 2 | 0.2 – 0.5 | The first published version. Later releases only added optional fields (`HTTPTransaction.redirectedTo`, `AppInfo.isInjected`, …) and `network.setMocks` behind the `network.mocks` capability, which older apps ignore. |
+| 2 | 0.2 – 0.6 | The first published version. Later releases only added optional fields (`HTTPTransaction.redirectedTo`, `AppInfo.isInjected`, …), `network.setMocks` behind the `network.mocks` capability, and the `database` plugin (0.6), all of which older peers ignore. |

@@ -12,13 +12,14 @@ public enum LanternTools {
         + MockTools.all
         + LogTools.all
         + FileTools.all
+        + DatabaseTools.all
         + PushTools.all
         + SimulatorTools.all
 
     /// Read by the model when it connects: where to start and how ids flow between tools.
     public static let instructions = """
         Lantern inspects running apps (iOS today; the same tools serve other platforms): their \
-        defaults, network traffic, response mocks, logs, files and push notifications. Start with \
+        defaults, network traffic, response mocks, logs, files, SQLite databases and push notifications. Start with \
         list_sessions. Most tools take a session_id, optional when exactly one app is connected. \
         Ids in results (session_id, request_id, rule_id) are what other tools take. Lists return \
         the most recent matches, oldest first, with total_matches telling how many there were.

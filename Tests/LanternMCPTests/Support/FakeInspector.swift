@@ -66,6 +66,8 @@ final class FakeSession: InspectedSession {
 
     var defaults: [String?: [DefaultsEntry]] = [nil: []]
     var files: [String: Data] = [:]
+    /// A folder standing in for the app's container; its databases are read for real.
+    var databaseContainer: URL?
     private(set) var pushes: [String] = []
     /// Set to make device round trips wait until cancelled, like an app paused in the debugger.
     var hangs = false
@@ -144,6 +146,24 @@ final class FakeSession: InspectedSession {
     func removeFile(_ path: String) async throws {
         try await roundTrip()
         guard files.removeValue(forKey: path) != nil else { throw FakeError("“\(path)” doesn’t exist.") }
+    }
+
+    private func databases() async throws -> ContainerDatabases {
+        try await roundTrip()
+        guard let databaseContainer else { throw FakeError("No databases in this app.") }
+        return ContainerDatabases(roots: SandboxRoots(sandbox: databaseContainer))
+    }
+
+    func listDatabases() async throws -> [DatabaseFile] {
+        try await databases().databases()
+    }
+
+    func databaseSchema(_ path: String) async throws -> DatabaseSchema {
+        try await databases().schema(of: path)
+    }
+
+    func runDatabaseQuery(_ query: DatabaseQuery) async throws -> QueryResult {
+        try await databases().run(query)
     }
 
     func fetchPushStatus() async throws -> PushStatus {

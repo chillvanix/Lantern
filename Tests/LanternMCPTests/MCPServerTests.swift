@@ -19,6 +19,7 @@ struct MCPServerTests {
         "mocks_list", "mocks_add", "mocks_update", "mocks_remove", "mocks_set_enabled",
         "logs_query", "logs_clear",
         "files_list", "files_read", "files_delete",
+        "database_list", "database_schema", "database_query",
         "push_status", "push_send", "push_clear_delivered",
         "simulator_apps_list", "simulator_relaunch_with_lantern",
     ]
@@ -60,6 +61,7 @@ struct MCPServerTests {
         let hints = Dictionary(uniqueKeysWithValues: tools.map { ($0["name"]?.string ?? "", $0["annotations"]) })
         #expect(hints["files_delete"]??["destructiveHint"] == true)
         #expect(hints["network_list"]??["readOnlyHint"] == true)
+        #expect(hints["database_query"]??["readOnlyHint"] == true)
         #expect(hints["mocks_add"]??["idempotentHint"] == false)
     }
 

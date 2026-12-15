@@ -16,6 +16,8 @@ A debugging backdoor is still a backdoor, so Lantern is built to be safe to leav
 
 **Mocks can't outlive the Mac.** Mock rules exist only in memory, per connected host, and are dropped the moment that host disconnects; the app never stores them. Statuses and delays are clamped to sane ranges.
 
+**Databases are read-only.** The Database tab and the `database_*` tools open an app's databases read-only and refuse any statement that could write, `ATTACH` (it would reach files outside the app's containers, any SQLite file of yours for a Simulator app read on the Mac) and pragmas that set something (some set process-wide state in the app). Each statement gets its own connection, closed when it ends, and stops after 5 seconds, or 1 second on a database without a write-ahead log, where a reader holds the app's commits back for as long as it reads.
+
 **Defensive on both ends.** Hosts can send at most 1 MB per message to an app; file paths are resolved with symlinks and anything outside the sandbox is refused; the Mac app ignores a link until it receives a valid hello, never traps on duplicate ids in device data, and caps the size of images it decodes. Sensitive headers are redacted by default.
 
 **Threat model, honestly:** on a device, another app could connect to the loopback port while a debug build is running. On a Mac, so can any local process. Both need code already running on your machine, and only debug builds are affected.

@@ -260,6 +260,7 @@ actor LanternRuntime {
                 includesAppleSubsystems: configuration.includesAppleSubsystems
             )
             case .files: FilesPlugin(groupContainers: groupContainers)
+            case .database: DatabasePlugin(groupContainers: groupContainers)
             case .push: PushPlugin()
             }
         }

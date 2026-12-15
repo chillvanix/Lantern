@@ -1,0 +1,56 @@
+{
+  "schema" : {
+    "_0" : {
+      "isWAL" : true,
+      "path" : "Library/Application Support/default.store",
+      "tables" : [
+        {
+          "columns" : [
+            {
+              "isNullable" : true,
+              "isPrimaryKey" : true,
+              "name" : "Z_PK",
+              "type" : "INTEGER"
+            },
+            {
+              "isNullable" : true,
+              "isPrimaryKey" : false,
+              "name" : "ZDRINKNAME",
+              "type" : "VARCHAR"
+            },
+            {
+              "isNullable" : false,
+              "isPrimaryKey" : false,
+              "name" : "ZPRICE",
+              "type" : ""
+            }
+          ],
+          "kind" : "table",
+          "name" : "ZORDER",
+          "rowCount" : 9007199254740993,
+          "sql" : "CREATE TABLE ZORDER ( Z_PK INTEGER PRIMARY KEY, ZDRINKNAME VARCHAR, ZPRICE NOT NULL )"
+        },
+        {
+          "columns" : [
+
+          ],
+          "kind" : "table",
+          "name" : "Z_METADATA"
+        },
+        {
+          "columns" : [
+            {
+              "isNullable" : true,
+              "isPrimaryKey" : false,
+              "name" : "name",
+              "type" : "TEXT"
+            }
+          ],
+          "kind" : "view",
+          "name" : "cheap",
+          "sql" : "CREATE VIEW cheap AS SELECT name FROM drink WHERE price < 4.7"
+        }
+      ]
+    }
+  }
+}

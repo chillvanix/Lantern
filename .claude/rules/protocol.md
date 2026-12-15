@@ -23,5 +23,9 @@ changes what travels between them, so a change is a protocol change until shown 
   existing fields stay as they are.
 - A new message case needs a sample in `ProtocolSamples*.swift` and its name in
   `ProtocolFixtureTests.expectedCases`, then a re-recorded fixture.
+- `SQLiteReader` and `SandboxRoots` live here because both sides read databases with them (the
+  SDK in the app, the Mac on a Simulator container), not because they're wire format. Keep them
+  read-only and harmless to an app holding the same database: `SQLiteReaderTests` covers writes
+  refused, the WAL cases and the limits.
 - `WireConnection` runs on its `NWConnection`'s queue as a custom executor; keep callbacks
   synchronous (`assumeIsolated`) so frame order is preserved by construction.

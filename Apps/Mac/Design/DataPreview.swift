@@ -33,7 +33,7 @@ struct DataPreview: View {
             ContentUnavailableView {
                 Label("SQLite Database", systemImage: "cylinder.split.1x2")
             } description: {
-                Text("Save the file and open it in a database browser.\nBrowsing tables in Lantern is on the roadmap.")
+                Text("Browse its tables and run SQL in the Database tab.")
             }
         case .text:
             CodeBlock(plain: String(decoding: data, as: UTF8.self))

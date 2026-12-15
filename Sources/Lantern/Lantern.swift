@@ -28,7 +28,7 @@ import os
 /// nothing on the network can, and no Info.plist keys or permission prompts are needed.
 public enum Lantern {
     public enum Feature: String, CaseIterable, Sendable {
-        case defaults, network, logs, files, push
+        case defaults, network, logs, files, database, push
     }
 
     public struct Configuration: Sendable {

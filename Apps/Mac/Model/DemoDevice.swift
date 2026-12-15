@@ -6,6 +6,7 @@
 import AppKit
 import Foundation
 import LanternKit
+import SQLite3
 
 /// A fake device that speaks the real protocol: it answers host messages the way the SDK
 /// would, keeps state in memory, and produces a little live traffic. Powers "Explore the
@@ -30,7 +31,7 @@ final class DemoDevice {
             isSimulator: true, launchDate: launch,
             sandboxPath: "~/Library/Developer/CoreSimulator/Devices/5A1B…/data/Containers/Data/Application/9E2C…",
             sdkVersion: LanternService.sdkVersion, protocolVersion: LanternService.protocolVersion,
-            plugins: [.defaults, .network, .logs, .files, .push], icon: DemoArt.appIcon(),
+            plugins: [.defaults, .network, .logs, .files, .database, .push], icon: DemoArt.appIcon(),
             simulatorUDID: "5A1B77C2-9E2C-4F3A-8B1D-2C6E0F4A9D31", locale: "en_US", timeZone: "America/Los_Angeles",
             capabilities: [AppCapability.responseMocks]
         )
@@ -105,6 +106,20 @@ final class DemoDevice {
         }
     }
 
+    // MARK: - Databases
+
+    private var databaseFolder: URL?
+
+    /// A folder standing in for the app's container, with real SQLite databases in it: the
+    /// session reads them the way it reads a Simulator app's container.
+    func databaseContainer() -> URL {
+        if let databaseFolder { return databaseFolder }
+        let folder = FileManager.default.temporaryDirectory.appending(path: "LanternDemo-\(info.sessionID.uuidString)", directoryHint: .isDirectory)
+        databaseFolder = folder
+        DemoDatabases.create(in: folder)
+        return folder
+    }
+
     // MARK: - Push
 
     func simulatePush(_ text: String) {
@@ -141,6 +156,11 @@ final class DemoDevice {
         let entry = DemoContent.liveLog(tick)
         logs.append(entry)
         reply(LogsChannel.self, .append([entry]))
+        if tick.isMultiple(of: 3), let databaseFolder {
+            // The app places an order, so the Database tab has a live write to show.
+            let tick = tick
+            Task.detached(priority: .utility) { DemoDatabases.placeOrder(in: databaseFolder, number: tick) }
+        }
 
         guard tick.isMultiple(of: 2) else { return }
         var request = DemoContent.liveRequest(tick)
@@ -422,6 +442,71 @@ private enum DemoContent {
 }
 
 /// Generated artwork so the demo needs no bundled assets.
+/// Brew's demo databases: a SwiftData store (Core Data's tables, Z-prefixed) and a plain
+/// SQLite file, like the Brew demo app keeps.
+private enum DemoDatabases {
+    static func create(in folder: URL) {
+        let support = folder.appending(path: "Library/Application Support")
+        let documents = folder.appending(path: "Documents")
+        try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: documents, withIntermediateDirectories: true)
+        let reference = Date(timeIntervalSinceReferenceDate: 0)
+        let now = Date.now.timeIntervalSince(reference)
+        let drinks = [("Flat White", 4.8), ("Oat Latte", 5.2), ("Cold Brew", 4.9), ("Cortado", 4.6), ("Mocha", 5.4), ("Espresso", 3.2)]
+        var orders: [String] = []
+        for index in 0..<48 {
+            let drink = drinks[index % drinks.count]
+            let size = index % 3 + 1
+            let placed = now - Double(index) * 2_700 - Double(index * index % 600)
+            let note = index % 7 == 0 ? "'extra hot ☕'" : "NULL"
+            orders.append("(\(index + 1), 2, 1, '\(drink.0)', \(size), \(String(format: "%.2f", drink.1 + Double(size - 1) * 0.4)), \(placed.rounded()), \(note), \(index % 5 == 0 ? 0 : 1))")
+        }
+        run(at: support.appending(path: "default.store"), """
+            PRAGMA journal_mode = WAL;
+            CREATE TABLE ZORDER (Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, Z_OPT INTEGER, ZDRINKNAME VARCHAR, ZSIZE INTEGER,
+                ZPRICE FLOAT, ZPLACEDAT TIMESTAMP, ZNOTE VARCHAR, ZISPAID INTEGER);
+            CREATE TABLE ZCUSTOMER (Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, Z_OPT INTEGER, ZNAME VARCHAR, ZSTAMPS INTEGER, ZAVATAR BLOB);
+            CREATE TABLE Z_PRIMARYKEY (Z_ENT INTEGER PRIMARY KEY, Z_NAME VARCHAR, Z_SUPER INTEGER, Z_MAX INTEGER);
+            CREATE TABLE Z_METADATA (Z_VERSION INTEGER PRIMARY KEY, Z_UUID VARCHAR(255), Z_PLIST BLOB);
+            CREATE INDEX ZORDER_ZPLACEDAT_INDEX ON ZORDER (ZPLACEDAT);
+            INSERT INTO ZORDER VALUES \(orders.joined(separator: ", "));
+            INSERT INTO ZCUSTOMER VALUES (1, 1, 1, 'Ivan', 7, x'89504E470D0A1A0A'), (2, 1, 1, 'Olena', 12, NULL), (3, 1, 1, 'Marta', 3, NULL);
+            INSERT INTO Z_PRIMARYKEY VALUES (1, 'Customer', 0, 3), (2, 'Order', 0, 48);
+            INSERT INTO Z_METADATA VALUES (1, '9E2C4F3A-0B1D-4C6E-8F4A-9D315A1B77C2', x'62706C6973743030');
+            """)
+        run(at: documents.appending(path: "brew.sqlite"), """
+            CREATE TABLE drinks (id INTEGER PRIMARY KEY, name TEXT NOT NULL, price REAL NOT NULL, caffeine_mg INTEGER);
+            CREATE TABLE loyalty_events (id INTEGER PRIMARY KEY AUTOINCREMENT, customer TEXT, kind TEXT, at TEXT DEFAULT CURRENT_TIMESTAMP);
+            CREATE VIEW strong_drinks AS SELECT name, caffeine_mg FROM drinks WHERE caffeine_mg >= 120;
+            INSERT INTO drinks (name, price, caffeine_mg) VALUES ('Flat White', 4.8, 130), ('Oat Latte', 5.2, 75), ('Cold Brew', 4.9, 200),
+                ('Cortado', 4.6, 130), ('Mocha', 5.4, 95), ('Espresso', 3.2, 65), ('Chai Latte', 4.7, NULL);
+            INSERT INTO loyalty_events (customer, kind) VALUES ('Ivan', 'stamp'), ('Ivan', 'stamp'), ('Olena', 'reward'), ('Marta', 'stamp');
+            """)
+    }
+
+    /// A write, as the app makes one; off the main thread like a real app's would be.
+    nonisolated static func placeOrder(in folder: URL, number: Int) {
+        let drinks = ["Flat White", "Oat Latte", "Cold Brew", "Cortado", "Mocha"]
+        let placed = Date.now.timeIntervalSinceReferenceDate.rounded()
+        var handle: OpaquePointer?
+        guard sqlite3_open(folder.appending(path: "Library/Application Support/default.store").path, &handle) == SQLITE_OK else { return }
+        sqlite3_exec(handle, """
+            INSERT INTO ZORDER (Z_ENT, Z_OPT, ZDRINKNAME, ZSIZE, ZPRICE, ZPLACEDAT, ZNOTE, ZISPAID)
+            VALUES (2, 1, '\(drinks[number % drinks.count])', 2, 5.2, \(placed), NULL, 0);
+            UPDATE Z_PRIMARYKEY SET Z_MAX = Z_MAX + 1 WHERE Z_ENT = 2;
+            """, nil, nil, nil)
+        sqlite3_close(handle)
+    }
+
+    private static func run(at url: URL, _ sql: String) {
+        guard !FileManager.default.fileExists(atPath: url.path) else { return }
+        var handle: OpaquePointer?
+        guard sqlite3_open(url.path, &handle) == SQLITE_OK else { return }
+        sqlite3_exec(handle, sql, nil, nil, nil)
+        sqlite3_close(handle)
+    }
+}
+
 private enum DemoArt {
     static func appIcon() -> Data? {
         render(size: 256) { rect in

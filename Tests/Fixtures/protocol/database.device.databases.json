@@ -1,0 +1,21 @@
+{
+  "databases" : {
+    "_0" : [
+      {
+        "modified" : 1796377255000,
+        "path" : "@group.coffee.brew/Orders.sqlite",
+        "size" : 4096
+      },
+      {
+        "modified" : 1796377259999,
+        "path" : "Library/Application Support/default.store",
+        "size" : 5368709120,
+        "walSize" : 32992
+      },
+      {
+        "path" : "Library/Caches/coffee.brew/Cache.db",
+        "size" : 0
+      }
+    ]
+  }
+}

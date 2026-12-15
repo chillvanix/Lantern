@@ -10,6 +10,8 @@ Lantern ships the same SDK built as a Simulator library and relaunches the app w
 
 The inserted copy reaches **every** `URLSession` the app creates, its own, Alamofire's and Moya's included, so all of them are recorded and can be mocked. That bypasses certificate pinning done in a session delegate; untick **All sessions** in the sheet (or set `LANTERN_INTERCEPT_ALL_SESSIONS = 0`) to keep it, and only `URLSession.shared` is intercepted.
 
+**Databases are read by the Mac.** A Simulator app's container is on the Mac's disk, so the Database tab reads its SQLite files there itself, with or without the SDK inside, and keeps them readable after the app quits or crashes.
+
 ## Keeping Xcode's debugger
 
 Instead of relaunching, add the library to your scheme (Edit Scheme › Run › Arguments › Environment Variables). **Use from Xcode…** in the same sheet copies both lines:

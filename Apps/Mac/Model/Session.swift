@@ -9,7 +9,7 @@ import LanternKit
 import Observation
 
 enum Tool: String, CaseIterable, Identifiable {
-    case overview, defaults, network, logs, files, push
+    case overview, defaults, network, logs, files, database, push
 
     var id: Self { self }
 
@@ -20,6 +20,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .network: "Network"
         case .logs: "Logs"
         case .files: "Files"
+        case .database: "Database"
         case .push: "Push"
         }
     }
@@ -31,6 +32,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .network: .network
         case .logs: .logs
         case .files: .files
+        case .database: .database
         case .push: .push
         }
     }
@@ -42,6 +44,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .network: "network"
         case .logs: "text.alignleft"
         case .files: "folder"
+        case .database: "cylinder.split.1x2"
         case .push: "bell.badge"
         }
     }
@@ -71,6 +74,7 @@ final class Session: Identifiable {
     let network = NetworkStore()
     let logs = LogStore()
     let files = FileStore()
+    let databases = DatabaseStore()
     let push = PushStore()
     /// Shared by every session (set by the workspace); rules are kept per bundle ID.
     @ObservationIgnored var mockStore: MockStore?
@@ -81,12 +85,16 @@ final class Session: Identifiable {
     @ObservationIgnored private var demoDevice: DemoDevice?
     /// Requests waiting for the app's answer (the `AppConnection` requests).
     @ObservationIgnored let replies = ReplyRouter()
+    /// A Simulator app's App Group containers, looked up once with `simctl`. A task, so that
+    /// callers asking at the same time (the window and an agent) share one lookup.
+    @ObservationIgnored private var groupContainerLookup: Task<[String: URL], Never>?
 
     init(info: AppInfo) {
         self.id = info.sessionID
         self.info = info
         self.isDemo = false
         push.restoreDraft(for: info.bundleID)
+        connectDatabaseStore()
     }
 
     /// A session backed by an in-memory fake device, for trying Lantern without an app.
@@ -95,6 +103,7 @@ final class Session: Identifiable {
         self.isDemo = true
         self.mockStore = mockStore
         self.demoDevice = device
+        connectDatabaseStore()
         device.attach(to: self)
     }
 
@@ -185,6 +194,51 @@ final class Session: Identifiable {
     }
 }
 
+// MARK: - Databases
+
+extension Session {
+    private func connectDatabaseStore() {
+        databases.source = { [weak self] in
+            guard let self else { return .failure(CancellationError()) }
+            return await self.databaseSource()
+        }
+    }
+
+    /// Where this app's databases are read from right now: the Simulator container when the
+    /// Mac can see it, else the app (see ``DatabaseSources``).
+    func databaseSource() async -> Result<any DatabaseSource, any Error> {
+        if let demoDevice {
+            return .success(ContainerDatabases(roots: SandboxRoots(sandbox: demoDevice.databaseContainer())))
+        }
+        guard let info else { return .failure(SessionError.disconnected(appName: appName)) }
+        let groups = await groupContainers(of: info)
+        return DatabaseSources.source(for: info, connection: self, groupContainers: groups)
+            .mapError { $0 as any Error }
+    }
+
+    private func groupContainers(of info: AppInfo) async -> [String: URL] {
+        guard info.isSimulator, let udid = info.simulatorUDID else { return [:] }
+        let lookup = groupContainerLookup ?? Task {
+            guard let result = try? await Simctl.run(["get_app_container", udid, info.bundleID, "groups"]), result.status == 0 else { return [:] }
+            return DatabaseSources.parseGroupContainers(result.output)
+        }
+        groupContainerLookup = lookup
+        return await lookup.value
+    }
+
+    func listDatabases() async throws -> [DatabaseFile] {
+        try await databaseSource().get().databases()
+    }
+
+    func databaseSchema(_ path: String) async throws -> DatabaseSchema {
+        try await databaseSource().get().schema(of: path)
+    }
+
+    func runDatabaseQuery(_ query: DatabaseQuery) async throws -> QueryResult {
+        try await databaseSource().get().run(query)
+    }
+}
+
 // MARK: - Requests
 
 /// Gives the session the requests that wait for the app's answer (`fetchDefaults`,
@@ -236,8 +290,10 @@ extension Session {
     }
 
     /// Whether the app enabled the plugin behind a tool (old SDKs report what they have).
+    /// A Simulator app's databases are read from its container, with or without the plugin.
     func supports(_ tool: Tool) -> Bool {
         guard let plugin = tool.plugin, let info else { return true }
+        if tool == .database, isDemo || (info.isSimulator && FileManager.default.fileExists(atPath: info.sandboxPath)) { return true }
         return info.plugins.contains(plugin)
     }
 
