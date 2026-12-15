@@ -278,23 +278,27 @@ struct TransactionDetailView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 MethodBadge(method: transaction.method)
-                if let operation = transaction.graphQLOperation {
-                    Badge(text: "GraphQL · \(operation)", color: .pink)
-                }
                 Text(transaction.statusText)
                     .font(.headline)
                     .foregroundStyle(transaction.statusColor)
-                Spacer()
+                    .lineLimit(1)
+                Spacer(minLength: 8)
                 if let duration = transaction.duration {
                     Label(Format.duration(duration), systemImage: "stopwatch")
                         .font(.callout.monospacedDigit())
                         .foregroundStyle(.secondary)
+                        .fixedSize()
                 }
             }
             Text(transaction.url)
                 .font(.code(.callout))
                 .textSelection(.enabled)
                 .lineLimit(5)
+            // On a line of its own: next to the method and status, a long operation name made
+            // the inspector wider than the window has room for, pushing the window's edges out.
+            if let operation = transaction.graphQLOperation {
+                Badge(text: "GraphQL · \(operation)", color: .pink)
+            }
             if let mockTitle {
                 Label("Answered by mock: \(mockTitle)", systemImage: "theatermasks.fill")
                     .font(.callout)

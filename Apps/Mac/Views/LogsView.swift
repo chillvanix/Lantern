@@ -80,8 +80,7 @@ struct LogsView: View {
     }
 
     /// Level chips drop their names when the window is too narrow for them, rather than
-    /// wrapping inside the chip; narrower still, the row scrolls sideways instead of making the
-    /// window wider than it is.
+    /// wrapping inside the chip; narrower still, `filters` lets the row scroll sideways.
     private var filterContent: some View {
         // Counted once here, not once per layout tried below.
         let counts = Dictionary(grouping: store.entries, by: \.level).mapValues(\.count)
@@ -89,9 +88,6 @@ struct LogsView: View {
         return ViewThatFits(in: .horizontal) {
             filterBarContent(showsLevelTitles: true, counts: counts, shown: shown)
             filterBarContent(showsLevelTitles: false, counts: counts, shown: shown)
-            ScrollView(.horizontal, showsIndicators: false) {
-                filterBarContent(showsLevelTitles: false, counts: counts, shown: shown)
-            }
         }
     }
 
