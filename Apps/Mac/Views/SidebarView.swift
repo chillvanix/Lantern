@@ -119,7 +119,9 @@ private struct ToolRow: View {
             }
         }
         .padding(.leading, 14)
-        .foregroundStyle(session.supports(tool) ? .primary : .secondary)
+        // Dimmed, not restyled: the sidebar tints icons with the accent colour and turns them
+        // white on the selected row, which an explicit foreground style would undo.
+        .opacity(session.supports(tool) ? 1 : 0.5)
     }
 
     private var count: Int? {

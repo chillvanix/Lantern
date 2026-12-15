@@ -327,7 +327,11 @@ private struct AddDefaultSheet: View {
                 switch kind {
                 case .bool: Toggle("Value", isOn: $bool)
                 case .date: DatePicker("Value", selection: $date)
-                default: TextField("Value", text: $text).font(.code(.body))
+                default:
+                    // The label stays in the form's font; only the value is code.
+                    LabeledContent("Value") {
+                        TextField("Value", text: $text).labelsHidden().font(.code(.body)).multilineTextAlignment(.trailing)
+                    }
                 }
             }
             .formStyle(.grouped)

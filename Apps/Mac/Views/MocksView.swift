@@ -216,9 +216,13 @@ struct MockEditorView: View {
                         Divider()
                         ForEach(Self.methods, id: \.self) { Text($0).tag(Optional($0)) }
                     }
-                    TextField("URL", text: $rule.urlPattern, prompt: Text("https://api.example.com/users/*"))
-                        .font(.code(.body))
-                        .multilineTextAlignment(.leading)
+                    // The label stays in the form's font; only the pattern is code.
+                    LabeledContent("URL") {
+                        TextField("URL", text: $rule.urlPattern, prompt: Text("https://api.example.com/users/*"))
+                            .labelsHidden()
+                            .font(.code(.body))
+                            .multilineTextAlignment(.trailing)
+                    }
                     Text("`*` matches anything. Without a `?` in the pattern the query string is ignored.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
