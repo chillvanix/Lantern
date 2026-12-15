@@ -1,0 +1,7 @@
+{
+  "failure" : {
+    "message" : "Lantern only reads databases: run SELECT, PRAGMA or EXPLAIN statements, not ones that change data.",
+    "path" : "@group.coffee.brew/Orders.sqlite",
+    "requestID" : "D0000000-0000-4000-8000-000000000001"
+  }
+}

@@ -18,5 +18,10 @@
 | File preview (`read`) | 8 MiB | app |
 | File chunk (`readChunk`) | 4 MiB | app |
 | Delivered notifications in `status` | 50 newest | app |
+| Database search (`database.list`) | 10 folders deep, 20,000 files examined | app |
+| Rows in a `database.result` | `maxRows`, at most 1,000, and about 8 MiB of values | app; `hasMoreRows` says so |
+| Text or blob in a `database.result` | 64 KiB | app; `totalSize` keeps the real size |
+| One database statement (and a schema's row counts) | 5 s | app interrupts; `failure` |
+| Waiting for the app's database lock | 250 ms | app |
 | Mock rule delay | 0…60 s | app clamps |
 | Defaults snapshot rate | one per suite per 200 ms | app coalesces |

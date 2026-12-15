@@ -13,7 +13,7 @@ import LanternKit
 /// The fixtures in Tests/Fixtures/protocol are recorded from these. Adding a message case
 /// means adding a sample here and its name to `ProtocolFixtureTests.expectedCases`.
 enum ProtocolSamples {
-    static let all: [ProtocolSample] = app + defaults + network + logs + files + push
+    static let all: [ProtocolSample] = app + defaults + network + logs + files + push + database
 
     /// Samples that also get a framed binary fixture: one per plugin, the larger the better.
     static let framed: Set<String> = [
@@ -24,6 +24,7 @@ enum ProtocolSamples {
         "logs.device.append",
         "files.device.chunk",
         "push.device.status.ios",
+        "database.device.result",
     ]
 
     /// Frames a receiver must refuse, and then close the connection.

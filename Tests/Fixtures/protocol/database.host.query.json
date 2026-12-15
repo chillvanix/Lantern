@@ -1,0 +1,10 @@
+{
+  "query" : {
+    "_0" : {
+      "id" : "D0000000-0000-4000-8000-000000000001",
+      "maxRows" : 200,
+      "path" : "@group.coffee.brew/Orders.sqlite",
+      "sql" : "SELECT name, price FROM \"order\" WHERE note LIKE '%☕%' -- newest first\nORDER BY placed_at DESC"
+    }
+  }
+}

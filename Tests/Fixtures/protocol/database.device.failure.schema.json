@@ -1,0 +1,6 @@
+{
+  "failure" : {
+    "message" : "file is not a database",
+    "path" : "Library/Encrypted.db"
+  }
+}
