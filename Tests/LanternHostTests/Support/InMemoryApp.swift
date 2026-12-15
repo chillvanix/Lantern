@@ -30,6 +30,8 @@ final class InMemoryApp: AppConnection {
     /// Set to answer a read with the file under another path, as the SDK names a symbolic
     /// link's target.
     var renamesReads: ((String) -> String)?
+    /// How the app's database plugin answers; `nil` leaves database requests unanswered.
+    var answerDatabase: ((DatabaseChannel.HostMessage) -> DatabaseChannel.DeviceMessage)?
 
     /// Every host message the app received, decoded.
     private(set) var received: [Envelope] = []
@@ -74,6 +76,9 @@ final class InMemoryApp: AppConnection {
         case .push:
             if case .clearDelivered = try envelope.hostMessage(of: PushChannel.self) { deliveredNotifications = 0 }
             return try Envelope(PushChannel.self, device: .status(pushStatus))
+        case .database:
+            guard let answerDatabase else { return nil }
+            return try Envelope(DatabaseChannel.self, device: answerDatabase(envelope.hostMessage(of: DatabaseChannel.self)))
         default:
             return nil
         }
