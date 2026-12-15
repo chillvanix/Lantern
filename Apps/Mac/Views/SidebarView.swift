@@ -139,7 +139,6 @@ private struct ToolRow: View {
             Spacer(minLength: 4)
             if failures > 0 {
                 FailedCountBadge(count: failures)
-                    .accessibilityIdentifier("sidebar.network.failures")
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
             } else if let count, count > 0 {
                 Text("\(count)")
@@ -153,6 +152,9 @@ private struct ToolRow: View {
         .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: count)
         .animation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0.3), value: failures)
         .padding(.leading, 14)
+        // The row reads as one element; its number is its value ("Network, 2 failed requests").
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(failures > 0 ? "\(failures) failed requests" : count.map { "\($0)" } ?? "")
         // Dimmed, not restyled: the sidebar tints icons with the accent colour and turns them
         // white on the selected row, which an explicit foreground style would undo.
         .opacity(session.supports(tool) ? 1 : 0.5)

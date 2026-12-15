@@ -16,17 +16,19 @@ final class ScreenshotUITests: XCTestCase {
                       "files": "Files", "database": "Database", "push": "Push"]
         for appearance in ["light", "dark"] {
             let app = XCUIApplication.isolatedLantern
-            app.launchArguments = ["-isolated", "-ApplePersistenceIgnoreState", "YES", "-isolatedAppearance", appearance]
+            app.launchArguments = ["-isolated", "-isolatedAppearance", appearance]
             app.launch()
             // The demo app's requests, logs and failures arrive over its first seconds.
-            XCTAssertTrue(app.descendants(matching: .any)["sidebar.network.failures"].firstMatch.waitForExistence(timeout: 15))
+            let network = app.descendants(matching: .any)["sidebar.tool.network"].firstMatch
+            let failed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS 'failed'"), object: network)
+            XCTAssertEqual(XCTWaiter().wait(for: [failed], timeout: 15), .completed)
 
             for tool in ["overview", "network", "logs", "defaults", "files", "database", "push"] {
                 let row = app.descendants(matching: .any)["sidebar.tool.\(tool)"].firstMatch
                 XCTAssertTrue(row.waitForExistence(timeout: 10))
                 row.click()
                 let window = app.windows.firstMatch
-                let titled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "title == %@", titles[tool] ?? ""), object: window)
+                let titled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "title BEGINSWITH %@", "\(titles[tool] ?? "") –"), object: window)
                 XCTAssertEqual(XCTWaiter().wait(for: [titled], timeout: 5), .completed)
                 let shot = XCTAttachment(screenshot: window.screenshot())
                 shot.name = "\(appearance)-\(tool)"

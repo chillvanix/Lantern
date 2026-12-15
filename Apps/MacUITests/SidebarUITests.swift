@@ -24,18 +24,18 @@ final class SidebarUITests: XCTestCase {
         toolRow("overview", in: app).click()
         app.typeKey("3", modifierFlags: .command)
         expectWindowTitle("Network", in: app)
-        XCTAssertTrue(toolRow("network", in: app).isSelected, "The sidebar highlights the tool ⌘3 opened")
+        XCTAssertTrue(isHighlighted("network", in: app), "The sidebar highlights the tool ⌘3 opened")
         app.typeKey("1", modifierFlags: .command)
         expectWindowTitle("Overview", in: app)
-        XCTAssertTrue(toolRow("overview", in: app).isSelected)
+        XCTAssertTrue(isHighlighted("overview", in: app))
     }
 
     @MainActor
     func testFailedRequestsShowOnTheNetworkRow() {
         let app = launchIsolated()
         // The demo app's two failures arrive over its first seconds.
-        let badge = app.descendants(matching: .any)["sidebar.network.failures"].firstMatch
-        XCTAssertTrue(badge.waitForExistence(timeout: 15), "Network's row shows the failed requests")
+        let failed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS 'failed'"), object: toolRow("network", in: app))
+        XCTAssertEqual(XCTWaiter().wait(for: [failed], timeout: 15), .completed, "Network's row shows the failed requests")
     }
 
     @MainActor
@@ -47,7 +47,7 @@ final class SidebarUITests: XCTestCase {
         toolRow("push", in: app).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .withOffset(CGVector(dx: 0, dy: 160)).click()
         expectWindowTitle("Logs", in: app)
-        XCTAssertTrue(toolRow("logs", in: app).isSelected)
+        XCTAssertTrue(isHighlighted("logs", in: app))
     }
 
     @MainActor
@@ -67,7 +67,7 @@ final class SidebarUITests: XCTestCase {
     private func launchIsolated() -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication.isolatedLantern
-        app.launchArguments = ["-isolated", "-ApplePersistenceIgnoreState", "YES"]
+        app.launchArguments = ["-isolated"]
         app.launch()
         addTeardownBlock { @MainActor in app.terminate() }
         return app
@@ -80,10 +80,18 @@ final class SidebarUITests: XCTestCase {
         return row
     }
 
+    /// Selection belongs to the list's row, which holds the tool's element.
+    @MainActor
+    private func isHighlighted(_ tool: String, in app: XCUIApplication) -> Bool {
+        let row = app.outlines.firstMatch.outlineRows.containing(NSPredicate(format: "identifier == %@", "sidebar.tool.\(tool)")).firstMatch
+        return row.waitForExistence(timeout: 5) && row.isSelected
+    }
+
     @MainActor
     private func expectWindowTitle(_ title: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let window = app.windows.firstMatch
-        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "title == %@", title), object: window)
+        // The window's accessibility title carries the subtitle too: "Network – Brew · iPhone 17 Pro".
+        let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "title == %@ OR title BEGINSWITH %@", title, "\(title) –"), object: window)
         let result = XCTWaiter().wait(for: [expectation], timeout: 5)
         XCTAssertEqual(result, .completed, "Window title is \(window.title), expected \(title)", file: file, line: line)
     }
