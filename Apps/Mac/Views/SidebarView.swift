@@ -6,16 +6,19 @@
 import LanternKit
 import SwiftUI
 
+/// What a sidebar row selects: an app, or one of the selected app's tools.
+private enum SidebarItem: Hashable {
+    case session(Session.ID)
+    case tool(Tool)
+}
+
 struct SidebarView: View {
     @Environment(Workspace.self) private var workspace
 
     var body: some View {
-        @Bindable var workspace = workspace
-        List(selection: $workspace.selection) {
+        List(selection: selection) {
             if !workspace.liveSessions.isEmpty {
-                Section("Connected") {
-                    ForEach(workspace.liveSessions) { SessionRow(session: $0).tag($0.id) }
-                }
+                Section("Connected") { sessionRows(workspace.liveSessions) }
             }
             if !workspace.incompatibleApps.isEmpty {
                 Section("Needs Update") {
@@ -23,13 +26,14 @@ struct SidebarView: View {
                 }
             }
             if !workspace.recentSessions.isEmpty {
-                Section("Recent") {
-                    ForEach(workspace.recentSessions) { SessionRow(session: $0).tag($0.id) }
-                }
+                Section("Recent") { sessionRows(workspace.recentSessions) }
             }
         }
         .listStyle(.sidebar)
-        .contextMenu(forSelectionType: Session.ID.self) { ids in
+        .contextMenu(forSelectionType: SidebarItem.self) { items in
+            let ids = Set(items.compactMap { item -> Session.ID? in
+                if case .session(let id) = item { id } else { nil }
+            })
             if ids.count == 1, let session = workspace.sessions.first(where: { ids.contains($0.id) }),
                let udid = session.info?.simulatorUDID, SimulatorLauncher.libraryURL != nil {
                 Button("Relaunch with Lantern") {
@@ -64,10 +68,89 @@ struct SidebarView: View {
             DiscoveryFooter()
         }
     }
+
+    /// Each app, with the selected one's tools right under it, so they stay next to the app
+    /// they belong to and no row moves away from the pointer when another app is picked.
+    private func sessionRows(_ sessions: [Session]) -> some View {
+        ForEach(sessions) { session in
+            let isSelected = session.id == workspace.selection
+            SessionRow(session: session, showsFailures: !isSelected)
+                .tag(SidebarItem.session(session.id))
+            if isSelected {
+                ForEach(Tool.allCases) { tool in
+                    ToolRow(tool: tool, session: session)
+                        .tag(SidebarItem.tool(tool))
+                }
+            }
+        }
+    }
+
+    /// The highlighted row is always a tool of the selected app: picking an app opens the tool
+    /// it was last on, picking a tool switches the selected app to it.
+    private var selection: Binding<SidebarItem?> {
+        Binding {
+            workspace.selectedSession.map { .tool($0.tool) }
+        } set: { item in
+            switch item {
+            case .session(let id): workspace.selection = id
+            case .tool(let tool): workspace.selectedSession?.tool = tool
+            // Clicking empty space would clear the selection; keep the app open instead.
+            case nil: break
+            }
+        }
+    }
+}
+
+/// One tool of the selected app, with what's worth a glance: failures in red, else a count.
+private struct ToolRow: View {
+    let tool: Tool
+    let session: Session
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Label(tool.title, systemImage: tool.systemImage)
+            Spacer(minLength: 4)
+            if tool == .network, session.network.failedCount > 0 {
+                FailedCountBadge(count: session.network.failedCount)
+            } else if let count, count > 0 {
+                Text("\(count)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.leading, 14)
+        .foregroundStyle(session.supports(tool) ? .primary : .secondary)
+    }
+
+    private var count: Int? {
+        switch tool {
+        case .network: session.network.transactions.count
+        case .logs: session.logs.entries.count
+        case .defaults: session.defaults.entries.count
+        case .database: session.databases.files.count
+        case .overview, .files, .push: nil
+        }
+    }
+}
+
+private struct FailedCountBadge: View {
+    let count: Int
+
+    var body: some View {
+        Text("\(count)")
+            .font(.caption2.weight(.bold).monospacedDigit())
+            .foregroundStyle(.white)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(.red.opacity(0.85), in: Capsule())
+            .help("Failed requests")
+    }
 }
 
 private struct SessionRow: View {
     let session: Session
+    /// Off for the selected app, whose Network row shows them instead.
+    var showsFailures = true
 
     var body: some View {
         HStack(spacing: 10) {
@@ -95,14 +178,8 @@ private struct SessionRow: View {
                 .foregroundStyle(.secondary)
             }
             Spacer(minLength: 4)
-            if session.network.failedCount > 0 {
-                Text("\(session.network.failedCount)")
-                    .font(.caption2.weight(.bold).monospacedDigit())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
-                    .background(.red.opacity(0.85), in: Capsule())
-                    .help("Failed requests")
+            if showsFailures, session.network.failedCount > 0 {
+                FailedCountBadge(count: session.network.failedCount)
             }
             StatusDot(status: session.status)
         }

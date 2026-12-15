@@ -28,7 +28,7 @@ struct ContentView: View {
 }
 
 struct SessionView: View {
-    @Bindable var session: Session
+    let session: Session
 
     var body: some View {
         Group {
@@ -52,24 +52,13 @@ struct SessionView: View {
             }
             }
         }
-        .navigationTitle(session.appName)
+        // The tool is picked in the sidebar; the title says which one is open and for which app.
+        .navigationTitle(session.tool.title)
         .navigationSubtitle(subtitle)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                Picker("Tool", selection: $session.tool) {
-                    ForEach(Tool.allCases) { tool in
-                        Label(tool.title, systemImage: tool.systemImage).tag(tool)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelStyle(.titleAndIcon)
-                .fixedSize()
-            }
-        }
     }
 
     private var subtitle: String {
-        let device = [session.deviceName, session.systemDescription].filter { !$0.isEmpty }.joined(separator: " · ")
-        return session.status.isDisconnected ? "\(device) — disconnected" : device
+        let app = [session.appName, session.deviceName, session.systemDescription].filter { !$0.isEmpty }.joined(separator: " · ")
+        return session.status.isDisconnected ? "\(app) — disconnected" : app
     }
 }
