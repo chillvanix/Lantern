@@ -56,6 +56,17 @@ final class InMemoryApp: AppConnection {
         windowMessages.append(envelope)
     }
 
+    /// Sends a device message the host didn't ask for, as an app reporting a change does.
+    func send<C: Channel>(_ channel: C.Type, _ message: C.DeviceMessage) throws {
+        receive(try Envelope(channel, device: message))
+    }
+
+    /// The app went away: what `Session` does when its link closes.
+    func disconnect() {
+        isReachable = false
+        replies.failAll(with: SessionError.disconnected(appName: appName))
+    }
+
     /// How many host messages of one plugin were sent, e.g. to tell a skipped write.
     func receivedCount(of plugin: PluginID) -> Int {
         received.filter { $0.plugin == plugin }.count

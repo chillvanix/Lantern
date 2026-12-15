@@ -99,21 +99,21 @@ public struct ContainerDatabases: DatabaseSource {
         self.roots = roots
     }
 
-    // Each runs on a background thread: the reads block, and the window must not.
+    // The reads block, so they run on the reader's queue, never on the main thread.
 
     public func databases() async throws -> [DatabaseFile] {
         let roots = roots
-        return await Task.detached { roots.findDatabases() }.value
+        return try await SQLiteReader.perform { roots.findDatabases() }
     }
 
     public func schema(of path: String) async throws -> DatabaseSchema {
         let roots = roots
-        return try await Task.detached { try SQLiteReader.schema(of: roots.resolve(path).url, path: path) }.value
+        return try await SQLiteReader.perform { try SQLiteReader.schema(of: roots.resolve(path).url, path: path) }
     }
 
     public func run(_ query: DatabaseQuery) async throws -> QueryResult {
         let roots = roots
-        return try await Task.detached { try SQLiteReader.run(query, on: roots.resolve(query.path).url) }.value
+        return try await SQLiteReader.perform { try SQLiteReader.run(query, on: roots.resolve(query.path).url) }
     }
 
     /// Compares the files' size and date twice a second (``DatabaseFingerprint``).
@@ -170,34 +170,25 @@ public struct AppDatabases: DatabaseSource {
         }
     }
 
-    /// Asks the app to watch the database, and waits for each `changed` in turn. When the
-    /// stream is dropped, the app is told to stop.
+    /// Asks the app to watch the database and listens for its `changed` messages. When the
+    /// stream is dropped the app is told to stop; when the app disconnects the stream finishes.
     public func changes(of path: String) -> AsyncStream<Void> {
-        let connection = connection
-        return AsyncStream { continuation in
-            let watcher = Task { @MainActor in
-                while !Task.isCancelled {
-                    do {
-                        // Sending `watch` again for the same database keeps the app's place,
-                        // so a change between two waits isn't lost.
-                        try await connection.request(DatabaseChannel.self, .watch(path: path), delivery: .exclusive, timeout: .seconds(3_600)) {
-                            if case .changed(path) = $0 { () } else { nil }
-                        }
-                        continuation.yield()
-                    } catch SessionError.timedOut {
-                        continue // an hour without a change: ask again
-                    } catch {
-                        break // disconnected or cancelled
-                    }
-                }
-                // Dropped by the caller: the app can stop comparing.
-                if Task.isCancelled, connection.isReachable, let stop = try? Envelope(DatabaseChannel.self, host: .watch(path: nil)) {
-                    connection.deliver(stop)
-                }
-                continuation.finish()
-            }
-            continuation.onTermination = { _ in watcher.cancel() }
+        let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let watch = DatabaseWatch(connection: connection)
+        let changed: (DatabaseChannel.DeviceMessage) -> Bool = { message in
+            guard case .changed(path) = message else { return false }
+            continuation.yield()
+            return true
         }
+        watch.listener = connection.replies.listen(DatabaseChannel.self, onEnd: { continuation.finish() }, changed)
+        guard connection.isReachable, let start = try? Envelope(DatabaseChannel.self, host: .watch(path: path)) else {
+            watch.stop()
+            continuation.finish()
+            return stream
+        }
+        connection.deliver(start)
+        continuation.onTermination = { _ in Task { @MainActor in watch.stop() } }
+        return stream
     }
 
     /// A statement may run for ``DatabaseQuery/timeout`` (counting rows for a schema too), and
@@ -245,6 +236,26 @@ extension SQLValue {
         case .real(let value): value.isFinite ? value : String(value)
         case .text(let value, _): value
         case .blob(let data, _): data.base64EncodedString()
+        }
+    }
+}
+
+/// One `watch` the app was sent: ends the listener and tells the app to stop.
+@MainActor
+private final class DatabaseWatch {
+    let connection: any AppConnection
+    var listener: UUID?
+
+    init(connection: any AppConnection) {
+        self.connection = connection
+    }
+
+    func stop() {
+        guard let listener else { return }
+        self.listener = nil
+        connection.replies.stopListening(listener)
+        if connection.isReachable, let stop = try? Envelope(DatabaseChannel.self, host: .watch(path: nil)) {
+            connection.deliver(stop)
         }
     }
 }

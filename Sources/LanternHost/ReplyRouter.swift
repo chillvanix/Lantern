@@ -61,8 +61,19 @@ public final class ReplyRouter {
         let expiry: ContinuousClock.Instant
     }
 
+    /// A standing subscription to device messages that answer no request (a database's
+    /// `changed`). Unlike a request it has no timeout and leaves nothing behind when it ends.
+    private struct Listener {
+        let id: UUID
+        let plugin: PluginID
+        /// Takes a message it is for; returns whether it did.
+        let take: (Envelope) -> Bool
+        let end: () -> Void
+    }
+
     /// Waiting requests, oldest first.
     private var waiters: [Waiter] = []
+    private var listeners: [Listener] = []
     /// Abandoned exclusive requests, in the order they were given up.
     private var tombstones: [Tombstone] = []
     private var nextOrder = 0
@@ -143,11 +154,31 @@ public final class ReplyRouter {
         }
     }
 
+    /// Hands every device message on `channel` to `handler` until ``stopListening(_:)`` or the
+    /// app disconnects (``failAll(with:)``, which calls `onEnd`). A message `handler` returns
+    /// `true` for is taken: requests and the window don't see it.
+    public func listen<C: Channel>(
+        _ channel: C.Type, onEnd: @escaping () -> Void, _ handler: @escaping (C.DeviceMessage) -> Bool
+    ) -> UUID {
+        let id = UUID()
+        listeners.append(Listener(
+            id: id, plugin: C.id,
+            take: { envelope in (try? envelope.deviceMessage(of: C.self)).map(handler) ?? false },
+            end: onEnd
+        ))
+        return id
+    }
+
+    public func stopListening(_ id: UUID) {
+        listeners.removeAll { $0.id == id }
+    }
+
     /// Offers a device message to the waiters on its plugin: every ``Delivery/shared`` one,
     /// and the oldest ``Delivery/exclusive`` one it fits. Returns `true` when an exclusive
     /// request took it, or it was the late answer to an abandoned one, so the stores must not
     /// see it.
     public func deliver(_ envelope: Envelope) -> Bool {
+        if listeners.contains(where: { $0.plugin == envelope.plugin && $0.take(envelope) }) { return true }
         pruneTombstones()
         let fitting = waiters.filter { $0.plugin == envelope.plugin && ($0.delivery == .shared || $0.fits(envelope)) }
         for waiter in fitting where waiter.delivery == .shared {
@@ -167,13 +198,16 @@ public final class ReplyRouter {
         return true
     }
 
-    /// Fails every request still waiting, e.g. because the app disconnected. Nothing more
-    /// comes from that app, so no late answer is expected either.
+    /// Fails every request still waiting, e.g. because the app disconnected, and ends every
+    /// listener. Nothing more comes from that app, so no late answer is expected either.
     public func failAll(with error: any Error) {
         for waiter in waiters {
             fail(waiter.id, with: error, isAbandoned: false)
         }
         tombstones.removeAll()
+        let ended = listeners
+        listeners.removeAll()
+        ended.forEach { $0.end() }
     }
 
     /// - Parameter isAbandoned: The request was sent and its answer may still come; an

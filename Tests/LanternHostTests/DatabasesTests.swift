@@ -93,8 +93,8 @@ struct DatabasesTests {
                 return .failure(path: path, requestID: nil, message: "file is not a database")
             case .query(let query):
                 return .result(QueryResult(id: query.id, path: query.path, columns: ["x"], rows: [[.integer(1)]], hasMoreRows: false, duration: 0))
-            case .watch(let path):
-                return .changed(path: path ?? "")
+            case .watch:
+                return .databases([])
             }
         }
         let source = AppDatabases(connection: app)
@@ -151,10 +151,6 @@ struct DatabasesTests {
 
     @Test func theAppIsAskedToWatchAndToldToStop() async throws {
         let app = InMemoryApp()
-        app.answerDatabase = { message in
-            guard case .watch(let path?) = message else { return .databases([]) }
-            return .changed(path: path)
-        }
         let source = AppDatabases(connection: app)
         // Watched the way the window watches: in a task, stopped by cancelling it.
         let watcher = Task { @MainActor in
@@ -165,13 +161,48 @@ struct DatabasesTests {
             }
             return count
         }
-        #expect(await watcher.value == 2, "watching continues after a change")
+        try await Task.sleep(for: .milliseconds(20))
+        try app.send(DatabaseChannel.self, .changed(path: "other.sqlite")) // not the watched one
+        try app.send(DatabaseChannel.self, .changed(path: "a.sqlite"))
+        try await Task.sleep(for: .milliseconds(20))
+        try app.send(DatabaseChannel.self, .changed(path: "a.sqlite"))
+        #expect(await watcher.value == 2)
         try await Task.sleep(for: .milliseconds(50))
-        let watches = app.received.compactMap { envelope -> String?? in
+        #expect(watches(in: app) == ["a.sqlite", nil], "one watch, then told to stop")
+        #expect(app.windowMessages.count == 1, "the other database's change isn't taken")
+    }
+
+    /// The first change after watching again reaches the new watch (a request-and-answer
+    /// watch left a tombstone behind that took it).
+    @Test func watchingAgainMissesNoChange() async throws {
+        let app = InMemoryApp()
+        let source = AppDatabases(connection: app)
+        for _ in 0..<2 {
+            let watcher = Task { @MainActor in
+                for await _ in source.changes(of: "a.sqlite") { return true }
+                return false
+            }
+            try await Task.sleep(for: .milliseconds(20))
+            try app.send(DatabaseChannel.self, .changed(path: "a.sqlite"))
+            #expect(await watcher.value)
+        }
+    }
+
+    @Test func watchingEndsWhenTheAppDisconnects() async throws {
+        let app = InMemoryApp()
+        let watcher = Task { @MainActor in
+            for await _ in AppDatabases(connection: app).changes(of: "a.sqlite") {}
+            return true
+        }
+        try await Task.sleep(for: .milliseconds(20))
+        app.disconnect()
+        #expect(await watcher.value)
+    }
+
+    private func watches(in app: InMemoryApp) -> [String?] {
+        app.received.compactMap { envelope -> String?? in
             guard case .watch(let path)? = try? envelope.hostMessage(of: DatabaseChannel.self) else { return nil }
             return path
         }
-        #expect(watches.first == "a.sqlite")
-        #expect(watches.last == .some(nil), "told to stop when the stream is dropped")
     }
 }
