@@ -329,6 +329,11 @@ private struct DiscoveryFooter: View {
         .foregroundStyle(.secondary)
         .padding(.horizontal, 14)
         .padding(.bottom, 10)
+        // Before macOS 26 the sidebar's rows would show through under it once the list scrolls;
+        // the glass sidebar of macOS 26 needs nothing.
+        .background {
+            if #unavailable(macOS 26) { Rectangle().fill(.bar) }
+        }
     }
 
     private var sourcesText: String {

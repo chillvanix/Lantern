@@ -98,7 +98,9 @@ private struct GroupedSection<Content: View>: View {
                 .foregroundStyle(.secondary)
                 .padding(.leading, 12)
             VStack(spacing: 0) { content }
-                .background(.fill.quaternary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(.fill.quaternary)
+                // Clipped, so a hovered first or last row keeps the group's rounded corners.
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
     }
 }

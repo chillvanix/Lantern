@@ -189,7 +189,7 @@ private struct DatabaseSidebar: View {
                 }
             }
             .filterBar()
-            List {
+            List(selection: browsedTable) {
                 section("Tables", tables.filter { $0.kind == .table && !$0.isInternal })
                 section("Views", tables.filter { $0.kind == .view })
                 section("Internal", tables.filter { $0.kind == .table && $0.isInternal })
@@ -211,28 +211,36 @@ private struct DatabaseSidebar: View {
         if !tables.isEmpty {
             Section(title) {
                 ForEach(tables) { table in
-                    Button { store.browse(table) } label: {
-                        HStack {
-                            Image(systemName: table.kind == .view ? "eye" : "tablecells")
-                                .foregroundStyle(Color.lantern)
-                                .frame(width: 16)
-                            Text(table.name)
-                                .font(.code(.callout))
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
-                            if let count = table.rowCount {
-                                Text(count.formatted())
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
+                    HStack {
+                        Image(systemName: table.kind == .view ? "eye" : "tablecells")
+                            .foregroundStyle(Color.lantern)
+                            .frame(width: 16)
+                        Text(table.name)
+                            .font(.code(.callout))
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if let count = table.rowCount {
+                            Text(count.formatted())
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
                         }
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .tag(table.name)
                     .listRowSeparator(.hidden)
                     .help(table.columns.map { "\($0.name) \($0.type)".trimmingCharacters(in: .whitespaces) }.joined(separator: "\n"))
                 }
             }
+        }
+    }
+
+    /// The table whose rows the result shows: the one whose browse statement is in the editor.
+    /// Picking a table (click, or the arrow keys) browses it; once the statement is edited, it's
+    /// no longer that table's rows, and nothing stays highlighted.
+    private var browsedTable: Binding<String?> {
+        Binding {
+            tables.first { store.sql == DatabaseSources.browseQuery(for: $0.name) }?.name
+        } set: { name in
+            if let table = tables.first(where: { $0.name == name }) { store.browse(table) }
         }
     }
 

@@ -79,7 +79,37 @@ final class SidebarUITests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 5), "The menu item opens them too")
     }
 
+    @MainActor
+    func testTheBrowsedDatabaseTableStaysHighlighted() {
+        let app = launchIsolated()
+        toolRow("database", in: app).click()
+        let drinks = app.staticTexts["drinks"].firstMatch
+        XCTAssertTrue(drinks.waitForExistence(timeout: 10), "The demo database lists its tables")
+        drinks.click()
+        XCTAssertTrue(isRowSelected(containing: "drinks", in: app), "The table being browsed is highlighted")
+        let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        shot.name = "database-selected-table"
+        shot.lifetime = .keepAlways
+        add(shot)
+        // The arrow keys move to the next table and browse it.
+        app.typeKey(.downArrow, modifierFlags: [])
+        XCTAssertTrue(isRowSelected(containing: "loyalty_events", in: app), "↓ moves to the next table")
+    }
+
     // MARK: - Helpers
+
+    @MainActor
+    private func isRowSelected(containing text: String, in app: XCUIApplication) -> Bool {
+        let label = NSPredicate(format: "label == %@ OR value == %@", text, text)
+        for rows in [app.outlineRows, app.tableRows] {
+            let row = rows.containing(label).firstMatch
+            if row.waitForExistence(timeout: 3) {
+                let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: row)
+                return XCTWaiter().wait(for: [selected], timeout: 3) == .completed
+            }
+        }
+        return false
+    }
 
     @MainActor
     private func launchIsolated() -> XCUIApplication {
