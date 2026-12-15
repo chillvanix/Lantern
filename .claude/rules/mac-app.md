@@ -12,6 +12,9 @@ paths:
 - Views stay thin. Filtering, validation and anything worth a test go into the model or, better,
   into `LanternHost` (Mac-model logic such as `MockStore`) or `LanternKit`, since this target
   has no test target.
+- Databases: `Session.databaseSource()` picks where they're read from (`DatabaseSources` in
+  `LanternHost`): a Simulator app's container on this Mac's disk, else the app's SDK. The demo
+  device writes real SQLite files to a temporary folder and is read the same way.
 - `MCP/` serves the MCP tools. `MCPHost` owns the socket listener; `Workspace+Inspector.swift`
   conforms `Workspace` and `Session` to `LanternInspector` / `InspectedSession`, the seam the
   tools use. Keep it to translating names; behaviour belongs in the model.

@@ -36,7 +36,9 @@ struct SessionView: View {
                 ContentUnavailableView {
                     Label("\(session.tool.title) Is Off in This App", systemImage: session.tool.systemImage)
                 } description: {
-                    Text("Add `.\(session.tool.rawValue)` to `features` in `Lantern.start(…)` to turn it on.")
+                    Text(session.tool == .database
+                         ? "Update the app's Lantern SDK to 0.6 or later, and keep `.database` in `features`. Apps in a Simulator need neither."
+                         : "Add `.\(session.tool.rawValue)` to `features` in `Lantern.start(…)` to turn it on.")
                 }
             } else {
             switch session.tool {
@@ -45,6 +47,7 @@ struct SessionView: View {
             case .network: NetworkView(session: session)
             case .logs: LogsView(session: session)
             case .files: FilesView(session: session)
+            case .database: DatabaseView(session: session)
             case .push: PushView(session: session)
             }
             }
