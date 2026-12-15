@@ -80,18 +80,25 @@ struct LogsView: View {
     }
 
     /// Level chips drop their names when the window is too narrow for them, rather than
-    /// wrapping inside the chip.
+    /// wrapping inside the chip; narrower still, the row scrolls sideways instead of making the
+    /// window wider than it is.
     private var filterContent: some View {
-        ViewThatFits(in: .horizontal) {
-            filterBarContent(showsLevelTitles: true)
-            filterBarContent(showsLevelTitles: false)
+        // Counted once here, not once per layout tried below.
+        let counts = Dictionary(grouping: store.entries, by: \.level).mapValues(\.count)
+        let shown = rows.count
+        return ViewThatFits(in: .horizontal) {
+            filterBarContent(showsLevelTitles: true, counts: counts, shown: shown)
+            filterBarContent(showsLevelTitles: false, counts: counts, shown: shown)
+            ScrollView(.horizontal, showsIndicators: false) {
+                filterBarContent(showsLevelTitles: false, counts: counts, shown: shown)
+            }
         }
     }
 
-    private func filterBarContent(showsLevelTitles: Bool) -> some View {
+    private func filterBarContent(showsLevelTitles: Bool, counts: [LogLevel: Int], shown: Int) -> some View {
         HStack(spacing: 6) {
             ForEach(LogLevel.allCases, id: \.self) { level in
-                LevelChip(level: level, count: store.entries.count { $0.level == level }, isOn: levels.contains(level),
+                LevelChip(level: level, count: counts[level, default: 0], isOn: levels.contains(level),
                           showsTitle: showsLevelTitles) {
                     if levels.contains(level) { levels.remove(level) } else { levels.insert(level) }
                 }
@@ -116,7 +123,7 @@ struct LogsView: View {
             .menuStyle(.borderlessButton)
             .fixedSize()
             Spacer(minLength: 8)
-            Text("\(rows.count) of \(store.entries.count)")
+            Text("\(shown) of \(store.entries.count)")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .fixedSize()
@@ -199,6 +206,7 @@ private struct LevelChip: View {
     let isOn: Bool
     var showsTitle = true
     let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: action) {
@@ -220,6 +228,7 @@ private struct LevelChip: View {
             .background(isOn ? level.color.opacity(0.14) : .clear, in: Capsule())
             .overlay(Capsule().strokeBorder(isOn ? .clear : Color.hairline, lineWidth: 0.5))
             .contentShape(Capsule())
+            .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: isOn)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(level.title), \(count)")

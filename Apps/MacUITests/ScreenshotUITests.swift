@@ -11,21 +11,24 @@ import XCTest
 final class ScreenshotUITests: XCTestCase {
     @MainActor
     func testScreenshotsInLightAndDark() {
-        for appearance in ["Light", "Dark"] {
-            let app = XCUIApplication()
-            app.launchArguments = ["-isolated", "-ApplePersistenceIgnoreState", "YES", "-AppleInterfaceStyle", appearance]
+        continueAfterFailure = false
+        let titles = ["overview": "Overview", "network": "Network", "logs": "Logs", "defaults": "Defaults",
+                      "files": "Files", "database": "Database", "push": "Push"]
+        for appearance in ["light", "dark"] {
+            let app = XCUIApplication.isolatedLantern
+            app.launchArguments = ["-isolated", "-ApplePersistenceIgnoreState", "YES", "-isolatedAppearance", appearance]
             app.launch()
-            // Let the demo app's requests, logs and failures arrive.
-            _ = app.descendants(matching: .any)["sidebar.network.failures"].waitForExistence(timeout: 15)
+            // The demo app's requests, logs and failures arrive over its first seconds.
+            XCTAssertTrue(app.descendants(matching: .any)["sidebar.network.failures"].firstMatch.waitForExistence(timeout: 15))
 
             for tool in ["overview", "network", "logs", "defaults", "files", "database", "push"] {
                 let row = app.descendants(matching: .any)["sidebar.tool.\(tool)"].firstMatch
                 XCTAssertTrue(row.waitForExistence(timeout: 10))
                 row.click()
-                // A moment for the tool's content and inspector to settle.
-                _ = app.windows.firstMatch.waitForExistence(timeout: 2)
-                Thread.sleep(forTimeInterval: 1.5)
-                let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+                let window = app.windows.firstMatch
+                let titled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "title == %@", titles[tool] ?? ""), object: window)
+                XCTAssertEqual(XCTWaiter().wait(for: [titled], timeout: 5), .completed)
+                let shot = XCTAttachment(screenshot: window.screenshot())
                 shot.name = "\(appearance)-\(tool)"
                 shot.lifetime = .keepAlways
                 add(shot)

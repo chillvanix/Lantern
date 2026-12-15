@@ -221,7 +221,8 @@ struct MockEditorView: View {
                         TextField("URL", text: $rule.urlPattern, prompt: Text("https://api.example.com/users/*"))
                             .labelsHidden()
                             .font(.code(.body))
-                            .multilineTextAlignment(.trailing)
+                            // Leading: a long pattern keeps its scheme and host in view.
+                            .multilineTextAlignment(.leading)
                     }
                     Text("`*` matches anything. Without a `?` in the pattern the query string is ignored.")
                         .font(.caption)

@@ -22,7 +22,7 @@ write code and prose that a reviewer understands on first reading.
 | `Apps/Mac` | The Mac app (SwiftUI, Observation). Guidance in `.claude/rules/mac-app.md`. |
 | `Apps/Demo`, `Apps/DemoNoSDK` | *Brew*, the iOS demo app, with and without the SDK. |
 | `Apps/project.yml` | XcodeGen spec for the apps. The `.xcodeproj` is generated; don't edit it. |
-| `Tests/` | `LanternKitTests` (protocol, transport), `LanternTests` (SDK), `LanternHostTests` and `LanternMCPTests`. The Mac app has no test target; logic it needs tested belongs in a package target. |
+| `Tests/` | `LanternKitTests` (protocol, transport), `LanternTests` (SDK), `LanternHostTests` and `LanternMCPTests`. The Mac app's logic that needs tests belongs in a package target; `Apps/MacUITests` only drives its UI (not in CI, see Commands). |
 | `Scripts/` | `build-inject.sh`, `release.sh`. |
 
 ## Documentation

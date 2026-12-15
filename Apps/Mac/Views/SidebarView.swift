@@ -12,8 +12,16 @@ private enum SidebarItem: Hashable {
     case tool(Tool)
 }
 
+private struct ToolOfApp: Equatable {
+    let app: Session.ID
+    let tool: Tool
+}
+
 struct SidebarView: View {
     @Environment(Workspace.self) private var workspace
+    /// The app's own row is highlighted, not one of its tools: it was clicked or reached with
+    /// the arrow keys. Picking a tool, in the list or with ⌘1–⌘7, highlights the tool again.
+    @State private var highlightsApp = false
 
     var body: some View {
         List(selection: selection) {
@@ -30,9 +38,17 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
+        .onChange(of: workspace.selectedSession.map { ToolOfApp(app: $0.id, tool: $0.tool) }) { old, new in
+            // ⌘1–⌘7 changed the tool of the same app: the tool takes the highlight back.
+            if old?.app == new?.app { highlightsApp = false }
+        }
         .contextMenu(forSelectionType: SidebarItem.self) { items in
+            // A tool row stands for the app it belongs to, the selected one.
             let ids = Set(items.compactMap { item -> Session.ID? in
-                if case .session(let id) = item { id } else { nil }
+                switch item {
+                case .session(let id): id
+                case .tool: workspace.selection
+                }
             })
             if ids.count == 1, let session = workspace.sessions.first(where: { ids.contains($0.id) }),
                let udid = session.info?.simulatorUDID, SimulatorLauncher.libraryURL != nil {
@@ -69,8 +85,8 @@ struct SidebarView: View {
         }
     }
 
-    /// Each app, with the selected one's tools right under it, so they stay next to the app
-    /// they belong to and no row moves away from the pointer when another app is picked.
+    /// Each app, with the selected one's tools right under it: they read as that app's, and
+    /// the list stays short however many apps are connected.
     private func sessionRows(_ sessions: [Session]) -> some View {
         ForEach(sessions) { session in
             let isSelected = session.id == workspace.selection
@@ -87,15 +103,20 @@ struct SidebarView: View {
         }
     }
 
-    /// The highlighted row is always a tool of the selected app: picking an app opens the tool
-    /// it was last on, picking a tool switches the selected app to it.
+    /// Picking an app opens the tool it was last on, picking a tool switches the selected app
+    /// to it. Either row can hold the highlight, so the arrow keys move through apps and tools.
     private var selection: Binding<SidebarItem?> {
         Binding {
-            workspace.selectedSession.map { .tool($0.tool) }
+            guard let session = workspace.selectedSession else { return nil }
+            return highlightsApp ? .session(session.id) : .tool(session.tool)
         } set: { item in
             switch item {
-            case .session(let id): workspace.selection = id
-            case .tool(let tool): workspace.selectedSession?.tool = tool
+            case .session(let id):
+                workspace.selection = id
+                highlightsApp = true
+            case .tool(let tool):
+                workspace.selectedSession?.tool = tool
+                highlightsApp = false
             // Clicking empty space would clear the selection; keep the app open instead.
             case nil: break
             }
@@ -107,25 +128,37 @@ struct SidebarView: View {
 private struct ToolRow: View {
     let tool: Tool
     let session: Session
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        // Read once: both scan the session's stores, and the body uses each more than once.
+        let failures = failures
+        let count = count
         HStack(spacing: 6) {
             Label(tool.title, systemImage: tool.systemImage)
             Spacer(minLength: 4)
-            if tool == .network, session.network.failedCount > 0 {
-                FailedCountBadge(count: session.network.failedCount)
+            if failures > 0 {
+                FailedCountBadge(count: failures)
                     .accessibilityIdentifier("sidebar.network.failures")
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
             } else if let count, count > 0 {
                 Text("\(count)")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
+                    .contentTransition(.numericText(value: Double(count)))
             }
         }
+        // Counts roll and the failure badge pops in, briefly: a change you can see happen
+        // without it pulling the eye from the tool in use. Nothing moves with Reduce Motion.
+        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: count)
+        .animation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0.3), value: failures)
         .padding(.leading, 14)
         // Dimmed, not restyled: the sidebar tints icons with the accent colour and turns them
         // white on the selected row, which an explicit foreground style would undo.
         .opacity(session.supports(tool) ? 1 : 0.5)
     }
+
+    private var failures: Int { tool == .network ? session.network.failedCount : 0 }
 
     private var count: Int? {
         switch tool {
@@ -144,6 +177,7 @@ private struct FailedCountBadge: View {
     var body: some View {
         Text("\(count)")
             .font(.caption2.weight(.bold).monospacedDigit())
+            .contentTransition(.numericText(value: Double(count)))
             .foregroundStyle(.white)
             .padding(.horizontal, 5)
             .padding(.vertical, 1)

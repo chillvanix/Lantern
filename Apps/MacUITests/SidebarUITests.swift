@@ -66,7 +66,7 @@ final class SidebarUITests: XCTestCase {
     @MainActor
     private func launchIsolated() -> XCUIApplication {
         continueAfterFailure = false
-        let app = XCUIApplication()
+        let app = XCUIApplication.isolatedLantern
         app.launchArguments = ["-isolated", "-ApplePersistenceIgnoreState", "YES"]
         app.launch()
         addTeardownBlock { @MainActor in app.terminate() }
@@ -87,4 +87,11 @@ final class SidebarUITests: XCTestCase {
         let result = XCTWaiter().wait(for: [expectation], timeout: 5)
         XCTAssertEqual(result, .completed, "Window title is \(window.title), expected \(title)", file: file, line: line)
     }
+}
+
+extension XCUIApplication {
+    /// Lantern built with `LANTERN_BUNDLE_ID_SUFFIX=.isolated`, asked for by that bundle ID:
+    /// XCUITest quits any running copy of the app it launches, and a plain build would be the
+    /// Lantern in use on this Mac. Built without the suffix, the tests fail to launch instead.
+    static var isolatedLantern: XCUIApplication { XCUIApplication(bundleIdentifier: "dev.lantern.mac.isolated") }
 }

@@ -327,7 +327,7 @@ private struct AddDefaultSheet: View {
                 default:
                     // The label stays in the form's font; only the value is code.
                     LabeledContent("Value") {
-                        TextField("Value", text: $text).labelsHidden().font(.code(.body)).multilineTextAlignment(.trailing)
+                        TextField("Value", text: $text).labelsHidden().font(.code(.body))
                     }
                 }
             }
