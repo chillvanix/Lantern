@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Look inside your running iOS app from your Mac.</b><br>
-  Network traffic, response mocks, user defaults, logs, files and push notifications — live and editable.<br>
+  Network traffic, response mocks, user defaults, logs, files, SQLite databases and push notifications — live and editable.<br>
   Any app in the Simulator with zero code changes; on an iPhone with two lines of setup.
 </p>
 
@@ -33,6 +33,7 @@
 | **Logs** | `os.Logger`, `NSLog`, `print()` and `Lantern.log(…)` in one console. |
 | **Push** | Send a notification to a Simulator app without a backend, through the real delivery path. |
 | **Files** | Browse the sandbox and App Groups, preview, save to your Mac, delete. |
+| **Database** | Core Data, SwiftData and SQLite tables, and read-only SQL queries against them. |
 | **Agents** | An MCP server, so Claude Code and other agents can do all of the above. |
 
 Sessions survive disconnects, so after a crash the requests and logs leading up to it stay readable.
@@ -102,8 +103,8 @@ SDK. Details: [docs/mocking.md](docs/mocking.md).
 ## For AI agents
 
 Lantern is an [MCP](https://modelcontextprotocol.io) server. An agent can find the failing request
-and read its body, check a default, search the logs around a crash, mock a 503 and watch how the
-app copes, or send a push:
+and read its body, check a default, query the app's database, search the logs around a crash, mock a
+503 and watch how the app copes, or send a push:
 
 ```bash
 claude mcp add --scope user lantern -- /Applications/Lantern.app/Contents/MacOS/lantern-mcp
@@ -111,7 +112,7 @@ claude mcp add --scope user lantern -- /Applications/Lantern.app/Contents/MacOS/
 
 **Help › Copy MCP Setup Command for Claude Code** copies the line with your app's path. Lantern
 must be open; agents reach it over a Unix socket only your user can open, never a network port.
-Other clients and the 25 tools: [docs/mcp.md](docs/mcp.md).
+Other clients and the 28 tools: [docs/mcp.md](docs/mcp.md).
 
 ## Safe to leave wired up
 
@@ -159,7 +160,6 @@ See [`.claude/`](.claude). Releases: [RELEASING.md](RELEASING.md).
 - Push to physical devices through APNs (token from the SDK, your `.p8` key in the Mac's keychain)
 - A log of pushes the app received, with one-click resend
 - Keychain inspector
-- SQLite / SwiftData table browser
 - Breakpoints and response rewrites (edit a real response on its way to the app)
 
 ## License
