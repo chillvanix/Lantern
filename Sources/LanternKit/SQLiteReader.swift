@@ -184,6 +184,10 @@ public enum SQLiteReaderError: LocalizedError, Equatable {
 // MARK: - Connection
 
 /// One read-only connection, closed when released.
+///
+/// Not `Sendable`, on purpose: each read creates its own connection and uses it on one thread
+/// (a block on the reader's queue) from open to close, so nothing about it is ever shared. The
+/// progress and authorizer callbacks run on that same thread, inside `sqlite3_step`/`prepare`.
 private final class Connection {
     let handle: OpaquePointer
     /// Read by the progress handler to interrupt a statement that runs too long.
@@ -201,22 +205,7 @@ private final class Connection {
     init(url: URL) throws {
         deadline = Deadline()
         isWAL = SQLiteReader.isWAL(url)
-        do {
-            handle = try Self.open(url.path, flags: SQLITE_OPEN_READONLY)
-        } catch let failure as OpenFailure where failure.status == SQLITE_CANTOPEN && isWAL && Self.isClosed(url) {
-            // A WAL database that no one has open has no `-wal` and `-shm` files, and a
-            // read-only connection can't create them: the app has quit or crashed, say. With no
-            // `-wal` every committed change is in the main file, so it is read as an immutable
-            // file. Only then: a lock the app holds is waited for above, never read through.
-            guard let uri = Self.immutableURI(url) else { throw failure.error }
-            do {
-                handle = try Self.open(uri, flags: SQLITE_OPEN_READONLY | SQLITE_OPEN_URI)
-            } catch let failure as OpenFailure {
-                throw failure.error
-            }
-        } catch let failure as OpenFailure {
-            throw failure.error
-        }
+        handle = try Self.openReadOnly(url, isWAL: isWAL)
         sqlite3_exec(handle, "PRAGMA query_only = 1", nil, nil, nil)
         sqlite3_limit(handle, SQLITE_LIMIT_LENGTH, Int32(SQLiteReader.maximumValueLength))
         sqlite3_set_authorizer(handle, { _, action, name, value, _, _ in
@@ -239,7 +228,25 @@ private final class Connection {
         }, Unmanaged.passUnretained(deadline).toOpaque())
     }
 
+    /// Opens `url` read-only. One case needs another way in: a WAL database that no one has
+    /// open has no `-wal` and `-shm` files, and a read-only connection can't create them (the app
+    /// has quit or crashed, say). With no `-wal`, every committed change is in the main file, so
+    /// it is read as an immutable file. Only then: a lock the app holds is waited for (``open``),
+    /// never read around, which could show a transaction half-written.
+    private static func openReadOnly(_ url: URL, isWAL: Bool) throws -> OpaquePointer {
+        switch open(url.path, flags: SQLITE_OPEN_READONLY) {
+        case .success(let handle):
+            return handle
+        case .failure(let failure) where failure.status == SQLITE_CANTOPEN && isWAL && isClosed(url):
+            guard let uri = immutableURI(url) else { throw failure.error }
+            return try open(uri, flags: SQLITE_OPEN_READONLY | SQLITE_OPEN_URI).mapError(\.error).get()
+        case .failure(let failure):
+            throw failure.error
+        }
+    }
+
     private struct OpenFailure: Error {
+        /// SQLite's primary result code (`SQLITE_CANTOPEN`, `SQLITE_BUSY`, …).
         let status: Int32
         let error: SQLiteReaderError
     }
@@ -247,23 +254,23 @@ private final class Connection {
     /// Opens a connection and reads the schema, which tells an encrypted or damaged file (or one
     /// SQLite can't open read-only) from a database. The lock wait is set first, so a lock the
     /// app holds right now is waited for, not mistaken for a file that can't be opened.
-    private static func open(_ filename: String, flags: Int32) throws -> OpaquePointer {
+    private static func open(_ filename: String, flags: Int32) -> Result<OpaquePointer, OpenFailure> {
         var handle: OpaquePointer?
         let status = sqlite3_open_v2(filename, &handle, flags | SQLITE_OPEN_NOMUTEX, nil)
         if let handle { sqlite3_busy_timeout(handle, 250) }
         guard status == SQLITE_OK, let handle else {
             let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? String(cString: sqlite3_errstr(status))
             sqlite3_close_v2(handle)
-            throw OpenFailure(status: status & 0xFF, error: .cannotOpen(message))
+            return .failure(OpenFailure(status: status & 0xFF, error: .cannotOpen(message)))
         }
         let probe = sqlite3_exec(handle, "SELECT count(*) FROM sqlite_schema", nil, nil, nil)
         guard probe == SQLITE_OK else {
             let message = String(cString: sqlite3_errmsg(handle))
             sqlite3_close_v2(handle)
-            let error: SQLiteReaderError = probe & 0xFF == SQLITE_BUSY ? .sqlite(message) : .cannotOpen(message)
-            throw OpenFailure(status: probe & 0xFF, error: error)
+            // Busy is the app's lock outlasting the wait: an error to show, not a broken file.
+            return .failure(OpenFailure(status: probe & 0xFF, error: probe & 0xFF == SQLITE_BUSY ? .sqlite(message) : .cannotOpen(message)))
         }
-        return handle
+        return .success(handle)
     }
 
     /// Whether no connection can have the database open: no `-wal` (WAL connections keep it)
@@ -281,6 +288,9 @@ private final class Connection {
         return components.string
     }
 
+    /// `close_v2`, not `close`: a statement the caller hasn't finalized yet (Swift may release
+    /// the connection before a `defer` that finalizes runs) keeps the connection alive until it
+    /// is, instead of the close failing and leaking it.
     deinit {
         sqlite3_close_v2(handle)
     }
