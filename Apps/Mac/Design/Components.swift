@@ -227,11 +227,22 @@ extension View {
     /// inspector open beside the list, say), the bar scrolls sideways: filters that insist on
     /// their width make the split view wider than the window, which then cuts off both edges.
     func filters<Filters: View>(@ViewBuilder _ filters: () -> Filters) -> some View {
-        let filters = filters()
+        self.filters(filters, compact: filters)
+    }
+
+    /// The same, with a shorter version of the filters to try before scrolling. Not nested
+    /// view-that-fits: inside the scroll view there's no width limit, so a nested one would
+    /// always pick the long version.
+    func filters<Filters: View, Compact: View>(
+        @ViewBuilder _ filters: () -> Filters, @ViewBuilder compact: () -> Compact
+    ) -> some View {
+        let full = filters()
+        let compact = compact()
         return VStack(spacing: 0) {
             ViewThatFits(in: .horizontal) {
-                filters
-                ScrollView(.horizontal, showsIndicators: false) { filters }
+                full
+                compact
+                ScrollView(.horizontal, showsIndicators: false) { compact }
             }
             .filterBar()
             self

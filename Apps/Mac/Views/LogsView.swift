@@ -66,7 +66,7 @@ struct LogsView: View {
         }
         .onCopyCommand { copy(selection).map { [NSItemProvider(object: $0 as NSString)] } ?? [] }
         .overlay { emptyState(rows) }
-        .filters { filterContent }
+        .filters { filterContent(showsLevelTitles: true) } compact: { filterContent(showsLevelTitles: false) }
         .searchable(text: $query, placement: .toolbar, prompt: "Filter messages")
         .toolbar {
             ToolbarItemGroup {
@@ -80,15 +80,11 @@ struct LogsView: View {
     }
 
     /// Level chips drop their names when the window is too narrow for them, rather than
-    /// wrapping inside the chip; narrower still, `filters` lets the row scroll sideways.
-    private var filterContent: some View {
-        // Counted once here, not once per layout tried below.
+    /// wrapping inside the chip; narrower still, the compact row scrolls sideways.
+    private func filterContent(showsLevelTitles: Bool) -> some View {
+        // Counted here, once for each version shown, not once per chip.
         let counts = Dictionary(grouping: store.entries, by: \.level).mapValues(\.count)
-        let shown = rows.count
-        return ViewThatFits(in: .horizontal) {
-            filterBarContent(showsLevelTitles: true, counts: counts, shown: shown)
-            filterBarContent(showsLevelTitles: false, counts: counts, shown: shown)
-        }
+        return filterBarContent(showsLevelTitles: showsLevelTitles, counts: counts, shown: rows.count)
     }
 
     private func filterBarContent(showsLevelTitles: Bool, counts: [LogLevel: Int], shown: Int) -> some View {
@@ -100,11 +96,18 @@ struct LogsView: View {
                 }
             }
             Divider().frame(height: 16).padding(.horizontal, 4)
-            Picker("Source", selection: $source) {
-                ForEach(Source.allCases) { Text($0.rawValue).tag($0) }
+            // A menu like Categories beside it: four segments took half the bar.
+            Menu {
+                Picker("Source", selection: $source) {
+                    Text("All Sources").tag(Source.all)
+                    Divider()
+                    ForEach(Source.allCases.filter { $0 != .all }) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                Text(source == .all ? "All Sources" : source.rawValue)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            .menuStyle(.borderlessButton)
             .fixedSize()
             Menu {
                 Picker("Category", selection: $category) {
