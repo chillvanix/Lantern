@@ -50,6 +50,7 @@ struct FilesView: View {
                     .foregroundStyle(.secondary)
             }
             .width(min: 60, ideal: 90, max: 120)
+            .alignment(.numeric)
             TableColumn("Modified", value: \.sortModified) { item in
                 Text(item.modified?.formatted(.relative(presentation: .named)) ?? "—")
                     .foregroundStyle(.secondary)

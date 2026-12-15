@@ -67,15 +67,25 @@ struct NetworkView: View {
             TableColumn("Method", value: \.method) { MethodBadge(method: $0.method) }
                 .width(min: 48, ideal: 64, max: 80)
             TableColumn("URL", value: \.url) { transaction in
-                // The host stays whole; the path gives way when space is short.
+                // The path, which tells requests to one host apart, keeps its room. When the
+                // whole address doesn't fit, the host shrinks to its first label ("api",
+                // "cdn"); the inspector and the tooltip have the rest.
                 HStack(spacing: 0) {
-                    Text(transaction.host)
-                        .foregroundStyle(.secondary)
-                        .layoutPriority(1)
-                    Text(transaction.pathAndQuery)
-                        .truncationMode(.middle)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) {
+                            Text(transaction.host).foregroundStyle(.secondary)
+                            Text(transaction.pathAndQuery)
+                        }
+                        .fixedSize()
+                        HStack(spacing: 6) {
+                            Text(Self.shortHost(transaction.host)).foregroundStyle(.secondary).fixedSize()
+                            Text(transaction.pathAndQuery).truncationMode(.middle)
+                        }
+                    }
+                    .help(transaction.url)
+                    .layoutPriority(1)
                     if let operation = transaction.graphQLOperation {
-                        Badge(text: operation, color: .pink)
+                        Badge(text: operation, color: .indigo)
                             .padding(.leading, 6)
                             .layoutPriority(2)
                     }
@@ -100,6 +110,7 @@ struct NetworkView: View {
                     .foregroundStyle(.secondary)
             }
             .width(min: 48, ideal: 64, max: 90)
+            .alignment(.numeric)
             TableColumn("Time", value: \.startDate) { transaction in
                 Text(Format.time(transaction.startDate))
                     .monospacedDigit()
@@ -171,6 +182,12 @@ struct NetworkView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .inspectorColumnWidth(min: 300, ideal: 440, max: 640)
         }
+    }
+
+    /// `api.brew.coffee` → `api`: enough to tell hosts apart in a narrow column.
+    static func shortHost(_ host: String) -> String {
+        let labels = host.split(separator: ".")
+        return labels.count > 2 ? String(labels[0]) : host
     }
 
     private var filterContent: some View {
@@ -297,7 +314,7 @@ struct TransactionDetailView: View {
             // On a line of its own: next to the method and status, a long operation name made
             // the inspector wider than the window has room for, pushing the window's edges out.
             if let operation = transaction.graphQLOperation {
-                Badge(text: "GraphQL · \(operation)", color: .pink)
+                Badge(text: "GraphQL · \(operation)", color: .indigo)
             }
             if let mockTitle {
                 Label("Answered by mock: \(mockTitle)", systemImage: "theatermasks.fill")

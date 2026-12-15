@@ -84,7 +84,7 @@ struct DatabaseView: View {
                 .focused($isEditorFocused)
                 .overlay(alignment: .topLeading) {
                     if store.sql.isEmpty {
-                        Text("SELECT * FROM … — pick a table, or write a statement")
+                        Text("SELECT …")
                             .font(.code(size: 12.5))
                             .foregroundStyle(.tertiary)
                             .padding(.horizontal, 11)
@@ -285,7 +285,7 @@ private struct ResultTable: View {
         } else if result != nil {
             ContentUnavailableView("No Rows", systemImage: "tablecells", description: Text("The statement returned no columns."))
         } else {
-            ContentUnavailableView("Pick a Table", systemImage: "tablecells", description: Text("Or write a statement above and press ⌘↩."))
+            ContentUnavailableView("Pick a Table", systemImage: "tablecells", description: Text("Choose one on the left, or write a statement above."))
         }
     }
 }
@@ -298,11 +298,11 @@ private struct ValueCell: View {
         case .null:
             Text("NULL").italic().foregroundStyle(.tertiary)
         case .blob:
-            Text(value.summary).foregroundStyle(.secondary)
+            Text(value.summary).font(.code(.body)).foregroundStyle(.secondary)
         case .integer, .real:
-            Text(value.summary).monospacedDigit()
+            Text(value.summary).font(.code(.body))
         case .text(let text, _):
-            Text(text.replacingOccurrences(of: "\n", with: " ⏎ ")).lineLimit(1)
+            Text(text.replacingOccurrences(of: "\n", with: " ⏎ ")).font(.code(.body)).lineLimit(1)
         }
     }
 }

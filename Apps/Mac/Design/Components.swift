@@ -222,6 +222,10 @@ struct Checkerboard: View {
     }
 }
 
+/// The filter row's height in every tool, so the list under it doesn't jump when switching
+/// tools: that of a segmented control, the tallest thing any of the rows holds.
+private let toolFilterRowHeight: CGFloat = 24
+
 extension View {
     /// A tool's filters in a bar above its list. When the window is too narrow for them (an
     /// inspector open beside the list, say), the bar scrolls sideways: filters that insist on
@@ -233,6 +237,7 @@ extension View {
                 filters
                 ScrollView(.horizontal, showsIndicators: false) { filters }
             }
+            .frame(minHeight: toolFilterRowHeight)
             .filterBar()
             self
         }
@@ -252,6 +257,7 @@ extension View {
                 compact
                 ScrollView(.horizontal, showsIndicators: false) { compact }
             }
+            .frame(minHeight: toolFilterRowHeight)
             .filterBar()
             self
         }

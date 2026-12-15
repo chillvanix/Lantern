@@ -110,6 +110,24 @@ extension PlistValue.Kind {
 }
 
 enum HTTPStyle {
+    /// The standard reason phrase: Foundation's localized one says "No Error" for 200 and
+    /// "Moved Temporarily" for 302, which is not what a server sends.
+    static func reasonPhrase(for code: Int) -> String {
+        let phrases = [
+            100: "Continue", 101: "Switching Protocols",
+            200: "OK", 201: "Created", 202: "Accepted", 204: "No Content", 206: "Partial Content",
+            301: "Moved Permanently", 302: "Found", 303: "See Other", 304: "Not Modified",
+            307: "Temporary Redirect", 308: "Permanent Redirect",
+            400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found",
+            405: "Method Not Allowed", 408: "Request Timeout", 409: "Conflict", 410: "Gone",
+            413: "Content Too Large", 415: "Unsupported Media Type", 422: "Unprocessable Content",
+            429: "Too Many Requests",
+            500: "Internal Server Error", 501: "Not Implemented", 502: "Bad Gateway",
+            503: "Service Unavailable", 504: "Gateway Timeout",
+        ]
+        return phrases[code] ?? HTTPURLResponse.localizedString(forStatusCode: code).capitalized
+    }
+
     static func color(forMethod method: String) -> Color {
         switch method.uppercased() {
         case "GET": .blue
@@ -208,7 +226,7 @@ extension HTTPTransaction {
     var statusText: String {
         if state == .failed { return "Failed" }
         guard let statusCode else { return "Pending" }
-        return "\(statusCode) \(HTTPURLResponse.localizedString(forStatusCode: statusCode).capitalized)"
+        return "\(statusCode) \(HTTPStyle.reasonPhrase(for: statusCode))"
     }
 
     // Non-optional sort keys for `Table`.
@@ -225,6 +243,9 @@ extension PlistValue {
     var displayText: String {
         switch self {
         case .date(let date): date.formatted(date: .abbreviated, time: .standard)
+        // As code writes it (0.75), not as the locale would (0,75): it's a value, not prose.
+        case .double(let value):
+            value.formatted(.number.locale(Locale(identifier: "en_US_POSIX")).grouping(.never).precision(.fractionLength(0...6)))
         case .array, .dictionary:
             // JSONSerialization raises an Objective-C exception (which `try?` can't catch)
             // on anything it can't encode, so check first.

@@ -48,7 +48,7 @@ struct LogsView: View {
                     .id(entry.id)
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 8))
-                    .listRowBackground(entry.level >= .error ? entry.level.color.opacity(0.08) : nil)
+                    .listRowBackground(entry.level >= .error ? ErrorRowBackground(color: entry.level.color) : nil)
             }
             .listStyle(.plain)
             .environment(\.defaultMinListRowHeight, 22)
@@ -180,17 +180,13 @@ private struct LogRow: View {
                 .foregroundStyle(entry.level == .debug ? .secondary : .primary)
                 .lineLimit(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if let location = entry.location {
-                Text(location)
-                    .font(.code(size: 10.5))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-            } else if entry.origin == .osLog {
-                Text(entry.subsystem)
-                    .font(.code(size: 10.5))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-            }
+            // A fixed column, so every message wraps at the same edge whatever its source.
+            Text(entry.location ?? (entry.origin == .osLog ? entry.subsystem : ""))
+                .font(.code(size: 10.5))
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(width: 190, alignment: .trailing)
         }
         .padding(.vertical, 3)
         .padding(.leading, 8)
@@ -236,5 +232,17 @@ private struct LevelChip: View {
         .buttonStyle(.plain)
         .accessibilityLabel("\(level.title), \(count)")
         .help(isOn ? "Hide \(level.title.lowercased()) messages" : "Show \(level.title.lowercased()) messages")
+    }
+}
+
+/// An error row's tint, inset and rounded like the stripes of the other tables.
+private struct ErrorRowBackground: View {
+    let color: Color
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .fill(color.opacity(0.09))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
     }
 }

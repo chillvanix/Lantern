@@ -206,6 +206,7 @@ private struct SentList: View {
         if store.sent.isEmpty {
             ContentUnavailableView("Nothing Sent Yet", systemImage: "paperplane",
                                    description: Text("Pick a template or paste your backend's payload, then press ⌘↩."))
+                .frame(maxHeight: .infinity)
         } else {
             List(store.sent) { push in
                 HStack(alignment: .top, spacing: 10) {
