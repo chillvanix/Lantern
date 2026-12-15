@@ -12,11 +12,14 @@ struct Badge: View {
     let text: String
     var color: Color = .secondary
     var monospaced = false
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Text(text)
             .font(monospaced ? .code(size: 10.5, weight: .semibold) : .system(size: 10.5, weight: .semibold, design: .rounded))
-            .foregroundStyle(color)
+            // Darker on light backgrounds: orange or green text on its own pale tint reads at
+            // under 3:1 otherwise.
+            .foregroundStyle(colorScheme == .light ? color.mix(with: .black, by: 0.3) : color)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(color.opacity(0.14), in: Capsule())

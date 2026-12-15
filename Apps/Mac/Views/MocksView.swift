@@ -152,7 +152,9 @@ private struct MockRuleRow: View {
             ))
                 .labelsHidden()
                 .toggleStyle(.checkbox)
+            // A column of its own, so every rule's name and URL start at the same edge.
             MethodBadge(method: rule.method ?? "ANY")
+                .frame(width: 60, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
                 if !rule.name.isEmpty {
                     Text(rule.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
