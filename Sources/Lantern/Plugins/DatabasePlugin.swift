@@ -53,7 +53,7 @@ actor DatabasePlugin: DevicePlugin {
 
     func receive(_ envelope: Envelope, from peer: PeerID) async {
         guard let message = try? envelope.hostMessage(of: DatabaseChannel.self),
-              let answer = handle(message, from: peer) else { return }
+              let answer = await handle(message, from: peer) else { return }
         await hub?.send(DatabaseChannel.self, answer, to: peer)
     }
 
@@ -105,26 +105,31 @@ actor DatabasePlugin: DevicePlugin {
             poller = Task { [weak self] in
                 while !Task.isCancelled {
                     try? await Task.sleep(for: DatabaseFingerprint.interval)
-                    await self?.poll()
+                    guard let self else { return }
+                    await self.poll()
                 }
             }
         }
     }
 
     /// The answer to a host's message; `nil` when there is none to send (a watch that worked).
-    func handle(_ message: DatabaseChannel.HostMessage, from peer: PeerID) -> DatabaseChannel.DeviceMessage? {
+    ///
+    /// Reads run on ``SQLiteReader``'s queue, so the actor stays free meanwhile: a slow statement
+    /// doesn't hold up the watch, and no thread of the app's shared pool is blocked.
+    func handle(_ message: DatabaseChannel.HostMessage, from peer: PeerID) async -> DatabaseChannel.DeviceMessage? {
+        let roots = roots
         switch message {
         case .list:
-            return .databases(roots.findDatabases())
+            return .databases((try? await SQLiteReader.perform { roots.findDatabases() }) ?? [])
         case .schema(let path):
             do {
-                return .schema(try SQLiteReader.schema(of: roots.resolve(path).url, path: path))
+                return .schema(try await SQLiteReader.perform { try SQLiteReader.schema(of: roots.resolve(path).url, path: path) })
             } catch {
                 return .failure(path: path, requestID: nil, message: error.localizedDescription)
             }
         case .query(let query):
             do {
-                return .result(try SQLiteReader.run(query, on: roots.resolve(query.path).url))
+                return .result(try await SQLiteReader.perform { try SQLiteReader.run(query, on: roots.resolve(query.path).url) })
             } catch {
                 return .failure(path: query.path, requestID: query.id, message: error.localizedDescription)
             }
