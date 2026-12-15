@@ -17,10 +17,11 @@
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT">
 </p>
 
-<!-- Screenshots come from a Debug build: `open -W -n Lantern.app --args -snapshot readme <out.png> dark`
-     (and `-snapshot mocks` for the mock rules), rendered offscreen from the demo device. -->
+<!-- The window: a Debug build started with `-isolated -isolatedAppearance dark` (demo device only),
+     captured with `screencapture -o -l <window id>`. The mock rules: `-snapshot mocks`, rendered
+     offscreen from the demo device. -->
 <p align="center">
-  <img src="docs/images/overview.png" width="900" alt="Lantern's overview of a running app">
+  <img src="docs/images/window.png" width="900" alt="Lantern showing a running app's network requests, with its tools in the sidebar">
 </p>
 
 ## What it does
