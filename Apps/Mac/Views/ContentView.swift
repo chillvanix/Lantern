@@ -9,7 +9,6 @@ struct ContentView: View {
     @Environment(Workspace.self) private var workspace
 
     var body: some View {
-        @Bindable var workspace = workspace
         NavigationSplitView {
             SidebarView()
                 .navigationSplitViewColumnWidth(min: 230, ideal: 270, max: 360)
@@ -77,7 +76,7 @@ private struct SimulatorAppsButton: View {
 
     var body: some View {
         Button {
-            workspace.simulatorApps = workspace.simulatorApps == .popover ? nil : .popover
+            workspace.toggleSimulatorAppsPopover()
         } label: {
             Label("Inspect Simulator App", systemImage: "iphone.badge.play")
         }

@@ -44,9 +44,10 @@ struct SimulatorAppsView: View {
         .frame(width: 560, height: 520)
         .task { await reload() }
         .task(id: deviceID) { await loadApps() }
-        // The field only shows for longer lists: a filter left from another Simulator would hide
-        // apps with no field left to clear it.
+        // The field only shows for longer lists: a filter left from another Simulator, or from
+        // before a refresh shortened the list, would hide apps with no field left to clear it.
         .onChange(of: deviceID) { query = "" }
+        .onChange(of: apps.count) { if apps.count <= 6 { query = "" } }
     }
 
     private var header: some View {

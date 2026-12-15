@@ -184,10 +184,12 @@ struct NetworkView: View {
         }
     }
 
-    /// `api.brew.coffee` → `api`: enough to tell hosts apart in a narrow column.
+    /// `api.brew.coffee` → `api`: enough to tell hosts apart in a narrow column. An IP address
+    /// stays whole: its first number tells nothing apart.
     static func shortHost(_ host: String) -> String {
         let labels = host.split(separator: ".")
-        return labels.count > 2 ? String(labels[0]) : host
+        guard labels.count > 2, !labels.allSatisfy({ $0.allSatisfy(\.isNumber) }) else { return host }
+        return String(labels[0])
     }
 
     private var filterContent: some View {

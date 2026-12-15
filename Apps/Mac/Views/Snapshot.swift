@@ -53,7 +53,7 @@ enum Snapshot {
 
         // `simulator`: the Inspect a Simulator App sheet on its own, listing real booted Simulators.
         // `mocks` / `mockeditor`: the response mocks sheet and its editor, with sample rules.
-        let sheetSizes = ["simulator": NSSize(width: 600, height: 540), "mocks": NSSize(width: 720, height: 520),
+        let sheetSizes = ["simulator": NSSize(width: 560, height: 520), "mocks": NSSize(width: 720, height: 520),
                           "mockeditor": NSSize(width: 640, height: 680), "sidebar": NSSize(width: 280, height: 560)]
         let isSheet = sheetSizes[request.target] != nil
         let root = Group {

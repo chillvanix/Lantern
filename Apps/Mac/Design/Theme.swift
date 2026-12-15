@@ -243,9 +243,9 @@ extension PlistValue {
     var displayText: String {
         switch self {
         case .date(let date): date.formatted(date: .abbreviated, time: .standard)
-        // As code writes it (0.75), not as the locale would (0,75): it's a value, not prose.
-        case .double(let value):
-            value.formatted(.number.locale(Locale(identifier: "en_US_POSIX")).grouping(.never).precision(.fractionLength(0...6)))
+        // As Swift prints it: every digit the value has (1e-07, 0.123456789), and 0.75 rather than
+        // the locale's 0,75. It's a value, not prose.
+        case .double(let value): "\(value)"
         case .array, .dictionary:
             // JSONSerialization raises an Objective-C exception (which `try?` can't catch)
             // on anything it can't encode, so check first.

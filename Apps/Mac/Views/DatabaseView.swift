@@ -164,6 +164,10 @@ struct DatabaseView: View {
 
 private struct DatabaseSidebar: View {
     let store: DatabaseStore
+    /// The highlighted table: follows the editor (see `syncSelection`), and picking one browses
+    /// it once the selection settles.
+    @State private var selection: String?
+    @State private var pendingBrowse: Task<Void, Never>?
 
     private var tables: [DatabaseTable] { store.schema?.tables ?? [] }
 
@@ -189,7 +193,7 @@ private struct DatabaseSidebar: View {
                 }
             }
             .filterBar()
-            List(selection: browsedTable) {
+            List(selection: $selection) {
                 section("Tables", tables.filter { $0.kind == .table && !$0.isInternal })
                 section("Views", tables.filter { $0.kind == .view })
                 section("Internal", tables.filter { $0.kind == .table && $0.isInternal })
@@ -199,10 +203,26 @@ private struct DatabaseSidebar: View {
             .listStyle(.inset)
             .scrollContentBackground(.hidden)
             // Picking the highlighted table again doesn't change the selection: a double-click
-            // (or Return) browses it afresh, as clicking its row used to.
+            // (or Return) browses it afresh. Only that one: a new pick is browsed by the selection.
             .contextMenu(forSelectionType: String.self) { _ in } primaryAction: { names in
-                if let table = tables.first(where: { names.contains($0.name) }) { store.browse(table) }
+                if let table = tables.first(where: { names.contains($0.name) }), browsedTableName == table.name {
+                    store.browse(table)
+                }
             }
+            // Holding ↓ through the list runs one statement, for the table it stops on.
+            .onChange(of: selection) {
+                guard let name = selection, name != browsedTableName,
+                      let table = tables.first(where: { $0.name == name }) else { return }
+                pendingBrowse?.cancel()
+                pendingBrowse = Task {
+                    try? await Task.sleep(for: .milliseconds(150))
+                    guard !Task.isCancelled else { return }
+                    pendingBrowse = nil
+                    store.browse(table)
+                }
+            }
+            .onChange(of: store.sql, initial: true) { syncSelection() }
+            .onChange(of: tables.map(\.name)) { syncSelection() }
             .overlay {
                 if let error = store.schemaError {
                     ContentUnavailableView("Can't Open Database", systemImage: "exclamationmark.triangle", description: Text(error))
@@ -239,13 +259,15 @@ private struct DatabaseSidebar: View {
     }
 
     /// The table whose rows the result shows: the one whose browse statement is in the editor.
-    /// Picking a table (click, or the arrow keys) browses it; once the statement is edited, it's
-    /// no longer that table's rows, and nothing stays highlighted.
-    private var browsedTable: Binding<String?> {
-        Binding {
-            tables.first { store.sql == DatabaseSources.browseQuery(for: $0.name) }?.name
-        } set: { name in
-            if let table = tables.first(where: { $0.name == name }) { store.browse(table) }
+    private var browsedTableName: String? {
+        tables.first { store.sql == DatabaseSources.browseQuery(for: $0.name) }?.name
+    }
+
+    /// The highlight follows the editor: once the statement is edited it's no longer a table's
+    /// rows, and nothing stays highlighted. A pick still waiting to be browsed keeps its row.
+    private func syncSelection() {
+        if pendingBrowse == nil || browsedTableName != nil {
+            selection = browsedTableName
         }
     }
 

@@ -159,7 +159,7 @@ private struct ToolRow: View {
         .padding(.leading, 14)
         // The row reads as one element; its number is its value ("Network, 2 failed requests").
         .accessibilityElement(children: .combine)
-        .accessibilityValue(failures > 0 ? "\(failures) failed requests" : count.map { "\($0)" } ?? "")
+        .accessibilityValue(failures > 0 ? "\(failures) failed \(failures == 1 ? "request" : "requests")" : count.map { "\($0)" } ?? "")
         // Dimmed, not restyled: the sidebar tints icons with the accent colour and turns them
         // white on the selected row, which an explicit foreground style would undo.
         .opacity(session.supports(tool) ? 1 : 0.5)

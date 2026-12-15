@@ -85,12 +85,12 @@ struct LogsView: View {
         }
     }
 
-    /// Level chips drop their names when the window is too narrow for them, rather than
-    /// wrapping inside the chip; narrower still, the compact row scrolls sideways.
     private var levelCounts: [LogLevel: Int] {
         Dictionary(grouping: store.entries, by: \.level).mapValues(\.count)
     }
 
+    /// The filter row; without level names (`showsLevelTitles` off) when the window is too
+    /// narrow for them, rather than wrapping inside the chips. Narrower still, it scrolls.
     private func filterBarContent(showsLevelTitles: Bool, counts: [LogLevel: Int], shown: Int) -> some View {
         HStack(spacing: 6) {
             ForEach(LogLevel.allCases, id: \.self) { level in

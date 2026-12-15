@@ -40,7 +40,21 @@ final class Workspace: Sendable {
     /// button, or a sheet (⇧⌘L, the welcome screen, the empty sidebar: shown whether or not the
     /// toolbar is). One at a time: opening either closes the other.
     enum SimulatorAppsPresentation { case popover, sheet }
-    var simulatorApps: SimulatorAppsPresentation?
+    var simulatorApps: SimulatorAppsPresentation? {
+        didSet { if oldValue == .popover, simulatorApps != .popover { popoverClosedAt = .now } }
+    }
+    /// A popover closes on the mouse-down of the click outside it; when that click is on its own
+    /// toolbar button, the button's action follows on mouse-up and must not open it again.
+    @ObservationIgnored private var popoverClosedAt = Date.distantPast
+
+    /// The toolbar button: opens the popover, or closes it (the same click may already have).
+    func toggleSimulatorAppsPopover() {
+        if simulatorApps == .popover {
+            simulatorApps = nil
+        } else if Date.now.timeIntervalSince(popoverClosedAt) > 0.3 {
+            simulatorApps = .popover
+        }
+    }
 
     /// For the menu command and buttons away from the toolbar.
     func showSimulatorApps() { simulatorApps = .sheet }
@@ -65,9 +79,13 @@ final class Workspace: Sendable {
             if case .simulator = route { app.bundleID } else { nil }
         })
         return runningSimulatorApps.filter { item in
-            !incompatible.contains(item.app.bundleID) && !liveSessions.contains {
-                SimulatorProcesses.session(bundleID: $0.bundleID, isSimulator: $0.info?.isSimulator == true, simulatorUDID: $0.info?.simulatorUDID,
-                                           isApp: item.app.bundleID, on: item.device.udid)
+            // Any session from the app's own SDK, even one that has since dropped (the app went
+            // to the background): relaunching it with Lantern inserted would only lose its state.
+            // A session Lantern was inserted into keeps it out only while it's live.
+            !incompatible.contains(item.app.bundleID) && !sessions.contains { session in
+                (session.info?.isInjected != true || !session.status.isDisconnected)
+                    && SimulatorProcesses.session(bundleID: session.bundleID, isSimulator: session.info?.isSimulator == true,
+                                                  simulatorUDID: session.info?.simulatorUDID, isApp: item.app.bundleID, on: item.device.udid)
             }
         }
     }
@@ -125,8 +143,8 @@ final class Workspace: Sendable {
         }
         simulatorTask = Task { [weak self] in
             while !Task.isCancelled {
-                await self?.findUninspectedApps()
-                try? await Task.sleep(for: self?.simulatorInterval ?? .seconds(4))
+                let wait = await self?.findUninspectedApps() ?? .seconds(4)
+                try? await Task.sleep(for: wait)
             }
         }
     }
@@ -156,9 +174,18 @@ final class Workspace: Sendable {
     /// Only with an Xcode installed: `xcrun` without one offers to install the developer tools,
     /// and there's no Simulator to look at anyway. A look that fails keeps what the last one
     /// found, so one `simctl` hiccup doesn't empty the section for the next eight seconds.
-    private func findUninspectedApps() async {
-        guard Simctl.hasXcode else { return }
-        guard let devices = try? await SimulatorLauncher.bootedDevices() else { return }
+    /// Returns how long to wait before the next look: longer while Lantern is hidden or no
+    /// Simulator is booted, so it isn't starting `simctl` every few seconds for nothing.
+    private func findUninspectedApps() async -> Duration {
+        let idle: Duration = .seconds(15)
+        guard Simctl.hasXcode else { return .seconds(3600) }
+        guard !NSApplication.shared.isHidden, NSApplication.shared.windows.contains(where: \.isVisible) else { return idle }
+        guard let devices = try? await SimulatorLauncher.bootedDevices() else { return simulatorInterval }
+        guard !devices.isEmpty else {
+            if !runningSimulatorApps.isEmpty { runningSimulatorApps = [] }
+            seenRunning = []
+            return idle
+        }
         var found: [UninspectedApp] = []
         var seen: Set<String> = []
         for device in devices {
@@ -170,7 +197,12 @@ final class Workspace: Sendable {
             }
             // A UI test is driving this Simulator: relaunching its app would end the test.
             guard !running.contains(where: { $0.hasSuffix(".xctrunner") }) else { continue }
-            if running.contains(where: { !$0.hasPrefix("com.apple.") && listedBundleIDs[device.udid]?.contains($0) != true }),
+            // Re-read for an app not listed yet, or one whose bundle moved (Xcode reinstalls an app
+            // under a new folder each build).
+            let moved = (installedApps[device.udid] ?? []).contains {
+                running.contains($0.bundleID) && !FileManager.default.fileExists(atPath: $0.bundlePath)
+            }
+            if moved || running.contains(where: { !$0.hasPrefix("com.apple.") && listedBundleIDs[device.udid]?.contains($0) != true }),
                let fresh = try? await SimulatorLauncher.installedApps(on: device.udid) {
                 installedApps[device.udid] = fresh
                 // Remembered whether kept or not, so a running app listapps leaves out isn't a
@@ -185,6 +217,7 @@ final class Workspace: Sendable {
         }
         seenRunning = seen
         if found != runningSimulatorApps { runningSimulatorApps = found }
+        return simulatorInterval
     }
 
     /// Relaunches a Simulator app with libLanternInject.dylib and selects it once it connects.

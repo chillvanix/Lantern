@@ -52,9 +52,10 @@ sandbox doesn't allow.
 
 ## Quick start
 
-**In a Simulator, no code changes.** In Lantern, click the Simulator button at the top left of
-the toolbar (or press ⇧⌘L), pick the app and **Relaunch with Lantern**. Any app you can run in a Simulator works, debug or release
-build ([how](docs/simulator.md)).
+**In a Simulator, no code changes.** Apps running in a Simulator show in Lantern's sidebar under
+**In Simulator**: click **Inspect**. Or click the Simulator button at the top left of the toolbar
+(⇧⌘L), pick any installed app and **Relaunch with Lantern**. Any app you can run in a Simulator
+works, debug or release build ([how](docs/simulator.md)).
 
 **On an iPhone, add the SDK.** Add the package and pick the **Lantern** product (no dependencies):
 
