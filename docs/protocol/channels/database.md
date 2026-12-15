@@ -30,12 +30,17 @@ Paths are the [files channel](files.md)'s: relative to the sandbox root, App Gro
   a database's parts, not databases. The search goes at most 10 folders deep and stops after
   examining 20,000 files. `walSize` is present when a `-wal` file exists.
 - **`schema`** → `schema`: tables and views by name (case-insensitive), each with its columns
-  (`PRAGMA table_info`) and, for tables, `rowCount`. Counting shares one 5 s budget; a table it
-  doesn't reach has no `rowCount`. A failure carries the path and no `requestID`.
+  (`PRAGMA table_info`) and, for tables, `rowCount`; `isWAL` says whether the database is in WAL
+  mode. Counting shares one budget (1 s, or 100 ms without WAL); a table it doesn't reach has no
+  `rowCount`. An object that can't be described (a view over a dropped table, a virtual table
+  whose module is missing) is listed without columns. A failure carries the path and no `requestID`.
 - **`query`** → `result` with the same `id`, or `failure` with `requestID` set to it. Exactly one
   statement (trailing whitespace and comments are fine), and only one SQLite reports as
-  read-only (`sqlite3_stmt_readonly`): `SELECT`, read-only `PRAGMA`s, `EXPLAIN`. Anything that
-  could write is refused before it runs.
+  read-only (`sqlite3_stmt_readonly`): `SELECT`, `EXPLAIN`, pragmas that read. Anything that could
+  write is refused before it runs, and so are `ATTACH` and `DETACH` (another file, possibly outside
+  the roots) and any pragma given a value, except those that describe a table or index
+  (`table_info(name)`, `index_list(name)`, …): some pragmas set process-wide state, such as
+  `soft_heap_limit`, which would shrink the app's own SQLite caches.
 - **`watch`** makes the app report writes to one database, so a host can show it live. While a
   host watches, the app compares the main file's and the `-wal` file's size and modification
   date every **500 ms** and sends `changed` to that host when they moved (once per change seen,
@@ -51,11 +56,13 @@ Paths are the [files channel](files.md)'s: relative to the sandbox root, App Gro
 is the stored `CREATE` statement. **`DatabaseColumn`** `{name, type, isPrimaryKey, isNullable}`:
 `type` is the declared type, `""` when none was declared.
 
+**`DatabaseSchema`** `{path, tables, isWAL?}`.
+
 **`DatabaseQuery`** `{id, path, sql, maxRows}`: `maxRows` is clamped to 1…1,000.
 
 **`QueryResult`** `{id, path, columns, rows, hasMoreRows, duration}`: `rows` holds one array of
 `SQLValue` per row, in column order. `hasMoreRows` is `true` when the statement had more rows than
-the result carries (`maxRows`, or about 8 MiB of values). `duration` is in seconds.
+the result carries (`maxRows`, or about 4 MiB of encoded values). `duration` is in seconds.
 
 ## Values (`SQLValue`)
 
@@ -70,16 +77,22 @@ storage class:
 | `text` | string |
 | `blob` | base64 string |
 
-Text over 64 KiB (in UTF-8) is cut at a character boundary, and a blob over 64 KiB is cut; the
-value then carries `totalSize`, the full size in bytes: `{"type":"blob","value":"…","totalSize":5000000}`.
+Text over 64 KiB (in UTF-8) is cut at a character boundary, and a blob over 64 KiB is cut; in a
+result with many columns the cut comes sooner (4 MiB ÷ columns ÷ 8, at least 1 KiB), so one row
+stays a small part of a result. The value then carries `totalSize`, the full size in bytes: `{"type":"blob","value":"…","totalSize":5000000}`.
 
 ## How the app reads
 
 So that reading never gets in the app's way, every request opens its own connection and closes
 it before answering:
 
-- read-only (`SQLITE_OPEN_READONLY`, then `PRAGMA query_only = 1`);
-- it waits at most 250 ms for the app's lock, and a statement is interrupted after **5 s**;
-- a database in WAL mode with no `-wal` file (no one has it open) is read as immutable, since
-  every committed change is then in the main file;
+- read-only (`SQLITE_OPEN_READONLY`, then `PRAGMA query_only = 1`), with no statement allowed to
+  read or build a value over 128 MiB (`SQLITE_LIMIT_LENGTH`);
+- it waits at most 250 ms for the app's lock (opening included), and a statement is interrupted
+  after **5 s**, or **1 s** for a database without WAL: there a reader holds a lock the app's
+  next commit must wait for (or fails on, without a busy timeout);
+- a database in WAL mode that SQLite can't open read-only because it has no `-wal` file and no
+  `-journal` (no one has it open) is read as immutable, since every committed change is then in
+  the main file. A lock the app holds is never a reason to read around it;
 - an encrypted file (SQLCipher) fails to open and is answered with `failure`.
+- Hosts SHOULD NOT repeat reads by themselves on a database whose `isWAL` is `false`.

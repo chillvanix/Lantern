@@ -65,10 +65,14 @@ public struct DatabaseSchema: Codable, Sendable, Hashable {
     public var path: String
     /// Tables and views, by name.
     public var tables: [DatabaseTable]
+    /// Whether the database is in WAL mode. Without it, reading holds the app's writes back,
+    /// so reads are kept short and a host shouldn't repeat them by itself.
+    public var isWAL: Bool?
 
-    public init(path: String, tables: [DatabaseTable]) {
+    public init(path: String, tables: [DatabaseTable], isWAL: Bool? = nil) {
         self.path = path
         self.tables = tables
+        self.isWAL = isWAL
     }
 }
 
@@ -147,9 +151,13 @@ public struct DatabaseQuery: Codable, Sendable, Hashable {
     public static let maximumRows = 1_000
     /// Longest a statement runs before it is interrupted.
     public static let timeout: Duration = .seconds(5)
-    /// A result stops taking rows once its values add up to about this much.
-    public static let maximumResultSize = 8 * 1024 * 1024
-    /// Text and blobs longer than this are cut; ``SQLValue`` keeps the full size.
+    /// The same for a database without a write-ahead log, where a reader holds the app's
+    /// commits back for as long as it reads.
+    public static let timeoutWithoutWAL: Duration = .seconds(1)
+    /// A result stops taking rows once its values add up to about this much encoded.
+    public static let maximumResultSize = 4 * 1024 * 1024
+    /// Text and blobs longer than this are cut (shorter in a result with many columns);
+    /// ``SQLValue`` keeps the full size.
     public static let maximumValueSize = 64 * 1024
 
     /// Matches the result (or failure) to this request.

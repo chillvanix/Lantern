@@ -107,11 +107,14 @@ extension SandboxRoots {
                 examined += 1
                 if examined > Self.databaseSearchFileLimit { return found.sorted { $0.path < $1.path } }
                 let name = url.lastPathComponent
-                guard !["-wal", "-shm", "-journal"].contains(where: name.hasSuffix),
-                      (values.fileSize ?? 0) >= SQLiteReader.headerSize, SQLiteReader.hasHeader(url) else { continue }
+                // A database is whole pages of at least 512 bytes, a power of two, so the size
+                // rules out most files before one is opened.
+                let size = values.fileSize ?? 0
+                guard size >= 512, size.isMultiple(of: 512), !["-wal", "-shm", "-journal"].contains(where: name.hasSuffix),
+                      SQLiteReader.hasHeader(url) else { continue }
                 let wal = try? URL(filePath: url.path + "-wal").resourceValues(forKeys: [.fileSizeKey]).fileSize
                 found.append(DatabaseFile(
-                    path: relativePath(of: url, in: root), size: Int64(values.fileSize ?? 0),
+                    path: relativePath(of: url, in: root), size: Int64(size),
                     modified: values.contentModificationDate, walSize: wal.map(Int64.init)
                 ))
             }

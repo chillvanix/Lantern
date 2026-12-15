@@ -42,7 +42,7 @@ extension ProtocolSamples {
                 columns: [DatabaseColumn(name: "name", type: "TEXT", isPrimaryKey: false, isNullable: true)],
                 rowCount: nil, sql: "CREATE VIEW cheap AS SELECT name FROM drink WHERE price < 4.7"
             ),
-        ]))),
+        ], isWAL: true))),
         .device(DatabaseChannel.self, .result(QueryResult(
             id: queryID, path: "@group.coffee.brew/Orders.sqlite", columns: ["id", "name", "price", "photo", "note", "Name"],
             rows: [

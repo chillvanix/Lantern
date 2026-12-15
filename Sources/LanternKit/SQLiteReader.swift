@@ -14,12 +14,46 @@ import SQLite3
 ///   refuses any statement that could write (`sqlite3_stmt_readonly`), and closes the
 ///   connection when it returns. A connection held open would keep the app's write-ahead log
 ///   from being checkpointed, and it would keep growing;
-/// - waits at most a quarter of a second for the app's lock, so a write in progress costs the
-///   reader the wait, never the app;
-/// - stops a statement after ``DatabaseQuery/timeout`` and a result at its row and size limits.
+/// - waits at most a quarter of a second for the app's lock, and stops a statement after
+///   ``DatabaseQuery/timeout``, a result at its row and size limits;
+/// - keeps reads short on a database without a write-ahead log (``DatabaseQuery/timeoutWithoutWAL``):
+///   there a reader holds a lock the app's next commit has to wait for, or fails on;
+/// - refuses `ATTACH` (it would reach a file outside the app's containers), pragmas that change a
+///   setting (some are process-wide: `soft_heap_limit` would shrink the app's own SQLite caches),
+///   and values over ``maximumValueLength``, so a statement like `printf('%.*c', 300000000, 'x')`
+///   can't make the app allocate that much.
 ///
-/// Blocking: call it off the main thread.
+/// The functions block; ``perform(_:)`` runs one on the reader's own queue.
 public enum SQLiteReader {
+    /// The longest string or blob a statement may read or build (`SQLITE_LIMIT_LENGTH`). High
+    /// enough for the blobs apps store (SQLite keeps it to 1 GB by default), low enough that a
+    /// statement can't make the app allocate gigabytes.
+    public static let maximumValueLength = 128 * 1024 * 1024
+    /// The time all row counts of one schema share; a table not counted by then has no count.
+    public static let countingBudget: Duration = .seconds(1)
+    /// The same without a write-ahead log, where counting holds the app's writes back.
+    public static let countingBudgetWithoutWAL: Duration = .milliseconds(100)
+
+    /// Pragmas that may be given an argument: they only read (`table_info(name)`, …). Any other
+    /// pragma with a value sets something, and is refused.
+    static let pragmasTakingArguments: Set<String> = [
+        "table_info", "table_xinfo", "table_list", "index_info", "index_xinfo", "index_list",
+        "foreign_key_list", "foreign_key_check", "integrity_check", "quick_check",
+    ]
+
+    /// Where reads run. Reads block for up to ``DatabaseQuery/timeout``; here they hold threads of
+    /// Lantern's own instead of threads from Swift's shared pool, which in the inspected app is
+    /// the app's too. Concurrent, so a long statement doesn't hold up others (another session's,
+    /// an agent's).
+    private static let queue = DispatchQueue(label: "dev.lantern.sqlite-reader", qos: .utility, attributes: .concurrent)
+
+    /// Runs a blocking read on the reader's queue.
+    public static func perform<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async { continuation.resume(with: Result { try work() }) }
+        }
+    }
+
     /// SQLite's files begin with these 16 bytes.
     static let header = Data("SQLite format 3\0".utf8)
     static let headerSize = header.count
@@ -31,6 +65,14 @@ public enum SQLiteReader {
         return (try? handle.read(upToCount: headerSize)) == header
     }
 
+    /// Whether the database is in WAL mode, which its header records (bytes 18 and 19 are 2).
+    static func isWAL(_ url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        guard let header = try? handle.read(upToCount: 20), header.count == 20 else { return false }
+        return header[header.startIndex + 18] == 2 && header[header.startIndex + 19] == 2
+    }
+
     // MARK: Schema
 
     /// The tables and views, with their columns and (for tables) row counts. `path` is what
@@ -40,9 +82,12 @@ public enum SQLiteReader {
         let objects = try connection.rows(
             "SELECT name, type, sql FROM sqlite_schema WHERE type IN ('table', 'view') ORDER BY name COLLATE NOCASE"
         )
-        var tables = try objects.compactMap { row -> DatabaseTable? in
+        var tables = objects.compactMap { row -> DatabaseTable? in
             guard case .text(let name, _) = row[0], case .text(let type, _) = row[1] else { return nil }
-            let columns = try connection.rows("PRAGMA table_info(\(quoteIdentifier(name)))").map { column in
+            // A view over a dropped table, or a virtual table whose module isn't here, can't be
+            // described; it's listed without columns rather than failing the whole schema.
+            let info = (try? connection.rows("PRAGMA table_info(\(quoteIdentifier(name)))")) ?? []
+            let columns = info.map { column in
                 DatabaseColumn(
                     name: column[1].textValue ?? "",
                     type: column[2].textValue ?? "",
@@ -52,14 +97,14 @@ public enum SQLiteReader {
             }
             return DatabaseTable(name: name, kind: type == "view" ? .view : .table, columns: columns, rowCount: nil, sql: row[2].textValue)
         }
-        // Counting reads a whole table, which takes a while on a large one. The counts share
-        // one time limit; tables it doesn't reach are left without one.
-        connection.startTimer()
+        // Counting reads a whole table, which takes a while on a large one (a million rows: about
+        // 40 ms on a Mac). The counts share one time limit; tables it doesn't reach have none.
+        connection.startTimer(connection.isWAL ? countingBudget : countingBudgetWithoutWAL)
         for index in tables.indices where tables[index].kind == .table {
             let count = try? connection.rows("SELECT count(*) FROM \(quoteIdentifier(tables[index].name))").first?.first?.integerValue
             tables[index].rowCount = count ?? nil
         }
-        return DatabaseSchema(path: path, tables: tables)
+        return DatabaseSchema(path: path, tables: tables, isWAL: connection.isWAL)
     }
 
     // MARK: Queries
@@ -70,9 +115,12 @@ public enum SQLiteReader {
         let connection = try Connection(url: url)
         let statement = try connection.prepareSingle(query.sql)
         defer { sqlite3_finalize(statement) }
-        connection.startTimer()
+        connection.startTimer(connection.isWAL ? DatabaseQuery.timeout : DatabaseQuery.timeoutWithoutWAL)
         let columns = (0..<sqlite3_column_count(statement)).map { String(cString: sqlite3_column_name(statement, $0)) }
         let limit = min(max(query.maxRows, 1), DatabaseQuery.maximumRows)
+        // Wide results get shorter values, so that one row (up to 2,000 columns) stays a small
+        // part of the result, whatever its values hold.
+        let valueLimit = min(DatabaseQuery.maximumValueSize, max(1_024, DatabaseQuery.maximumResultSize / max(columns.count, 1) / 8))
         var rows: [[SQLValue]] = []
         var size = 0
         var hasMoreRows = false
@@ -81,7 +129,7 @@ public enum SQLiteReader {
                 hasMoreRows = true
                 break
             }
-            let row = Connection.values(of: statement)
+            let row = Connection.values(of: statement, valueLimit: valueLimit)
             size += row.reduce(16) { $0 + $1.estimatedSize }
             rows.append(row)
         }
@@ -102,7 +150,10 @@ public enum SQLiteReaderError: LocalizedError, Equatable {
     case notReadOnly
     case multipleStatements
     case empty
-    case timedOut
+    /// `isWAL: false`: the shorter limit for a database without a write-ahead log.
+    case timedOut(isWAL: Bool)
+    case notAllowed
+    case tooBig
     case sqlite(String)
 
     public var errorDescription: String? {
@@ -115,8 +166,15 @@ public enum SQLiteReaderError: LocalizedError, Equatable {
             "Run one statement at a time."
         case .empty:
             "There is no statement to run."
-        case .timedOut:
+        case .timedOut(isWAL: true):
             "The statement ran longer than \(DatabaseQuery.timeout.components.seconds) seconds and was stopped. Add a LIMIT or a WHERE clause."
+        case .timedOut(isWAL: false):
+            "The statement ran longer than \(DatabaseQuery.timeoutWithoutWAL.components.seconds) second and was stopped. This database has "
+                + "no write-ahead log, so while Lantern reads it the app can't save; reads are kept short. Add a LIMIT or a WHERE clause."
+        case .notAllowed:
+            "That isn't allowed: Lantern reads only the database you picked (no ATTACH) and changes no settings (no pragma with a value)."
+        case .tooBig:
+            "The statement reads or builds a value over \(SQLiteReader.maximumValueLength / 1_048_576) MB, which Lantern doesn't allow."
         case .sqlite(let message):
             message
         }
@@ -137,39 +195,81 @@ private final class Connection {
         var hasPassed: Bool { instant.map { ContinuousClock.now >= $0 } ?? false }
     }
 
+    /// The database records it is in WAL mode; reads are then kept apart from the app's writes.
+    let isWAL: Bool
+
     init(url: URL) throws {
+        deadline = Deadline()
+        isWAL = SQLiteReader.isWAL(url)
         do {
             handle = try Self.open(url.path, flags: SQLITE_OPEN_READONLY)
-        } catch let error where !FileManager.default.fileExists(atPath: url.path + "-wal") {
-            // A database in WAL mode that no one has open has no `-wal` and `-shm` files, and
-            // a read-only connection can't create them: the app has quit or crashed, say.
-            // With no `-wal`, every committed change is in the main file, so it is read as
-            // an immutable file instead. Should the app open it meanwhile, a read can fail
-            // or see an older state, never change it.
-            guard let uri = Self.immutableURI(url) else { throw error }
-            handle = try Self.open(uri, flags: SQLITE_OPEN_READONLY | SQLITE_OPEN_URI)
+        } catch let failure as OpenFailure where failure.status == SQLITE_CANTOPEN && isWAL && Self.isClosed(url) {
+            // A WAL database that no one has open has no `-wal` and `-shm` files, and a
+            // read-only connection can't create them: the app has quit or crashed, say. With no
+            // `-wal` every committed change is in the main file, so it is read as an immutable
+            // file. Only then: a lock the app holds is waited for above, never read through.
+            guard let uri = Self.immutableURI(url) else { throw failure.error }
+            do {
+                handle = try Self.open(uri, flags: SQLITE_OPEN_READONLY | SQLITE_OPEN_URI)
+            } catch let failure as OpenFailure {
+                throw failure.error
+            }
+        } catch let failure as OpenFailure {
+            throw failure.error
         }
-        deadline = Deadline()
-        sqlite3_busy_timeout(handle, 250)
         sqlite3_exec(handle, "PRAGMA query_only = 1", nil, nil, nil)
+        sqlite3_limit(handle, SQLITE_LIMIT_LENGTH, Int32(SQLiteReader.maximumValueLength))
+        sqlite3_set_authorizer(handle, { _, action, name, value, _, _ in
+            switch action {
+            case SQLITE_ATTACH, SQLITE_DETACH:
+                return SQLITE_DENY
+            case SQLITE_PRAGMA:
+                // Reading a pragma is fine; setting one isn't, except the few that take a table
+                // or index name to describe.
+                guard value != nil else { return SQLITE_OK }
+                let pragma = name.map { String(cString: $0).lowercased() } ?? ""
+                return SQLiteReader.pragmasTakingArguments.contains(pragma) ? SQLITE_OK : SQLITE_DENY
+            default:
+                return SQLITE_OK
+            }
+        }, nil)
         sqlite3_progress_handler(handle, 1_000, { context in
             guard let context else { return 0 }
             return Unmanaged<Deadline>.fromOpaque(context).takeUnretainedValue().hasPassed ? 1 : 0
         }, Unmanaged.passUnretained(deadline).toOpaque())
     }
 
-    /// Opens a connection and reads the schema, which tells an encrypted or damaged file
-    /// (or one SQLite can't open read-only) from a database.
+    private struct OpenFailure: Error {
+        let status: Int32
+        let error: SQLiteReaderError
+    }
+
+    /// Opens a connection and reads the schema, which tells an encrypted or damaged file (or one
+    /// SQLite can't open read-only) from a database. The lock wait is set first, so a lock the
+    /// app holds right now is waited for, not mistaken for a file that can't be opened.
     private static func open(_ filename: String, flags: Int32) throws -> OpaquePointer {
         var handle: OpaquePointer?
         let status = sqlite3_open_v2(filename, &handle, flags | SQLITE_OPEN_NOMUTEX, nil)
-        guard status == SQLITE_OK, let handle,
-              sqlite3_exec(handle, "SELECT count(*) FROM sqlite_schema", nil, nil, nil) == SQLITE_OK else {
+        if let handle { sqlite3_busy_timeout(handle, 250) }
+        guard status == SQLITE_OK, let handle else {
             let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? String(cString: sqlite3_errstr(status))
             sqlite3_close_v2(handle)
-            throw SQLiteReaderError.cannotOpen(message)
+            throw OpenFailure(status: status & 0xFF, error: .cannotOpen(message))
+        }
+        let probe = sqlite3_exec(handle, "SELECT count(*) FROM sqlite_schema", nil, nil, nil)
+        guard probe == SQLITE_OK else {
+            let message = String(cString: sqlite3_errmsg(handle))
+            sqlite3_close_v2(handle)
+            let error: SQLiteReaderError = probe & 0xFF == SQLITE_BUSY ? .sqlite(message) : .cannotOpen(message)
+            throw OpenFailure(status: probe & 0xFF, error: error)
         }
         return handle
+    }
+
+    /// Whether no connection can have the database open: no `-wal` (WAL connections keep it)
+    /// and no `-journal` (a hot one holds changes a crash left half-written).
+    private static func isClosed(_ url: URL) -> Bool {
+        !FileManager.default.fileExists(atPath: url.path + "-wal") && !FileManager.default.fileExists(atPath: url.path + "-journal")
     }
 
     /// `file:///…?immutable=1`, with the path percent-encoded as SQLite's URIs expect.
@@ -185,9 +285,9 @@ private final class Connection {
         sqlite3_close_v2(handle)
     }
 
-    /// Statements stepped from now on are interrupted after ``DatabaseQuery/timeout``.
-    func startTimer() {
-        deadline.instant = .now + DatabaseQuery.timeout
+    /// Statements stepped from now on are interrupted after `limit`.
+    func startTimer(_ limit: Duration = DatabaseQuery.timeout) {
+        deadline.instant = .now + limit
     }
 
     /// Prepares `sql`, which must hold exactly one statement, and only one that reads.
@@ -236,13 +336,11 @@ private final class Connection {
         return rows
     }
 
-    static func values(of statement: OpaquePointer) -> [SQLValue] {
-        (0..<sqlite3_column_count(statement)).map { value(of: statement, column: $0) }
+    static func values(of statement: OpaquePointer, valueLimit: Int = DatabaseQuery.maximumValueSize) -> [SQLValue] {
+        (0..<sqlite3_column_count(statement)).map { value(of: statement, column: $0, limit: valueLimit) }
     }
 
-    private static func value(of statement: OpaquePointer, column: Int32) -> SQLValue {
-        let limit = DatabaseQuery.maximumValueSize
-        switch sqlite3_column_type(statement, column) {
+    private static func value(of statement: OpaquePointer, column: Int32, limit: Int) -> SQLValue {        switch sqlite3_column_type(statement, column) {
         case SQLITE_INTEGER:
             return .integer(sqlite3_column_int64(statement, column))
         case SQLITE_FLOAT:
@@ -267,8 +365,10 @@ private final class Connection {
     }
 
     private func error(_ status: Int32) -> SQLiteReaderError {
-        if status == SQLITE_INTERRUPT, deadline.hasPassed { return .timedOut }
+        if status == SQLITE_INTERRUPT, deadline.hasPassed { return .timedOut(isWAL: isWAL) }
         if status == SQLITE_READONLY { return .notReadOnly }
+        if status == SQLITE_AUTH { return .notAllowed }
+        if status == SQLITE_TOOBIG { return .tooBig }
         return .sqlite(String(cString: sqlite3_errmsg(handle)))
     }
 }
@@ -282,12 +382,18 @@ extension SQLValue {
         if case .integer(let value) = self { value } else { nil }
     }
 
-    /// Roughly what the value adds to an encoded result.
+    /// About what the value adds to an encoded result. Text counts what JSON escaping makes of
+    /// it: a control character takes six bytes (`\u0001`), a quote or backslash two.
     var estimatedSize: Int {
         switch self {
-        case .null, .integer, .real: 32
-        case .text(let value, _): 32 + value.utf8.count
-        case .blob(let data, _): 32 + data.count * 4 / 3
+        case .null, .integer, .real:
+            return 40
+        case .text(let value, _):
+            return value.utf8.reduce(40) { size, byte in
+                size + (byte < 0x20 ? 6 : byte == UInt8(ascii: "\"") || byte == UInt8(ascii: "\\") ? 2 : 1)
+            }
+        case .blob(let data, _):
+            return 40 + (data.count + 2) / 3 * 4
         }
     }
 }
