@@ -406,6 +406,19 @@ struct ToolTests {
         let long = await harness.call("database_query", ["path": "Library/default.store", "sql": "SELECT ZNAME FROM ZORDER WHERE ZPRICE IS NULL"])
         #expect(long["rows"]?.array.first?.array.first?.string?.hasSuffix("[truncated: 500 more characters]") == true)
 
+        // 1000 rows of 1000 characters would be over the 1 MB a result may take: fewer rows come back.
+        let wide = await harness.call("database_query", [
+            "path": "Library/default.store", "max_rows": 1_000,
+            "sql": "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n LIMIT 1000) SELECT printf('%.1000c', 'x') FROM n",
+        ])
+        #expect(!wide.isError)
+        guard case .integer(let returned)? = wide["returned"] else {
+            Issue.record("Expected a row count")
+            return
+        }
+        #expect(returned > 100 && returned < 1_000)
+        #expect(wide["has_more_rows"] == true)
+
         let write = await harness.call("database_query", ["path": "Library/default.store", "sql": "DELETE FROM ZORDER"])
         #expect(write.isError && write.text.contains("only reads"))
     }

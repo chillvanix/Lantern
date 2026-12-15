@@ -16,6 +16,9 @@ enum DatabaseTools {
     static let textLimit = 1_000
     /// Most bytes of one blob in a result.
     static let blobLimit = 256
+    /// Rows stop being added once they take this much JSON, so a result stays under the 1 MB
+    /// every result must fit (wide rows of long text would pass it well before `max_rows`).
+    static let rowsBudget = 800_000
 
     static let list = Tool(
         name: "database_list",
@@ -69,14 +72,28 @@ enum DatabaseTools {
         let sql = try call.arguments.requiredString("sql")
         let maxRows = try call.arguments.integer("max_rows", in: 1...DatabaseQuery.maximumRows) ?? 100
         let result = try await call.session().runDatabaseQuery(DatabaseQuery(path: path, sql: sql, maxRows: maxRows))
+        let rows = fitting(result.rows)
         return [
             "path": .string(result.path),
             "columns": .init(result.columns),
-            "rows": .array(result.rows.map { .array($0.map(value)) }),
-            "returned": .integer(result.rows.count),
-            "has_more_rows": .bool(result.hasMoreRows),
+            "rows": .array(rows),
+            "returned": .integer(rows.count),
+            "has_more_rows": .bool(result.hasMoreRows || rows.count < result.rows.count),
             "duration_ms": .double((result.duration * 1_000).rounded()),
         ]
+    }
+
+    /// The rows as JSON, as many as fit in ``rowsBudget``.
+    static func fitting(_ rows: [[SQLValue]]) -> [JSONValue] {
+        var fitted: [JSONValue] = []
+        var size = 0
+        for row in rows {
+            let json = JSONValue.array(row.map(value))
+            size += json.jsonString().utf8.count + 1
+            guard size <= rowsBudget else { break }
+            fitted.append(json)
+        }
+        return fitted
     }
 
     static func file(_ file: DatabaseFile) -> JSONValue {

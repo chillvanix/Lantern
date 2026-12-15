@@ -517,7 +517,10 @@ refused with an error; a statement is stopped after 5 seconds.
 Values are JSON where JSON has the type: `null`, integers, numbers, strings. NaN and infinities are
 the strings `"NaN"`, `"+Infinity"`, `"-Infinity"`. Text over 1000 characters ends in
 `… [truncated: N more characters]`; a blob is a bytes object (base64, at most 256 bytes).
-`has_more_rows` is `true` when the statement had more rows than `max_rows` (or than about 8 MB).
+`has_more_rows` is `true` when the statement had more rows than `returned`: past `max_rows`, or
+past what fits in a result (rows stop at about 800 KB of JSON). `ATTACH` and pragmas given a value
+(other than `table_info(name)` and similar) are refused too. A database without a write-ahead log
+gets 1 second per statement, since the app can't save while it is read.
 
 ### Push
 
