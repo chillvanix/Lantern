@@ -16,14 +16,9 @@ actor FilesPlugin: DevicePlugin {
     nonisolated let id = PluginID.files
     static let maximumReadSize: Int64 = 8 * 1024 * 1024
 
-    struct Root {
-        /// `""` for the sandbox, `"@<group id>"` for an App Group container.
-        let prefix: String
-        let url: URL
-    }
+    typealias Root = SandboxRoots.Root
 
-    private let sandbox: Root
-    private let groups: [Root]
+    private let roots: SandboxRoots
     private var hub: Hub?
 
     /// What "the sandbox" means for this process. For a sandboxed app that's its container;
@@ -40,10 +35,7 @@ actor FilesPlugin: DevicePlugin {
     }
 
     init(root: URL = FilesPlugin.defaultRoot, groupContainers: [String: URL] = [:]) {
-        sandbox = Root(prefix: "", url: root.standardizedFileURL.resolvingSymlinksInPath())
-        groups = groupContainers
-            .map { Root(prefix: "@" + $0.key, url: $0.value.standardizedFileURL.resolvingSymlinksInPath()) }
-            .sorted { $0.prefix < $1.prefix }
+        roots = SandboxRoots(sandbox: root, groupContainers: groupContainers)
     }
 
     func activate(_ hub: Hub) { self.hub = hub }
@@ -96,7 +88,7 @@ actor FilesPlugin: DevicePlugin {
         var items = urls.map { item(at: $0, in: root) }
         if path.isEmpty {
             // App Group containers show up as folders at the top of the sandbox.
-            items += groups.map { group in
+            items += roots.groups.map { group in
                 FileItem(
                     name: group.prefix, path: group.prefix, isDirectory: true, size: 0,
                     modified: try? group.url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
@@ -146,41 +138,13 @@ actor FilesPlugin: DevicePlugin {
         return FileChunk(path: path, offset: offset, data: data, totalSize: max(size, offset + Int64(data.count)))
     }
 
-    /// Maps a wire path to a URL inside its root, rejecting `..` escapes and symlinks out.
-    /// - Parameter followingFinalLink: `false` resolves only the parent folders, so a
-    ///   symlink is addressed as itself (for delete).
+    /// Maps a wire path to a URL inside its root (see ``SandboxRoots/resolve(_:followingFinalLink:)``).
     func resolve(_ path: String, followingFinalLink: Bool = true) throws -> (url: URL, root: Root) {
-        var root = sandbox
-        var rest = path
-        if path.hasPrefix("@") {
-            let prefix = String(path.split(separator: "/", maxSplits: 1).first ?? "")
-            guard let group = groups.first(where: { $0.prefix == prefix }) else { throw FilesError.outsideSandbox }
-            root = group
-            rest = String(path.dropFirst(prefix.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        }
-        let joined = root.url.appending(path: rest).standardizedFileURL
-        let url: URL
-        if followingFinalLink || joined.path == root.url.path {
-            url = joined.resolvingSymlinksInPath()
-        } else {
-            url = joined.deletingLastPathComponent().resolvingSymlinksInPath().appending(path: joined.lastPathComponent)
-        }
-        // Compare paths, not URLs: URL equality is sensitive to a trailing slash, which a
-        // link pointing at an ancestor produces.
-        let rootPath = root.url.path
-        guard url.path == rootPath || url.path.hasPrefix(rootPath + "/") else {
-            throw FilesError.outsideSandbox
-        }
-        return (url, root)
+        try roots.resolve(path, followingFinalLink: followingFinalLink)
     }
 
-    /// The wire path of a URL inside `root`. Doesn't resolve the final component, so a
-    /// symlink keeps its own path instead of its target's.
     private func relativePath(of url: URL, in root: Root) -> String {
-        let path = url.standardizedFileURL.path
-        let relative = path.count > root.url.path.count ? String(path.dropFirst(root.url.path.count + 1)) : ""
-        guard !root.prefix.isEmpty else { return relative }
-        return relative.isEmpty ? root.prefix : root.prefix + "/" + relative
+        roots.relativePath(of: url, in: root)
     }
 
     private func parent(of path: String) -> String {
@@ -188,10 +152,5 @@ actor FilesPlugin: DevicePlugin {
     }
 }
 
-enum FilesError: LocalizedError {
-    case outsideSandbox
-
-    var errorDescription: String? {
-        "That path is outside the app's sandbox."
-    }
-}
+/// Shared with the database plugin, which resolves paths the same way.
+typealias FilesError = SandboxPathError
