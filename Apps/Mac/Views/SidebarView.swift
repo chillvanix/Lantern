@@ -264,13 +264,6 @@ private struct DiscoveryFooter: View {
                 Text(sourcesText)
                     .lineLimit(1)
                 Spacer()
-                Button {
-                    workspace.isShowingSimulatorApps = true
-                } label: {
-                    Image(systemName: "iphone.badge.play")
-                }
-                .buttonStyle(.borderless)
-                .help("Inspect a Simulator app without the SDK (⇧⌘L)")
             }
         }
         .font(.caption)

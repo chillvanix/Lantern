@@ -19,12 +19,19 @@ struct SimulatorAppsView: View {
     @State private var launching: SimulatorApp.ID?
     @State private var error: String?
     @State private var isShowingXcodeSetup = false
+    @State private var query = ""
     @AppStorage(SimulatorLauncher.interceptsAllSessionsKey) private var interceptsAllSessions = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
                 .padding(20)
+            if apps.count > 6 {
+                TextField("Filter apps", text: $query, prompt: Text("Filter by name or bundle ID"))
+                    .textFieldStyle(.roundedBorder)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 12)
+            }
             Divider()
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -33,7 +40,7 @@ struct SimulatorAppsView: View {
                 .padding(.horizontal, 20)
                 .padding(.vertical, 14)
         }
-        .frame(width: 600, height: 540)
+        .frame(width: 560, height: 520)
         .task { await reload() }
         .task(id: deviceID) { await loadApps() }
     }
@@ -87,10 +94,13 @@ struct SimulatorAppsView: View {
                 description: Text("Run an app on this Simulator from Xcode once, then come back.")
             )
         } else {
-            List(apps) { app in
+            List(shownApps) { app in
                 row(app)
             }
             .listStyle(.inset)
+            .overlay {
+                if shownApps.isEmpty { ContentUnavailableView.search(text: query) }
+            }
         }
     }
 
@@ -137,8 +147,10 @@ struct SimulatorAppsView: View {
         .overlay(shape.strokeBorder(.black.opacity(0.08), lineWidth: 0.5))
     }
 
+    /// The note on its own line, the controls under it: side by side in the popover's width,
+    /// the note wrapped to five lines.
     private var footer: some View {
-        HStack(alignment: .center, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.red)
@@ -151,28 +163,36 @@ struct SimulatorAppsView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
-            Toggle("All sessions", isOn: $interceptsAllSessions)
-                .toggleStyle(.checkbox)
-                .fixedSize()
-                .help("""
-                    Record and mock every URLSession the app creates (its own, Alamofire, Moya), not only \
-                    URLSession.shared. Certificate pinning done in a session delegate is bypassed while on.
-                    """)
-            Button("Use from Xcode…") { isShowingXcodeSetup = true }
-                .disabled(SimulatorLauncher.libraryURL == nil)
-                .popover(isPresented: $isShowingXcodeSetup, arrowEdge: .top) {
-                    XcodeSchemeSetup(libraryPath: SimulatorLauncher.installedLibraryURL.path)
+            HStack(spacing: 10) {
+                Toggle("All sessions", isOn: $interceptsAllSessions)
+                    .toggleStyle(.checkbox)
+                    .fixedSize()
+                    .help("""
+                        Record and mock every URLSession the app creates (its own, Alamofire, Moya), not only \
+                        URLSession.shared. Certificate pinning done in a session delegate is bypassed while on.
+                        """)
+                Spacer()
+                Button("Use from Xcode…") { isShowingXcodeSetup = true }
+                    .disabled(SimulatorLauncher.libraryURL == nil)
+                    .popover(isPresented: $isShowingXcodeSetup, arrowEdge: .top) {
+                        XcodeSchemeSetup(libraryPath: SimulatorLauncher.installedLibraryURL.path)
+                    }
+                Button {
+                    Task { await reload() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
                 }
-            Button {
-                Task { await reload() }
-            } label: {
-                Image(systemName: "arrow.clockwise")
+                .help("Refresh")
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
             }
-            .help("Refresh")
-            Button("Done") { dismiss() }
-                .keyboardShortcut(.cancelAction)
         }
+    }
+
+    private var shownApps: [SimulatorApp] {
+        let query = query.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return apps }
+        return apps.filter { $0.name.localizedStandardContains(query) || $0.bundleID.localizedStandardContains(query) }
     }
 
     // MARK: - Actions

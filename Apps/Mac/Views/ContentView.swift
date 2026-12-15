@@ -21,8 +21,21 @@ struct ContentView: View {
                 WelcomeView()
             }
         }
-        .sheet(isPresented: $workspace.isShowingSimulatorApps) {
-            SimulatorAppsView()
+        .toolbar {
+            // In the window's toolbar, not the sidebar's: there on every tool, the welcome
+            // screen and a hidden sidebar alike, so ⇧⌘L always has somewhere to open from.
+            ToolbarItem(placement: .navigation) {
+                Button {
+                    workspace.isShowingSimulatorApps.toggle()
+                } label: {
+                    Label("Inspect Simulator App", systemImage: "iphone.badge.play")
+                }
+                .help("Inspect an app in a Simulator, without the SDK (⇧⌘L)")
+                .accessibilityIdentifier("toolbar.simulatorApps")
+                .popover(isPresented: $workspace.isShowingSimulatorApps, arrowEdge: .bottom) {
+                    SimulatorAppsView()
+                }
+            }
         }
     }
 }

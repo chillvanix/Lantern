@@ -61,6 +61,24 @@ final class SidebarUITests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testSimulatorAppsOpenFromTheToolbarAndTheMenu() {
+        let app = launchIsolated()
+        let button = app.descendants(matching: .any)["toolbar.simulatorApps"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 10), "The toolbar has the Simulator apps button")
+        button.click()
+        let title = app.staticTexts["Inspect a Simulator App"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5), "The button opens the Simulator apps")
+        let shot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        shot.name = "simulator-apps"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+        app.menuBars.menuItems["Inspect Simulator App…"].firstMatch.click()
+        XCTAssertTrue(title.waitForExistence(timeout: 5), "The menu item opens them too")
+    }
+
     // MARK: - Helpers
 
     @MainActor

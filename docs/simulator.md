@@ -2,7 +2,7 @@
 
 [← Lantern](../README.md)
 
-In the Mac app, click **Inspect a Simulator App…** (⇧⌘L), pick the app and **Relaunch with Lantern**. That's all: no package, no `start()`, nothing in your project changes. Any app you can run in an iOS Simulator works, debug or release build.
+In the Mac app, click the Simulator button at the top left of the toolbar (or press ⇧⌘L), pick the app and **Relaunch with Lantern**. That's all: no package, no `start()`, nothing in your project changes. Any app you can run in an iOS Simulator works, debug or release build.
 
 ## How it works
 
