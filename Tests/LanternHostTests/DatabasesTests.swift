@@ -143,10 +143,17 @@ struct DatabasesTests {
         defer { sqlite3_close(handle) }
         sqlite3_exec(handle, "PRAGMA journal_mode = WAL; CREATE TABLE drink (name TEXT)", nil, nil, nil)
 
-        var changes = ContainerDatabases(roots: SandboxRoots(sandbox: container)).changes(of: "brew.sqlite").makeAsyncIterator()
-        try await Task.sleep(for: .milliseconds(100)) // let the watcher take its first look
-        sqlite3_exec(handle, "INSERT INTO drink VALUES ('Mocha')", nil, nil, nil)
-        #expect(await changes.next() != nil)
+        let changes = ContainerDatabases(roots: SandboxRoots(sandbox: container)).changes(of: "brew.sqlite")
+        // The watcher takes its first look at some point after this; writing until it reports a
+        // change, rather than once after a guessed pause, can't miss that moment or hang.
+        let writer = Task {
+            while !Task.isCancelled {
+                sqlite3_exec(handle, "INSERT INTO drink VALUES ('Mocha')", nil, nil, nil)
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+        defer { writer.cancel() }
+        #expect(await firstElement(of: changes, within: .seconds(5)))
     }
 
     @Test func theAppIsAskedToWatchAndToldToStop() async throws {
@@ -161,13 +168,12 @@ struct DatabasesTests {
             }
             return count
         }
-        try await Task.sleep(for: .milliseconds(20))
+        await eventually { watches(in: app) == ["a.sqlite"] }
         try app.send(DatabaseChannel.self, .changed(path: "other.sqlite")) // not the watched one
         try app.send(DatabaseChannel.self, .changed(path: "a.sqlite"))
-        try await Task.sleep(for: .milliseconds(20))
         try app.send(DatabaseChannel.self, .changed(path: "a.sqlite"))
         #expect(await watcher.value == 2)
-        try await Task.sleep(for: .milliseconds(50))
+        await eventually { watches(in: app).count == 2 }
         #expect(watches(in: app) == ["a.sqlite", nil], "one watch, then told to stop")
         #expect(app.windowMessages.count == 1, "the other database's change isn't taken")
     }
@@ -182,7 +188,8 @@ struct DatabasesTests {
                 for await _ in source.changes(of: "a.sqlite") { return true }
                 return false
             }
-            try await Task.sleep(for: .milliseconds(20))
+            let sent = watches(in: app).count
+            await eventually { watches(in: app).count > sent }
             try app.send(DatabaseChannel.self, .changed(path: "a.sqlite"))
             #expect(await watcher.value)
         }
@@ -194,9 +201,35 @@ struct DatabasesTests {
             for await _ in AppDatabases(connection: app).changes(of: "a.sqlite") {}
             return true
         }
-        try await Task.sleep(for: .milliseconds(20))
+        await eventually { !watches(in: app).isEmpty }
         app.disconnect()
         #expect(await watcher.value)
+    }
+
+    /// Waits until `condition` holds, checking every few milliseconds; records an issue after `timeout`.
+    private func eventually(within timeout: Duration = .seconds(5), _ condition: () -> Bool) async {
+        let deadline = ContinuousClock.now + timeout
+        while !condition() {
+            guard ContinuousClock.now < deadline else {
+                Issue.record("Condition not met within \(timeout)")
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    /// Whether the stream yields within `timeout`, so a test can't hang on one that never does.
+    private func firstElement(of stream: AsyncStream<Void>, within timeout: Duration) async -> Bool {
+        await withTaskGroup(of: Bool.self) { group in
+            group.addTask { await stream.contains { _ in true } }
+            group.addTask {
+                try? await Task.sleep(for: timeout)
+                return false
+            }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return first
+        }
     }
 
     private func watches(in app: InMemoryApp) -> [String?] {
