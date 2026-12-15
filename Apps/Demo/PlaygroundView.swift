@@ -8,6 +8,7 @@ import Alamofire
 import Lantern
 #endif
 import OSLog
+import SwiftData
 import SwiftUI
 
 struct PlaygroundView: View {
@@ -17,6 +18,8 @@ struct PlaygroundView: View {
     @AppStorage("settings.milkPreference") private var milk = "oat"
     @AppStorage("app.launchCount") private var launches = 0
 
+    @Environment(\.modelContext) private var modelContext
+    @Query(sort: \Order.placedAt, order: .reverse) private var orders: [Order]
     @State private var lastResult: String?
     @State private var isBusy = false
 
@@ -99,6 +102,18 @@ struct PlaygroundView: View {
                     Label("Files", systemImage: "folder")
                 }
 
+                Section {
+                    Button("Place an order (SwiftData)", systemImage: "cup.and.saucer", action: placeOrder)
+                    Button("Add a loyalty stamp (SQLite)", systemImage: "seal", action: addStamp)
+                    if let latest = orders.first {
+                        LabeledContent("Latest order", value: "\(latest.drinkName) · \(orders.count) in total")
+                    }
+                } header: {
+                    Label("Database", systemImage: "cylinder.split.1x2")
+                } footer: {
+                    Text("Browse both databases and query them in the Database tab.")
+                }
+
                 if let lastResult {
                     Section("Last result") {
                         Text(lastResult).font(.footnote.monospaced()).foregroundStyle(.secondary)
@@ -109,7 +124,10 @@ struct PlaygroundView: View {
             .overlay(alignment: .top) {
                 if isBusy { ProgressView().padding(8).background(.regularMaterial, in: Capsule()) }
             }
-            .onAppear { launches += 1 }
+            .onAppear {
+                launches += 1
+                Order.seedIfEmpty(modelContext)
+            }
         }
     }
 
@@ -134,6 +152,18 @@ struct PlaygroundView: View {
         cart.append(["name": drinks.randomElement()!, "quantity": Int.random(in: 1...3), "addedAt": Date.now])
         UserDefaults.standard.set(cart, forKey: "cart.items")
         Lantern.log("Cart now has \(cart.count) items", category: "Cart")
+    }
+
+    private func placeOrder() {
+        let order = Order.random()
+        modelContext.insert(order)
+        try? modelContext.save()
+        lastResult = "Ordered \(order.drinkName), size \(order.size)"
+    }
+
+    private func addStamp() {
+        let count = LoyaltyJournal.record("stamp", customer: name)
+        lastResult = "Loyalty events in loyalty.sqlite: \(count)"
     }
 
     private func saveReceipt() {

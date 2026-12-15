@@ -6,6 +6,7 @@
 #if !NO_LANTERN
 import Lantern
 #endif
+import SwiftData
 import SwiftUI
 import UserNotifications
 
@@ -33,6 +34,7 @@ struct BrewApp: App {
         WindowGroup {
             PlaygroundView()
         }
+        .modelContainer(for: Order.self)
     }
 }
 
