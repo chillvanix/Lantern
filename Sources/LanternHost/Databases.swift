@@ -22,6 +22,9 @@ public protocol DatabaseSource {
     func databases() async throws -> [DatabaseFile]
     func schema(of path: String) async throws -> DatabaseSchema
     func run(_ query: DatabaseQuery) async throws -> QueryResult
+    /// Yields each time the database changes on disk, until the stream is dropped, or the app
+    /// that reports changes disconnects (the stream then finishes).
+    func changes(of path: String) -> AsyncStream<Void>
 }
 
 public enum DatabaseOrigin: Sendable, Hashable {
@@ -112,6 +115,24 @@ public struct ContainerDatabases: DatabaseSource {
         let roots = roots
         return try await Task.detached { try SQLiteReader.run(query, on: roots.resolve(query.path).url) }.value
     }
+
+    /// Compares the files' size and date twice a second (``DatabaseFingerprint``).
+    public func changes(of path: String) -> AsyncStream<Void> {
+        guard let url = try? roots.resolve(path).url else { return AsyncStream { $0.finish() } }
+        return AsyncStream { continuation in
+            let watcher = Task.detached {
+                var last = DatabaseFingerprint(of: url)
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: DatabaseFingerprint.interval)
+                    let now = DatabaseFingerprint(of: url)
+                    guard now != last else { continue }
+                    last = now
+                    continuation.yield()
+                }
+            }
+            continuation.onTermination = { _ in watcher.cancel() }
+        }
+    }
 }
 
 /// Asks the app's SDK to read its databases.
@@ -146,6 +167,36 @@ public struct AppDatabases: DatabaseSource {
             case .failure(_, query.id, let reason): throw SessionError.refused(reason)
             default: return nil
             }
+        }
+    }
+
+    /// Asks the app to watch the database, and waits for each `changed` in turn. When the
+    /// stream is dropped, the app is told to stop.
+    public func changes(of path: String) -> AsyncStream<Void> {
+        let connection = connection
+        return AsyncStream { continuation in
+            let watcher = Task { @MainActor in
+                while !Task.isCancelled {
+                    do {
+                        // Sending `watch` again for the same database keeps the app's place,
+                        // so a change between two waits isn't lost.
+                        try await connection.request(DatabaseChannel.self, .watch(path: path), delivery: .exclusive, timeout: .seconds(3_600)) {
+                            if case .changed(path) = $0 { () } else { nil }
+                        }
+                        continuation.yield()
+                    } catch SessionError.timedOut {
+                        continue // an hour without a change: ask again
+                    } catch {
+                        break // disconnected or cancelled
+                    }
+                }
+                // Dropped by the caller: the app can stop comparing.
+                if Task.isCancelled, connection.isReachable, let stop = try? Envelope(DatabaseChannel.self, host: .watch(path: nil)) {
+                    connection.deliver(stop)
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in watcher.cancel() }
         }
     }
 

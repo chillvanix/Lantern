@@ -17,6 +17,9 @@ extension ProtocolSamples {
             id: queryID, path: "@group.coffee.brew/Orders.sqlite",
             sql: "SELECT name, price FROM \"order\" WHERE note LIKE '%☕%' -- newest first\nORDER BY placed_at DESC", maxRows: 200
         ))),
+        .host(DatabaseChannel.self, .watch(path: "@group.coffee.brew/Orders.sqlite")),
+        .host(DatabaseChannel.self, .watch(path: nil), variant: "stop"),
+        .device(DatabaseChannel.self, .changed(path: "Library/Application Support/default.store")),
         .device(DatabaseChannel.self, .databases([
             DatabaseFile(path: "@group.coffee.brew/Orders.sqlite", size: 4_096, modified: date(-5_000)),
             DatabaseFile(path: "Library/Application Support/default.store", size: 5_368_709_120, modified: date(-1), walSize: 32_992),

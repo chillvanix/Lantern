@@ -17,9 +17,11 @@ Paths are the [files channel](files.md)'s: relative to the sandbox root, App Gro
 | host | `list` | `{"list":{}}` |
 | host | `schema(path)` | `{"schema":{"path":"Library/Application Support/default.store"}}` |
 | host | `query(DatabaseQuery)` | `{"query":{"_0":{"id":"D000…","path":"…","sql":"SELECT …","maxRows":200}}}` |
+| host | `watch(path?)` | `{"watch":{"path":"@group.coffee.brew/Orders.sqlite"}}`, `{"watch":{}}` to stop |
 | device | `databases([DatabaseFile])` | `{"databases":{"_0":[{"path":"…","size":4096,"modified":…,"walSize":32992}]}}` |
 | device | `schema(DatabaseSchema)` | `{"schema":{"_0":{"path":"…","tables":[…]}}}` |
 | device | `result(QueryResult)` | `{"result":{"_0":{"id":"D000…","path":"…","columns":[…],"rows":[[…]],"hasMoreRows":true,"duration":0.0125}}}` |
+| device | `changed(path)` | `{"changed":{"path":"Library/Application Support/default.store"}}` |
 | device | `failure(path, requestID?, message)` | `{"failure":{"path":"…","requestID":"D000…","message":"…"}}` |
 
 - **On connect:** nothing. Finding databases walks the containers, so the app waits until a host asks.
@@ -34,6 +36,13 @@ Paths are the [files channel](files.md)'s: relative to the sandbox root, App Gro
   statement (trailing whitespace and comments are fine), and only one SQLite reports as
   read-only (`sqlite3_stmt_readonly`): `SELECT`, read-only `PRAGMA`s, `EXPLAIN`. Anything that
   could write is refused before it runs.
+- **`watch`** makes the app report writes to one database, so a host can show it live. While a
+  host watches, the app compares the main file's and the `-wal` file's size and modification
+  date every **500 ms** and sends `changed` to that host when they moved (once per change seen,
+  however many writes it covers). Watching another path replaces the watch; `watch` without a
+  path, or disconnecting, ends it. Sending `watch` again for the path already watched keeps the
+  app's last comparison, so a change between two of the host's waits is still reported. A path
+  outside the roots is answered with `failure` (no `requestID`); a watch that works has no reply.
 - Every reply goes to the requesting host only.
 
 **`DatabaseFile`** `{path, size, modified?, walSize?}`: sizes in bytes (64-bit).

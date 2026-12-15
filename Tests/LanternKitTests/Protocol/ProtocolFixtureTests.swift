@@ -61,8 +61,8 @@ struct ProtocolFixtureTests {
         "files.device": ["listing", "contents", "chunk", "failure"],
         "push.host": ["refresh", "clearDelivered"],
         "push.device": ["status"],
-        "database.host": ["list", "schema", "query"],
-        "database.device": ["databases", "schema", "result", "failure"],
+        "database.host": ["list", "schema", "query", "watch"],
+        "database.device": ["databases", "schema", "result", "changed", "failure"],
     ]
 
     @Test func everyMessageCaseHasASample() {

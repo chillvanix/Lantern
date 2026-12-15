@@ -93,6 +93,8 @@ struct DatabasesTests {
                 return .failure(path: path, requestID: nil, message: "file is not a database")
             case .query(let query):
                 return .result(QueryResult(id: query.id, path: query.path, columns: ["x"], rows: [[.integer(1)]], hasMoreRows: false, duration: 0))
+            case .watch(let path):
+                return .changed(path: path ?? "")
             }
         }
         let source = AppDatabases(connection: app)
@@ -128,5 +130,48 @@ struct DatabasesTests {
         #expect(result.json().contains(#""note" : null"#))
         #expect(result.json().contains(#""price" : "nan""#))
         #expect(result.json().contains(#""photo" : "/9g=""#))
+    }
+
+    // MARK: Watching
+
+    @Test func aContainerReportsWritesToTheDatabase() async throws {
+        let container = FileManager.default.temporaryDirectory.appending(path: "LanternHost-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
+        let url = container.appending(path: "brew.sqlite")
+        var handle: OpaquePointer?
+        #expect(sqlite3_open(url.path, &handle) == SQLITE_OK)
+        defer { sqlite3_close(handle) }
+        sqlite3_exec(handle, "PRAGMA journal_mode = WAL; CREATE TABLE drink (name TEXT)", nil, nil, nil)
+
+        var changes = ContainerDatabases(roots: SandboxRoots(sandbox: container)).changes(of: "brew.sqlite").makeAsyncIterator()
+        try await Task.sleep(for: .milliseconds(100)) // let the watcher take its first look
+        sqlite3_exec(handle, "INSERT INTO drink VALUES ('Mocha')", nil, nil, nil)
+        #expect(await changes.next() != nil)
+    }
+
+    @Test func theAppIsAskedToWatchAndToldToStop() async throws {
+        let app = InMemoryApp()
+        app.answerDatabase = { message in
+            guard case .watch(let path?) = message else { return .databases([]) }
+            return .changed(path: path)
+        }
+        let source = AppDatabases(connection: app)
+        // Watched the way the window watches: in a task, stopped by cancelling it.
+        let watcher = Task { @MainActor in
+            var count = 0
+            for await _ in source.changes(of: "a.sqlite") {
+                count += 1
+                if count == 2 { break }
+            }
+            return count
+        }
+        #expect(await watcher.value == 2, "watching continues after a change")
+        try await Task.sleep(for: .milliseconds(50))
+        let watches = app.received.compactMap { envelope -> String?? in
+            guard case .watch(let path)? = try? envelope.hostMessage(of: DatabaseChannel.self) else { return nil }
+            return path
+        }
+        #expect(watches.first == "a.sqlite")
+        #expect(watches.last == .some(nil), "told to stop when the stream is dropped")
     }
 }

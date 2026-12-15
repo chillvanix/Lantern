@@ -24,12 +24,17 @@ public enum DatabaseChannel: Channel {
         case list
         case schema(path: String)
         case query(DatabaseQuery)
+        /// Report changes to this database with ``DeviceMessage/changed(path:)``, until the
+        /// host watches another one, sends `nil`, or disconnects. One database per host.
+        case watch(path: String?)
     }
 
     public enum DeviceMessage: Codable, Sendable {
         case databases([DatabaseFile])
         case schema(DatabaseSchema)
         case result(QueryResult)
+        /// The watched database (or its write-ahead log) changed on disk.
+        case changed(path: String)
         /// A request that failed: `requestID` for a query, otherwise the path asked about.
         case failure(path: String, requestID: UUID?, message: String)
     }
@@ -105,6 +110,34 @@ public struct DatabaseColumn: Codable, Sendable, Hashable {
         self.type = type
         self.isPrimaryKey = isPrimaryKey
         self.isNullable = isNullable
+    }
+}
+
+/// What a database's files look like on disk, to tell that the app wrote to it.
+///
+/// A write changes the main file or, in WAL mode, the `-wal` file next to it; either way its
+/// size or modification date moves. Comparing these is two `stat` calls, so a watcher can
+/// afford to look twice a second.
+public struct DatabaseFingerprint: Sendable, Hashable {
+    /// How often a watcher compares fingerprints.
+    public static let interval: Duration = .milliseconds(500)
+
+    var main: FileState?
+    var log: FileState?
+
+    struct FileState: Sendable, Hashable {
+        let size: Int
+        let modified: Date?
+    }
+
+    public init(of url: URL) {
+        main = Self.state(of: url)
+        log = Self.state(of: URL(filePath: url.path + "-wal"))
+    }
+
+    private static func state(of url: URL) -> FileState? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
+        return FileState(size: (attributes[.size] as? Int) ?? 0, modified: attributes[.modificationDate] as? Date)
     }
 }
 

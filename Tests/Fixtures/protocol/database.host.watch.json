@@ -1,0 +1,5 @@
+{
+  "watch" : {
+    "path" : "@group.coffee.brew/Orders.sqlite"
+  }
+}
