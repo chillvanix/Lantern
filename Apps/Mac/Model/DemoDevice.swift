@@ -281,6 +281,13 @@ private enum DemoContent {
                 .dictionary(["sku": .string("CR-01"), "name": .string("Almond Croissant"), "quantity": .integer(1), "price": .double(3.6)]),
             ]),
             "auth.refreshTokenFingerprint": .data(Data((0..<32).map { _ in UInt8.random(in: 0...255) })),
+            // What Foundation stores for URLs saved in defaults: long values under long keys.
+            "news.recentLinks": .array([
+                .dictionary(["_CFURLString": .string("https://changelog.brew.coffee/2026/12/winter-menu-and-the-new-loyalty-tiers"),
+                             "_CFURLStringType": .integer(15)]),
+                .dictionary(["_CFURLString": .string("https://brew.coffee/stores/kyiv-podil?utm_source=app&utm_medium=banner"),
+                             "_CFURLStringType": .integer(15)]),
+            ]),
             "location.lastCity": .string("San Francisco"),
             "rating.lastPrompt": .date(launch.addingTimeInterval(-86_400 * 12)),
         ]

@@ -35,6 +35,23 @@ final class ScreenshotUITests: XCTestCase {
                 shot.lifetime = .keepAlways
                 add(shot)
             }
+            // A nested value in the defaults inspector's tree, where long keys and values used
+            // to wrap and get cut off.
+            app.descendants(matching: .any)["sidebar.tool.defaults"].firstMatch.click()
+            let links = app.staticTexts["news.recentLinks"].firstMatch
+            XCTAssertTrue(links.waitForExistence(timeout: 5))
+            links.click()
+            let tree = app.radioButtons["Tree"].firstMatch
+            XCTAssertTrue(tree.waitForExistence(timeout: 5))
+            tree.click()
+            // Option-click opens a node and everything under it.
+            for triangle in app.disclosureTriangles.allElementsBoundByIndex.reversed() where triangle.isHittable {
+                XCUIElement.perform(withKeyModifiers: .option) { triangle.click() }
+            }
+            let treeShot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+            treeShot.name = "\(appearance)-defaults-tree"
+            treeShot.lifetime = .keepAlways
+            add(treeShot)
             app.terminate()
         }
     }
