@@ -9,7 +9,7 @@ The Swift package is what Lantern needs on a physical device, and what lets you 
 **1. Add the package** to your app target and pick the **Lantern** product. It has no dependencies:
 
 ```swift
-.package(url: "https://github.com/chillvanix/Lantern", from: "0.5.0")
+.package(url: "https://github.com/chillvanix/Lantern", from: "0.6.0")
 ```
 
 **2. Start it** in debug builds, as early as possible:

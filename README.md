@@ -60,7 +60,7 @@ works, debug or release build ([how](docs/simulator.md)).
 **On an iPhone, add the SDK.** Add the package and pick the **Lantern** product (no dependencies):
 
 ```swift
-.package(url: "https://github.com/chillvanix/Lantern", from: "0.5.0")
+.package(url: "https://github.com/chillvanix/Lantern", from: "0.6.0")
 ```
 
 Start it as early as possible, in debug builds only:
