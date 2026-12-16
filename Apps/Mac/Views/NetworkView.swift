@@ -196,7 +196,9 @@ struct NetworkView: View {
         HStack(spacing: 12) {
             Picker("Filter", selection: $filter) {
                 ForEach(Filter.allCases) { filter in
-                    Text(label(for: filter)).tag(filter)
+                    // Counts stay out of the segments: a label that changes as requests come and go
+                    // would resize every segment of the control while you watch.
+                    Text(filter.rawValue).tag(filter)
                 }
             }
             .pickerStyle(.segmented)
@@ -217,19 +219,18 @@ struct NetworkView: View {
             .fixedSize()
 
             Spacer()
-            Text("\(rows.count) requests · \(Format.bytes(store.totalBytes)) received")
+            Text(summary)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
         }
     }
 
-    private func label(for filter: Filter) -> String {
-        switch filter {
-        case .all: "All"
-        case .failed: store.failedCount > 0 ? "Failed (\(store.failedCount))" : "Failed"
-        case .pending: store.pendingCount > 0 ? "Pending (\(store.pendingCount))" : "Pending"
-        }
+    private var summary: String {
+        var parts = [rows.count == 1 ? "1 request" : "\(rows.count) requests"]
+        if store.failedCount > 0 { parts.append("\(store.failedCount) failed") }
+        parts.append("\(Format.bytes(store.totalBytes)) received")
+        return parts.joined(separator: " · ")
     }
 
     @ViewBuilder private var emptyState: some View {
