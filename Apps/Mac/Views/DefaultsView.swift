@@ -58,6 +58,9 @@ struct DefaultsView: View {
             }
             .width(min: 100, ideal: 360)
         }
+        // Rows added while the table is on screen get this height instead of being measured;
+        // it matches the measured rows, so a key the app adds lines up with the rest.
+        .environment(\.defaultMinListRowHeight, 25)
         .contextMenu(forSelectionType: DefaultsEntry.ID.self) { keys in
             if let key = keys.first, let entry = store.entries.first(where: { $0.key == key }) {
                 Button("Copy Key") { Pasteboard.copy(entry.key) }

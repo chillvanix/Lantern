@@ -119,6 +119,9 @@ struct NetworkView: View {
             }
             .width(min: 60, ideal: 72, max: 100)
         }
+        // The table measures rows when it first shows them; rows inserted later get this height.
+        // It matches what the badges need, so every row is the same height however it arrived.
+        .environment(\.defaultMinListRowHeight, 26)
         .contextMenu(forSelectionType: HTTPTransaction.ID.self) { ids in
             if let transaction = store.transactions.first(where: { ids.contains($0.id) }) {
                 Button("Copy URL") { Pasteboard.copy(transaction.url) }
@@ -454,6 +457,10 @@ private struct HeadersView: View {
 }
 
 /// Duration text over a thin bar scaled to the slowest request — slow calls stand out at a glance.
+///
+/// The bar is an overlay below the text rather than a second line: the table measures a row's
+/// height only when it first shows its rows, so requests arriving later would get the standard
+/// height and a stacked bar would spill into the next row. As an overlay, every row is the same.
 private struct DurationCell: View {
     let duration: TimeInterval?
     let slowest: TimeInterval
@@ -462,18 +469,20 @@ private struct DurationCell: View {
         if let duration {
             let fraction = min(max(duration / max(slowest, 0.001), 0.04), 1)
             let color: Color = duration > 1 ? .orange : duration > 0.4 ? .yellow : .green
-            VStack(alignment: .leading, spacing: 3) {
-                Text(Format.duration(duration))
-                    .monospacedDigit()
-                    .foregroundStyle(duration > 1 ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
-                GeometryReader { proxy in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.primary.opacity(0.08))
-                        Capsule().fill(color.gradient).frame(width: max(proxy.size.width * fraction, 3))
+            Text(Format.duration(duration))
+                .monospacedDigit()
+                .foregroundStyle(duration > 1 ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .bottomLeading) {
+                    GeometryReader { proxy in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.primary.opacity(0.08))
+                            Capsule().fill(color.gradient).frame(width: max(proxy.size.width * fraction, 3))
+                        }
                     }
+                    .frame(height: 2)
+                    .offset(y: 3)
                 }
-                .frame(height: 3)
-            }
         } else {
             Text("—").foregroundStyle(.secondary)
         }
