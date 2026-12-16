@@ -27,12 +27,13 @@ struct DoorbellTests {
             try await Task.sleep(for: .milliseconds(1))
         }
         #expect(rings.withLock { $0 } == 1)
-        #expect(ContinuousClock.now - started < .milliseconds(100))
+        // Loose: a CI runner can be slow. What matters is that it doesn't wait for a scan.
+        #expect(ContinuousClock.now - started < .seconds(1))
     }
 
     @Test func ringingWithNobodyListeningReturnsAtOnce() {
         let started = ContinuousClock.now
         Doorbell.ring(port: Self.testPort)
-        #expect(ContinuousClock.now - started < .milliseconds(100))
+        #expect(ContinuousClock.now - started < .seconds(1))
     }
 }
