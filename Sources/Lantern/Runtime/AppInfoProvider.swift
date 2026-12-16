@@ -19,13 +19,12 @@ enum AppInfoProvider {
     static let isInjected: Bool? = nil
     #endif
 
-    @MainActor
-    static func current(sessionID: UUID, plugins: [PluginID]) -> AppInfo {
+    /// Needs nothing from the main thread: `device` is read there beforehand (see `Lantern.start()`).
+    static func current(sessionID: UUID, plugins: [PluginID], device: DeviceDescription) -> AppInfo {
         let bundle = Bundle.main
         let appName = bundle.string(for: "CFBundleDisplayName")
             ?? bundle.string(for: "CFBundleName")
             ?? ProcessInfo.processInfo.processName
-        let device = DeviceDescription.current
 
         return AppInfo(
             sessionID: sessionID,
@@ -53,7 +52,7 @@ enum AppInfoProvider {
     }
 }
 
-struct DeviceDescription {
+struct DeviceDescription: Sendable {
     var name: String
     var model: String
     var systemName: String
@@ -61,7 +60,8 @@ struct DeviceDescription {
     var isSimulator: Bool
     var appIcon: Data?
 
-    @MainActor
+    /// Runs off the main thread (`UIImage` and `NSWorkspace` icons are thread-safe), so the first
+    /// hello doesn't wait for an app that is busy launching.
     static var iconPNG: Data? {
         #if canImport(UIKit)
         iOSAppIcon()
@@ -70,8 +70,18 @@ struct DeviceDescription {
         #endif
     }
 
+    #if canImport(UIKit)
     @MainActor
-    static var current: DeviceDescription {
+    static var current: DeviceDescription { read() }
+    #else
+    /// Off the main thread: `Host.current()` can wait on a name lookup.
+    static var current: DeviceDescription { read() }
+    #endif
+
+    #if canImport(UIKit)
+    @MainActor
+    #endif
+    private static func read() -> DeviceDescription {
         let environment = ProcessInfo.processInfo.environment
         #if canImport(UIKit)
         let device = UIDevice.current
@@ -109,7 +119,6 @@ struct DeviceDescription {
     }
 
     #if canImport(UIKit)
-    @MainActor
     private static func iOSAppIcon() -> Data? {
         guard
             let icons = Bundle.main.object(forInfoDictionaryKey: "CFBundleIcons") as? [String: Any],
@@ -132,9 +141,8 @@ struct DeviceDescription {
         }
     }
     #elseif canImport(AppKit)
-    @MainActor
     private static func macAppIcon() -> Data? {
-        let image = NSApplication.shared.applicationIconImage ?? NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
+        let image = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
         var rect = NSRect(x: 0, y: 0, width: 256, height: 256)
         guard let cgImage = image.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return nil }
         return NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:])

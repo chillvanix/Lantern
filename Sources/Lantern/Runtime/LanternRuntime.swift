@@ -54,6 +54,8 @@ actor LanternRuntime {
     private var appInfo: AppInfo?
     private var plugins: [PluginID: any DevicePlugin] = [:]
     private var listener: WireListener?
+    /// The loopback port the app listens on, once it does.
+    private(set) var port: UInt16?
     private var listenerTask: Task<Void, Never>?
     /// Hosts that completed the handshake: the only ones that receive data.
     private var peers: [PeerID: WireConnection] = [:]
@@ -63,24 +65,55 @@ actor LanternRuntime {
     /// Peers still receiving their history: live broadcasts for them wait here.
     private var syncing: [PeerID: [Envelope]] = [:]
     private var isRunning = false
-    private var iconLoaded = false
+    /// Hosts that said hello before the plugins were ready wait here.
+    private var readyWaiters: [CheckedContinuation<Void, Never>]? = []
+    /// The app icon for the hello, rendered off the main thread from the first connection on
+    /// (a host's probe comes just before its hello), so launches Lantern never sees don't pay for it.
+    private var iconTask: Task<Data?, Never>?
+    /// Plugins in the order they send their initial state: the network first, so a host's mock
+    /// rules (held until then, see `heldForInitialState`) apply as early as possible.
+    private var pluginOrder: [PluginID] = []
+    /// For a host still receiving its initial state: its messages to each plugin that hasn't sent
+    /// its own yet. A plugin's replies then never come before its initial state.
+    private var heldForInitialState: [PeerID: [PluginID: [Envelope]]] = [:]
     private let sessionID = UUID()
 
-    func start(_ configuration: Lantern.Configuration) async {
+    /// `device` is read on the main thread by `Lantern.start()` when it can be; `nil` reads it here.
+    func start(_ configuration: Lantern.Configuration, device: DeviceDescription?) async {
         guard !isRunning else { return }
         isRunning = true
         self.configuration = configuration
+        readyWaiters = []
 
         let plugins = Self.makePlugins(for: configuration)
         self.plugins = Dictionary(plugins.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        appInfo = await AppInfoProvider.current(sessionID: sessionID, plugins: plugins.map(\.id))
+        // Listen first, so Lantern finds the app while the rest gets ready: the sooner it
+        // connects, the sooner its mock rules apply. A host that says hello before then waits.
+        listenerTask = Task { await self.serve() }
+        pluginOrder = plugins.map(\.id).sorted { $0 == .network && $1 != .network }
 
+        #if canImport(UIKit)
+        let device = if let device { device } else { await DeviceDescription.current }
+        #else
+        let device = device ?? DeviceDescription.current
+        #endif
+        appInfo = AppInfoProvider.current(sessionID: sessionID, plugins: plugins.map(\.id), device: device)
         let hub = Hub(runtime: self)
         for plugin in plugins {
             await plugin.activate(hub)
         }
+        markReady()
+    }
 
-        listenerTask = Task { await self.serve() }
+    private func markReady() {
+        let waiters = readyWaiters ?? []
+        readyWaiters = nil
+        waiters.forEach { $0.resume() }
+    }
+
+    private func untilReady() async {
+        guard readyWaiters != nil else { return }
+        await withCheckedContinuation { readyWaiters?.append($0) }
     }
 
     func stop() async {
@@ -100,6 +133,8 @@ actor LanternRuntime {
         }
         plugins.removeAll()
         syncing.removeAll()
+        heldForInitialState.removeAll()
+        markReady() // A host waiting on a runtime that stopped finds no app info and gives up.
     }
 
     var hasPeers: Bool { !peers.isEmpty }
@@ -134,6 +169,10 @@ actor LanternRuntime {
                     return
                 }
                 self.listener = listener
+                #if targetEnvironment(simulator) || os(macOS)
+                // Lantern on this Mac connects now rather than at its next look for apps.
+                Task.detached(priority: .userInitiated) { Doorbell.ring() }
+                #endif
                 for await connection in listener.connections {
                     await accept(connection)
                 }
@@ -150,6 +189,7 @@ actor LanternRuntime {
             guard let nwPort = NWEndpoint.Port(rawValue: port),
                   let listener = try? WireListener(port: nwPort) else { continue }
             if (try? await listener.start()) != nil {
+                self.port = port
                 Log.runtime.info("Listening on 127.0.0.1:\(port)")
                 return listener
             }
@@ -161,6 +201,9 @@ actor LanternRuntime {
     // MARK: - Peers
 
     private func accept(_ connection: WireConnection) async {
+        if iconTask == nil {
+            iconTask = Task.detached(priority: .userInitiated) { DeviceDescription.iconPNG }
+        }
         pending[connection.id] = connection
         await connection.start()
         Task {
@@ -183,12 +226,17 @@ actor LanternRuntime {
             if envelope.plugin == .app {
                 await handshake(envelope, from: connection)
             } else if peers[connection.id] != nil {
-                await plugins[envelope.plugin]?.receive(envelope, from: connection.id)
+                if heldForInitialState[connection.id]?[envelope.plugin] != nil {
+                    heldForInitialState[connection.id]?[envelope.plugin]?.append(envelope)
+                } else {
+                    await plugins[envelope.plugin]?.receive(envelope, from: connection.id)
+                }
             }
             // Anything else from an unintroduced connection is ignored.
         case .closed:
             pending[connection.id] = nil
             syncing[connection.id] = nil
+            heldForInitialState[connection.id] = nil
             if peers.removeValue(forKey: connection.id) != nil {
                 Log.runtime.notice("Lantern: \(self.hostNames[connection.id] ?? "host", privacy: .public) disconnected")
                 for plugin in plugins.values {
@@ -203,8 +251,9 @@ actor LanternRuntime {
 
     private func handshake(_ envelope: Envelope, from connection: WireConnection) async {
         guard pending[connection.id] != nil,
-              case .hello(let hostName, let hostVersion)? = try? envelope.hostMessage(of: AppChannel.self),
-              let info = appInfo else { return }
+              case .hello(let hostName, let hostVersion)? = try? envelope.hostMessage(of: AppChannel.self) else { return }
+        await untilReady()
+        guard pending[connection.id] != nil, let info = appInfo else { return }
         pending[connection.id] = nil
 
         guard Handshake.isCompatible(host: hostVersion, app: LanternService.protocolVersion) else {
@@ -222,18 +271,35 @@ actor LanternRuntime {
 
         peers[connection.id] = connection
         syncing[connection.id] = []
+        heldForInitialState[connection.id] = Dictionary(uniqueKeysWithValues: pluginOrder.map { ($0, []) })
         hostNames[connection.id] = hostName
         Log.runtime.notice("Lantern: \(hostName, privacy: .public) connected")
-        if appInfo?.icon == nil, !iconLoaded {
-            iconLoaded = true
-            appInfo?.icon = await DeviceDescription.iconPNG
+        if appInfo?.icon == nil, let iconTask {
+            appInfo?.icon = await iconTask.value
         }
-        if let appInfo, let hello = try? Envelope(AppChannel.self, device: .hello(appInfo)) {
-            try? await connection.send(hello)
-            for plugin in plugins.values {
-                await plugin.peerDidConnect(connection.id)
+        guard let appInfo, let hello = try? Envelope(AppChannel.self, device: .hello(appInfo)) else { return }
+        try? await connection.send(hello)
+        // The initial state goes out in its own task, so this connection's messages keep being
+        // read meanwhile: a plugin gets the host's as soon as its own initial state is out, and
+        // the host's mock rules needn't wait for every log line recorded so far.
+        Task { await self.sendInitialState(to: connection) }
+    }
+
+    private func sendInitialState(to connection: WireConnection) async {
+        let peer = connection.id
+        for id in pluginOrder {
+            // Gone meanwhile: its plugins already heard it disconnect.
+            guard peers[peer] != nil, let plugin = plugins[id] else { return }
+            await plugin.peerDidConnect(peer)
+            while let held = heldForInitialState[peer]?[id], !held.isEmpty {
+                heldForInitialState[peer]?[id] = []
+                for envelope in held {
+                    await plugin.receive(envelope, from: peer)
+                }
             }
+            heldForInitialState[peer]?[id] = nil
         }
+        heldForInitialState[peer] = nil
         // History is out; now the live updates that arrived meanwhile, oldest first.
         while let queued = syncing[connection.id], !queued.isEmpty {
             syncing[connection.id] = []
