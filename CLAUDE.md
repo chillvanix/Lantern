@@ -81,8 +81,12 @@ xcodebuild -project Apps/Lantern.xcodeproj -scheme LanternMac -destination 'plat
 
 ## How we work
 
-- Every change goes on a feature branch with a draft PR. Small, focused commits whose subject
-  says what changed for the user or the code ("Defaults editor: …", "SDK: …").
+- `main` holds only finished, deliverable work: a release can be cut from it at any moment.
+  A PR into `main` is opened only when its task is complete. Work that takes several steps
+  (a redesign, a new platform) stays on its feature branch, without a PR, and goes into `main`
+  as one PR once the whole of it is done.
+- Every change goes on a feature branch. Small, focused commits whose subject says what
+  changed for the user or the code ("Defaults editor: …", "SDK: …").
 - Before saying a change is done, run `/verify` (everything CI runs). For UI changes, look at
   the result in the running app, not only at the code; `/ui-check` prepares it for a person.
 - `/pr-review` reviews a PR the way this project expects; `/release` publishes a version.
