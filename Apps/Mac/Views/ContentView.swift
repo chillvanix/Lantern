@@ -9,7 +9,6 @@ struct ContentView: View {
     @Environment(Workspace.self) private var workspace
 
     var body: some View {
-        @Bindable var workspace = workspace
         NavigationSplitView {
             SidebarView()
                 .navigationSplitViewColumnWidth(min: 230, ideal: 270, max: 360)
@@ -21,14 +20,22 @@ struct ContentView: View {
                 WelcomeView()
             }
         }
-        .sheet(isPresented: $workspace.isShowingSimulatorApps) {
+        .toolbar {
+            ToolbarItem(placement: .navigation) { SimulatorAppsButton() }
+        }
+        // ⇧⌘L, the welcome screen and the empty sidebar: a sheet, which shows whether or not the
+        // toolbar (and the button's popover with it) is on screen.
+        .sheet(isPresented: Binding(
+            get: { workspace.simulatorApps == .sheet },
+            set: { if !$0, workspace.simulatorApps == .sheet { workspace.simulatorApps = nil } }
+        )) {
             SimulatorAppsView()
         }
     }
 }
 
 struct SessionView: View {
-    @Bindable var session: Session
+    let session: Session
 
     var body: some View {
         Group {
@@ -52,24 +59,34 @@ struct SessionView: View {
             }
             }
         }
-        .navigationTitle(session.appName)
+        // The tool is picked in the sidebar; the title says which one is open and for which app.
+        .navigationTitle(session.tool.title)
         .navigationSubtitle(subtitle)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                Picker("Tool", selection: $session.tool) {
-                    ForEach(Tool.allCases) { tool in
-                        Label(tool.title, systemImage: tool.systemImage).tag(tool)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelStyle(.titleAndIcon)
-                .fixedSize()
-            }
-        }
     }
 
     private var subtitle: String {
-        let device = [session.deviceName, session.systemDescription].filter { !$0.isEmpty }.joined(separator: " · ")
-        return session.status.isDisconnected ? "\(device) — disconnected" : device
+        let app = [session.appName, session.deviceName, session.systemDescription].filter { !$0.isEmpty }.joined(separator: " · ")
+        return session.status.isDisconnected ? "\(app) — disconnected" : app
+    }
+}
+
+/// The Simulator apps, one click from every screen: a popover under its toolbar button.
+private struct SimulatorAppsButton: View {
+    @Environment(Workspace.self) private var workspace
+
+    var body: some View {
+        Button {
+            workspace.toggleSimulatorAppsPopover()
+        } label: {
+            Label("Inspect Simulator App", systemImage: "iphone.badge.play")
+        }
+        .help("Inspect an app in a Simulator, without the SDK (⇧⌘L)")
+        .accessibilityIdentifier("toolbar.simulatorApps")
+        .popover(isPresented: Binding(
+            get: { workspace.simulatorApps == .popover },
+            set: { if !$0, workspace.simulatorApps == .popover { workspace.simulatorApps = nil } }
+        ), arrowEdge: .bottom) {
+            SimulatorAppsView()
+        }
     }
 }

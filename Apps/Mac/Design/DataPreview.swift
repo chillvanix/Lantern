@@ -111,23 +111,54 @@ struct PlistOutline: View {
             ? value.children.map { Node(id: $0.key, key: $0.key, value: $0.value) }
             : [Node(id: "value", key: "Value", value: value)]
         List(roots, children: \.children) { node in
-            HStack(spacing: 8) {
-                Text(node.key)
-                    .font(.system(.callout, design: .monospaced))
-                Spacer(minLength: 12)
-                if !node.value.isContainer {
-                    Text(node.value.summary)
-                        .font(.system(.callout, design: .monospaced))
-                        .foregroundStyle(node.value.kind.color)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .textSelection(.enabled)
-                } else {
-                    Text(node.value.summary).font(.caption).foregroundStyle(.secondary)
-                }
-                Badge(text: node.value.kind.title, color: node.value.kind.color)
-            }
+            NodeRow(node: node)
         }
         .listStyle(.inset)
+    }
+
+    /// Key and value on one line when both fit; otherwise the value goes under the key with the
+    /// whole width to itself, rather than the key wrapping and the row cutting both off. The
+    /// type shows in the value's colour (and its tooltip), not in a badge that took a third of
+    /// a narrow inspector.
+    private struct NodeRow: View {
+        let node: Node
+
+        var body: some View {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    key.fixedSize()
+                    Spacer(minLength: 12)
+                    value.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    key
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    value
+                        .lineLimit(3)
+                        .truncationMode(.middle)
+                }
+            }
+            .padding(.vertical, 2)
+        }
+
+        private var key: some View {
+            Text(node.key).font(.code(.callout))
+        }
+
+        @ViewBuilder private var value: some View {
+            if node.value.isContainer {
+                Text(node.value.summary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .help(node.value.kind.title)
+            } else {
+                Text(node.value.summary)
+                    .font(.code(.callout))
+                    .foregroundStyle(node.value.kind.color)
+                    .textSelection(.enabled)
+                    .help("\(node.value.kind.title): \(node.value.summary)")
+            }
+        }
     }
 }

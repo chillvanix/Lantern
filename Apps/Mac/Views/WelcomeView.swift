@@ -36,7 +36,7 @@ struct WelcomeView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Button {
-                        workspace.isShowingSimulatorApps = true
+                        workspace.showSimulatorApps()
                     } label: {
                         Label("Inspect a Simulator App…", systemImage: "play.fill")
                             .padding(.horizontal, 6)
@@ -133,7 +133,7 @@ private struct SetupStep: View {
                 Text(detail).font(.callout).foregroundStyle(.secondary)
                 HStack(alignment: .top) {
                     Text(code)
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(.code(size: 12))
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     CopyButton(text: { code })

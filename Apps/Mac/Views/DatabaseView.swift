@@ -77,15 +77,15 @@ struct DatabaseView: View {
         @Bindable var store = store
         return VStack(spacing: 0) {
             TextEditor(text: $store.sql)
-                .font(.system(size: 12.5, design: .monospaced))
+                .font(.code(size: 12.5))
                 .scrollContentBackground(.hidden)
                 .padding(6)
                 .background(Color.codeBackground)
                 .focused($isEditorFocused)
                 .overlay(alignment: .topLeading) {
                     if store.sql.isEmpty {
-                        Text("SELECT * FROM … — pick a table, or write a statement")
-                            .font(.system(size: 12.5, design: .monospaced))
+                        Text("SELECT …")
+                            .font(.code(size: 12.5))
                             .foregroundStyle(.tertiary)
                             .padding(.horizontal, 11)
                             .padding(.vertical, 6)
@@ -164,6 +164,10 @@ struct DatabaseView: View {
 
 private struct DatabaseSidebar: View {
     let store: DatabaseStore
+    /// The highlighted table: follows the editor (see `syncSelection`), and picking one browses
+    /// it once the selection settles.
+    @State private var selection: String?
+    @State private var pendingBrowse: Task<Void, Never>?
 
     private var tables: [DatabaseTable] { store.schema?.tables ?? [] }
 
@@ -189,12 +193,36 @@ private struct DatabaseSidebar: View {
                 }
             }
             .filterBar()
-            List {
+            List(selection: $selection) {
                 section("Tables", tables.filter { $0.kind == .table && !$0.isInternal })
                 section("Views", tables.filter { $0.kind == .view })
                 section("Internal", tables.filter { $0.kind == .table && $0.isInternal })
             }
-            .listStyle(.sidebar)
+            // Not `.sidebar`: inside the content, that style lays the sidebar's own material
+            // under the list, a second glowing sidebar next to the window's.
+            .listStyle(.inset)
+            .scrollContentBackground(.hidden)
+            // Picking the highlighted table again doesn't change the selection: a double-click
+            // (or Return) browses it afresh. Only that one: a new pick is browsed by the selection.
+            .contextMenu(forSelectionType: String.self) { _ in } primaryAction: { names in
+                if let table = tables.first(where: { names.contains($0.name) }), browsedTableName == table.name {
+                    store.browse(table)
+                }
+            }
+            // Holding ↓ through the list runs one statement, for the table it stops on.
+            .onChange(of: selection) {
+                guard let name = selection, name != browsedTableName,
+                      let table = tables.first(where: { $0.name == name }) else { return }
+                pendingBrowse?.cancel()
+                pendingBrowse = Task {
+                    try? await Task.sleep(for: .milliseconds(150))
+                    guard !Task.isCancelled else { return }
+                    pendingBrowse = nil
+                    store.browse(table)
+                }
+            }
+            .onChange(of: store.sql, initial: true) { syncSelection() }
+            .onChange(of: tables.map(\.name)) { syncSelection() }
             .overlay {
                 if let error = store.schemaError {
                     ContentUnavailableView("Can't Open Database", systemImage: "exclamationmark.triangle", description: Text(error))
@@ -208,27 +236,38 @@ private struct DatabaseSidebar: View {
         if !tables.isEmpty {
             Section(title) {
                 ForEach(tables) { table in
-                    Button { store.browse(table) } label: {
-                        HStack {
-                            Image(systemName: table.kind == .view ? "eye" : "tablecells")
-                                .foregroundStyle(Color.lantern)
-                                .frame(width: 16)
-                            Text(table.name)
-                                .font(.system(.callout, design: .monospaced))
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
-                            if let count = table.rowCount {
-                                Text(count.formatted())
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                            }
+                    HStack {
+                        Image(systemName: table.kind == .view ? "eye" : "tablecells")
+                            .foregroundStyle(Color.lantern)
+                            .frame(width: 16)
+                        Text(table.name)
+                            .font(.code(.callout))
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if let count = table.rowCount {
+                            Text(count.formatted())
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
                         }
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .tag(table.name)
+                    .listRowSeparator(.hidden)
                     .help(table.columns.map { "\($0.name) \($0.type)".trimmingCharacters(in: .whitespaces) }.joined(separator: "\n"))
                 }
             }
+        }
+    }
+
+    /// The table whose rows the result shows: the one whose browse statement is in the editor.
+    private var browsedTableName: String? {
+        tables.first { store.sql == DatabaseSources.browseQuery(for: $0.name) }?.name
+    }
+
+    /// The highlight follows the editor: once the statement is edited it's no longer a table's
+    /// rows, and nothing stays highlighted. A pick still waiting to be browsed keeps its row.
+    private func syncSelection() {
+        if pendingBrowse == nil || browsedTableName != nil {
+            selection = browsedTableName
         }
     }
 
@@ -268,7 +307,7 @@ private struct ResultTable: View {
         } else if result != nil {
             ContentUnavailableView("No Rows", systemImage: "tablecells", description: Text("The statement returned no columns."))
         } else {
-            ContentUnavailableView("Pick a Table", systemImage: "tablecells", description: Text("Or write a statement above and press ⌘↩."))
+            ContentUnavailableView("Pick a Table", systemImage: "tablecells", description: Text("Choose one on the left, or write a statement above."))
         }
     }
 }
@@ -281,11 +320,11 @@ private struct ValueCell: View {
         case .null:
             Text("NULL").italic().foregroundStyle(.tertiary)
         case .blob:
-            Text(value.summary).foregroundStyle(.secondary)
+            Text(value.summary).font(.code(.body)).foregroundStyle(.secondary)
         case .integer, .real:
-            Text(value.summary).monospacedDigit()
+            Text(value.summary).font(.code(.body))
         case .text(let text, _):
-            Text(text.replacingOccurrences(of: "\n", with: " ⏎ ")).lineLimit(1)
+            Text(text.replacingOccurrences(of: "\n", with: " ⏎ ")).font(.code(.body)).lineLimit(1)
         }
     }
 }
@@ -329,7 +368,7 @@ private struct RowInspector: View {
             Text("NULL").italic().foregroundStyle(.tertiary)
         default:
             Text(value.summary)
-                .font(.system(.callout, design: .monospaced))
+                .font(.code(.callout))
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }

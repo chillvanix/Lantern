@@ -10,8 +10,8 @@ paths:
 - `Workspace` finds apps (loopback scan, usbmuxd) and owns one `Session` per connected app; each
   `Session` owns the per-plugin stores in `Model/` that the views read.
 - Views stay thin. Filtering, validation and anything worth a test go into the model or, better,
-  into `LanternHost` (Mac-model logic such as `MockStore`) or `LanternKit`, since this target
-  has no test target.
+  into `LanternHost` (Mac-model logic such as `MockStore`) or `LanternKit`, where `swift test`
+  covers it. `Apps/MacUITests` drives the UI only, against an `-isolated` copy.
 - Databases: `Session.databaseSource()` picks where they're read from (`DatabaseSources` in
   `LanternHost`): a Simulator app's container on this Mac's disk, else the app's SDK. The demo
   device writes real SQLite files to a temporary folder and is read the same way.

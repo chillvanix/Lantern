@@ -22,7 +22,7 @@ write code and prose that a reviewer understands on first reading.
 | `Apps/Mac` | The Mac app (SwiftUI, Observation). Guidance in `.claude/rules/mac-app.md`. |
 | `Apps/Demo`, `Apps/DemoNoSDK` | *Brew*, the iOS demo app, with and without the SDK. |
 | `Apps/project.yml` | XcodeGen spec for the apps. The `.xcodeproj` is generated; don't edit it. |
-| `Tests/` | `LanternKitTests` (protocol, transport), `LanternTests` (SDK), `LanternHostTests` and `LanternMCPTests`. The Mac app has no test target; logic it needs tested belongs in a package target. |
+| `Tests/` | `LanternKitTests` (protocol, transport), `LanternTests` (SDK), `LanternHostTests` and `LanternMCPTests`. The Mac app's logic that needs tests belongs in a package target; `Apps/MacUITests` only drives its UI (not in CI, see Commands). |
 | `Scripts/` | `build-inject.sh`, `release.sh`. |
 
 ## Documentation
@@ -63,7 +63,21 @@ xcodebuild -project Apps/Lantern.xcodeproj -scheme LanternDemoNoSDK -destination
 fixtures after a deliberate wire change; review that diff line by line.
 
 `-demo` as a launch argument starts the Mac app with a built-in demo device, useful for UI work
-without a Simulator.
+without a Simulator. `-isolated` goes further: only the demo device, no discovery, no MCP socket,
+mock rules kept in memory, so it runs beside a Lantern in use; `-isolatedAppearance light|dark`
+picks its appearance.
+
+UI tests (`Apps/MacUITests`, not in CI) need this Mac's Automation Mode, enabled once with
+`sudo automationmodetool enable-automationmode-without-authentication`. They build the app as
+`dev.lantern.mac.isolated`, because XCUITest quits any running app with the bundle ID it tests:
+
+```sh
+xcodebuild -project Apps/Lantern.xcodeproj -scheme LanternMac -destination 'platform=macOS' \
+  LANTERN_BUNDLE_ID_SUFFIX=.isolated test
+```
+
+`ScreenshotUITests` keeps a screenshot of every tool, light and dark, in the result bundle:
+`xcrun xcresulttool export attachments --path <result>.xcresult --output-path <folder>`.
 
 ## How we work
 

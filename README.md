@@ -17,10 +17,11 @@
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT">
 </p>
 
-<!-- Screenshots come from a Debug build: `open -W -n Lantern.app --args -snapshot readme <out.png> dark`
-     (and `-snapshot mocks` for the mock rules), rendered offscreen from the demo device. -->
+<!-- The window: a Debug build started with `-isolated -isolatedAppearance dark` (demo device only),
+     captured with `screencapture -o -l <window id>`. The mock rules: `-snapshot mocks`, rendered
+     offscreen from the demo device. -->
 <p align="center">
-  <img src="docs/images/overview.png" width="900" alt="Lantern's overview of a running app">
+  <img src="docs/images/window.png" width="900" alt="Lantern showing a running app's network requests, with its tools in the sidebar">
 </p>
 
 ## What it does
@@ -51,9 +52,10 @@ sandbox doesn't allow.
 
 ## Quick start
 
-**In a Simulator, no code changes.** In Lantern, choose **Inspect a Simulator App…** (⇧⌘L), pick
-the app and **Relaunch with Lantern**. Any app you can run in a Simulator works, debug or release
-build ([how](docs/simulator.md)).
+**In a Simulator, no code changes.** Apps running in a Simulator show in Lantern's sidebar under
+**In Simulator**: click **Inspect**. Or click the Simulator button at the top left of the toolbar
+(⇧⌘L), pick any installed app and **Relaunch with Lantern**. Any app you can run in a Simulator
+works, debug or release build ([how](docs/simulator.md)).
 
 **On an iPhone, add the SDK.** Add the package and pick the **Lantern** product (no dependencies):
 
@@ -164,4 +166,5 @@ See [`.claude/`](.claude). Releases: [RELEASING.md](RELEASING.md).
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). The Mac app bundles the [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) font,
+under the SIL Open Font License 1.1 ([its license](Apps/Mac/Resources/Fonts/JetBrainsMono-OFL.txt)).

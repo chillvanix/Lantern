@@ -17,6 +17,60 @@ extension Color {
     static let well = Color.primary.opacity(0.06)
 }
 
+/// Code and data (URLs, log lines, JSON, SQL, keys) are set in JetBrains Mono, bundled under the
+/// SIL Open Font License. It's the NL cut, without ligatures: an inspector shows text exactly as
+/// the app sent it, so `->` and `!=` must not turn into arrows and signs.
+extension Font {
+    static func code(_ style: Font.TextStyle, weight: Font.Weight = .regular) -> Font {
+        .custom(CodeFace.name(for: weight), size: CodeFace.fitted(CodeFace.size(for: style)), relativeTo: style)
+    }
+
+    static func code(size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        .custom(CodeFace.name(for: weight), size: CodeFace.fitted(size))
+    }
+}
+
+extension NSFont {
+    /// The AppKit twin of `Font.code`, for text views; SF Mono if the bundled face is missing.
+    static func code(size: CGFloat) -> NSFont {
+        NSFont(name: CodeFace.name(for: .regular), size: CodeFace.fitted(size)) ?? .monospacedSystemFont(ofSize: size, weight: .regular)
+    }
+}
+
+private enum CodeFace {
+    /// Bundled weights; lighter or heavier requests take the nearest.
+    static func name(for weight: Font.Weight) -> String {
+        switch weight {
+        case .medium: "JetBrainsMonoNL-Medium"
+        case .semibold: "JetBrainsMonoNL-SemiBold"
+        case .bold, .heavy, .black: "JetBrainsMonoNL-Bold"
+        default: "JetBrainsMonoNL-Regular"
+        }
+    }
+
+    /// JetBrains Mono runs larger than SF at the same point size: half a point less lines it up
+    /// with the text around it. Small sizes stay, where half a point costs legibility.
+    static func fitted(_ size: CGFloat) -> CGFloat {
+        size >= 12 ? size - 0.5 : size
+    }
+
+    /// The macOS text style sizes.
+    static func size(for style: Font.TextStyle) -> CGFloat {
+        switch style {
+        case .largeTitle: 26
+        case .title: 22
+        case .title2: 17
+        case .title3: 15
+        case .headline, .body: 13
+        case .callout: 12
+        case .subheadline: 11
+        case .footnote, .caption: 10
+        case .caption2: 10
+        @unknown default: 13
+        }
+    }
+}
+
 extension LogLevel {
     var color: Color {
         switch self {
@@ -56,6 +110,24 @@ extension PlistValue.Kind {
 }
 
 enum HTTPStyle {
+    /// The standard reason phrase: Foundation's localized one says "No Error" for 200 and
+    /// "Moved Temporarily" for 302, which is not what a server sends.
+    static func reasonPhrase(for code: Int) -> String {
+        let phrases = [
+            100: "Continue", 101: "Switching Protocols",
+            200: "OK", 201: "Created", 202: "Accepted", 204: "No Content", 206: "Partial Content",
+            301: "Moved Permanently", 302: "Found", 303: "See Other", 304: "Not Modified",
+            307: "Temporary Redirect", 308: "Permanent Redirect",
+            400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found",
+            405: "Method Not Allowed", 408: "Request Timeout", 409: "Conflict", 410: "Gone",
+            413: "Content Too Large", 415: "Unsupported Media Type", 422: "Unprocessable Content",
+            429: "Too Many Requests",
+            500: "Internal Server Error", 501: "Not Implemented", 502: "Bad Gateway",
+            503: "Service Unavailable", 504: "Gateway Timeout",
+        ]
+        return phrases[code] ?? HTTPURLResponse.localizedString(forStatusCode: code).capitalized
+    }
+
     static func color(forMethod method: String) -> Color {
         switch method.uppercased() {
         case "GET": .blue
@@ -154,7 +226,7 @@ extension HTTPTransaction {
     var statusText: String {
         if state == .failed { return "Failed" }
         guard let statusCode else { return "Pending" }
-        return "\(statusCode) \(HTTPURLResponse.localizedString(forStatusCode: statusCode).capitalized)"
+        return "\(statusCode) \(HTTPStyle.reasonPhrase(for: statusCode))"
     }
 
     // Non-optional sort keys for `Table`.
@@ -171,6 +243,9 @@ extension PlistValue {
     var displayText: String {
         switch self {
         case .date(let date): date.formatted(date: .abbreviated, time: .standard)
+        // As Swift prints it: every digit the value has (1e-07, 0.123456789), and 0.75 rather than
+        // the locale's 0,75. It's a value, not prose.
+        case .double(let value): "\(value)"
         case .array, .dictionary:
             // JSONSerialization raises an Objective-C exception (which `try?` can't catch)
             // on anything it can't encode, so check first.

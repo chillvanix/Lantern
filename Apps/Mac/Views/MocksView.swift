@@ -56,7 +56,7 @@ struct MocksView: View {
             }
             Spacer()
             Text(session.bundleID)
-                .font(.caption.monospaced())
+                .font(.code(.caption))
                 .foregroundStyle(.secondary)
         }
     }
@@ -152,13 +152,15 @@ private struct MockRuleRow: View {
             ))
                 .labelsHidden()
                 .toggleStyle(.checkbox)
+            // A column of its own, so every rule's name and URL start at the same edge.
             MethodBadge(method: rule.method ?? "ANY")
+                .frame(width: 60, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
                 if !rule.name.isEmpty {
                     Text(rule.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                 }
                 Text(rule.urlPattern)
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(.code(size: 12))
                     .foregroundStyle(rule.name.isEmpty ? .primary : .secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -208,7 +210,7 @@ struct MockEditorView: View {
     var body: some View {
         VStack(spacing: 0) {
             Form {
-                Section {
+                Section("Request") {
                     TextField("Name", text: $rule.name, prompt: Text("Optional, e.g. Empty cart"))
                         .multilineTextAlignment(.leading)
                     Picker("Method", selection: $rule.method) {
@@ -216,18 +218,25 @@ struct MockEditorView: View {
                         Divider()
                         ForEach(Self.methods, id: \.self) { Text($0).tag(Optional($0)) }
                     }
-                    TextField("URL", text: $rule.urlPattern, prompt: Text("https://api.example.com/users/*"))
-                        .font(.system(.body, design: .monospaced))
-                        .multilineTextAlignment(.leading)
+                    // The label stays in the form's font; only the pattern is code.
+                    LabeledContent("URL") {
+                        TextField("URL", text: $rule.urlPattern, prompt: Text("https://api.example.com/users/*"))
+                            .labelsHidden()
+                            .font(.code(.body))
+                            // Leading: a long pattern keeps its scheme and host in view.
+                            .multilineTextAlignment(.leading)
+                    }
                     Text("`*` matches anything. Without a `?` in the pattern the query string is ignored.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 Section("Response") {
-                    HStack {
+                    // Value controls on the form's trailing column, like Name, Method and URL above.
+                    LabeledContent("Status") {
                         TextField("Status", value: $rule.statusCode, format: .number.grouping(.never))
-                            .multilineTextAlignment(.leading)
-                            .frame(width: 150)
+                            .labelsHidden()
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 60)
                         Menu {
                             ForEach(Self.commonStatuses, id: \.self) { code in
                                 Button("\(code) \(MockRule.reason(forStatus: code))") {
@@ -239,17 +248,18 @@ struct MockEditorView: View {
                         }
                         .fixedSize()
                     }
-                    HStack {
+                    LabeledContent("Delay") {
                         TextField("Delay", value: $rule.delay, format: .number.precision(.fractionLength(0...2)))
-                            .multilineTextAlignment(.leading)
-                            .frame(width: 150)
+                            .labelsHidden()
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 60)
                         Text("seconds").foregroundStyle(.secondary)
                     }
-                    LabeledContent("Headers") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Headers")
                         CodeEditor(text: $headersText, highlightsJSON: false)
                             .frame(height: 64)
-                            .padding(4)
-                            .background(Color.well, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .editorFrame()
                     }
                 }
                 Section {
@@ -299,8 +309,7 @@ struct MockEditorView: View {
         } else {
             CodeEditor(text: $bodyText)
                 .frame(minHeight: 200)
-                .padding(4)
-                .background(Color.well, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .editorFrame()
         }
     }
 
@@ -384,5 +393,14 @@ extension MockRule {
         case 400..<500: .orange
         default: .red
         }
+    }
+}
+
+private extension View {
+    /// A text editor's edge: a hairline around the full-width field, like a system text field,
+    /// rather than a grey well around a white one.
+    func editorFrame() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        return clipShape(shape).overlay(shape.strokeBorder(Color.hairline, lineWidth: 1))
     }
 }

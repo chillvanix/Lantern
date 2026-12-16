@@ -39,35 +39,39 @@ struct LogsView: View {
 
     var body: some View {
         let rows = rows
-        VStack(spacing: 0) {
-            filterBar
-            ScrollViewReader { proxy in
-                List(rows, selection: $selection) { entry in
-                    LogRow(entry: entry)
-                        .tag(entry.id)
-                        .id(entry.id)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 8))
-                        .listRowBackground(entry.level >= .error ? entry.level.color.opacity(0.08) : nil)
-                }
-                .listStyle(.plain)
-                .environment(\.defaultMinListRowHeight, 22)
-                .onChange(of: rows.last?.id) { _, last in
-                    guard follows, let last else { return }
-                    withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(last, anchor: .bottom) }
-                }
-                .onAppear {
-                    if let last = rows.last?.id { proxy.scrollTo(last, anchor: .bottom) }
-                }
+        // Counted once for both versions of the filter bar, not once per chip or per version.
+        let counts = levelCounts
+        ScrollViewReader { proxy in
+            List(rows, selection: $selection) { entry in
+                LogRow(entry: entry)
+                    .tag(entry.id)
+                    .id(entry.id)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 8))
+                    .listRowBackground(entry.level >= .error ? ErrorRowBackground(color: entry.level.color) : nil)
             }
-            .contextMenu(forSelectionType: LogEntry.ID.self) { ids in
-                Button("Copy") { copy(ids) }
-                if let id = ids.first, let entry = store.entries.first(where: { $0.id == id }) {
-                    Button("Show Only “\(entry.category)”") { category = entry.category }
-                }
+            .listStyle(.plain)
+            .environment(\.defaultMinListRowHeight, 22)
+            .onChange(of: rows.last?.id) { _, last in
+                guard follows, let last else { return }
+                withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(last, anchor: .bottom) }
             }
-            .onCopyCommand { copy(selection).map { [NSItemProvider(object: $0 as NSString)] } ?? [] }
-            .overlay { emptyState(rows) }
+            .onAppear {
+                if let last = rows.last?.id { proxy.scrollTo(last, anchor: .bottom) }
+            }
+        }
+        .contextMenu(forSelectionType: LogEntry.ID.self) { ids in
+            Button("Copy") { copy(ids) }
+            if let id = ids.first, let entry = store.entries.first(where: { $0.id == id }) {
+                Button("Show Only “\(entry.category)”") { category = entry.category }
+            }
+        }
+        .onCopyCommand { copy(selection).map { [NSItemProvider(object: $0 as NSString)] } ?? [] }
+        .overlay { emptyState(rows) }
+        .filters {
+            filterBarContent(showsLevelTitles: true, counts: counts, shown: rows.count)
+        } compact: {
+            filterBarContent(showsLevelTitles: false, counts: counts, shown: rows.count)
         }
         .searchable(text: $query, placement: .toolbar, prompt: "Filter messages")
         .toolbar {
@@ -81,19 +85,33 @@ struct LogsView: View {
         }
     }
 
-    private var filterBar: some View {
+    private var levelCounts: [LogLevel: Int] {
+        Dictionary(grouping: store.entries, by: \.level).mapValues(\.count)
+    }
+
+    /// The filter row; without level names (`showsLevelTitles` off) when the window is too
+    /// narrow for them, rather than wrapping inside the chips. Narrower still, it scrolls.
+    private func filterBarContent(showsLevelTitles: Bool, counts: [LogLevel: Int], shown: Int) -> some View {
         HStack(spacing: 6) {
             ForEach(LogLevel.allCases, id: \.self) { level in
-                LevelChip(level: level, count: store.entries.count { $0.level == level }, isOn: levels.contains(level)) {
+                LevelChip(level: level, count: counts[level, default: 0], isOn: levels.contains(level),
+                          showsTitle: showsLevelTitles) {
                     if levels.contains(level) { levels.remove(level) } else { levels.insert(level) }
                 }
             }
             Divider().frame(height: 16).padding(.horizontal, 4)
-            Picker("Source", selection: $source) {
-                ForEach(Source.allCases) { Text($0.rawValue).tag($0) }
+            // A menu like Categories beside it: four segments took half the bar.
+            Menu {
+                Picker("Source", selection: $source) {
+                    Text("All Sources").tag(Source.all)
+                    Divider()
+                    ForEach(Source.allCases.filter { $0 != .all }) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                Text(source == .all ? "All Sources" : source.rawValue)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            .menuStyle(.borderlessButton)
             .fixedSize()
             Menu {
                 Picker("Category", selection: $category) {
@@ -107,12 +125,12 @@ struct LogsView: View {
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
-            Spacer()
-            Text("\(rows.count) of \(store.entries.count)")
+            Spacer(minLength: 8)
+            Text("\(shown) of \(store.entries.count)")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
+                .fixedSize()
         }
-        .filterBar()
     }
 
     @ViewBuilder private func emptyState(_ rows: [LogEntry]) -> some View {
@@ -145,7 +163,7 @@ private struct LogRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(Format.clock(entry.date))
-                .font(.system(size: 11, design: .monospaced))
+                .font(.code(size: 11))
                 .foregroundStyle(.tertiary)
             Image(systemName: entry.level.symbol)
                 .font(.system(size: 11, weight: .semibold))
@@ -158,21 +176,17 @@ private struct LogRow: View {
                 .frame(width: 92, alignment: .leading)
                 .lineLimit(1)
             Text(entry.message)
-                .font(.system(size: 12, design: .monospaced))
+                .font(.code(size: 12))
                 .foregroundStyle(entry.level == .debug ? .secondary : .primary)
                 .lineLimit(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if let location = entry.location {
-                Text(location)
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-            } else if entry.origin == .osLog {
-                Text(entry.subsystem)
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-            }
+            // A fixed column, so every message wraps at the same edge whatever its source.
+            Text(entry.location ?? (entry.origin == .osLog ? entry.subsystem : ""))
+                .font(.code(size: 10.5))
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(width: 190, alignment: .trailing)
         }
         .padding(.vertical, 3)
         .padding(.leading, 8)
@@ -189,26 +203,46 @@ private struct LevelChip: View {
     let level: LogLevel
     let count: Int
     let isOn: Bool
+    var showsTitle = true
     let action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 4) {
                 Image(systemName: level.symbol).font(.system(size: 10, weight: .semibold))
-                Text(level.title)
+                if showsTitle {
+                    Text(level.title)
+                }
                 if count >= 1 {
                     Text("\(count)").monospacedDigit().opacity(0.7)
                 }
             }
             .font(.system(size: 11, weight: .medium))
+            .lineLimit(1)
+            .fixedSize()
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .foregroundStyle(isOn ? level.color : .secondary)
             .background(isOn ? level.color.opacity(0.14) : .clear, in: Capsule())
             .overlay(Capsule().strokeBorder(isOn ? .clear : Color.hairline, lineWidth: 0.5))
             .contentShape(Capsule())
+            .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: isOn)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("\(level.title), \(count)")
         .help(isOn ? "Hide \(level.title.lowercased()) messages" : "Show \(level.title.lowercased()) messages")
+    }
+}
+
+/// An error row's tint, inset and rounded like the stripes of the other tables.
+private struct ErrorRowBackground: View {
+    let color: Color
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .fill(color.opacity(0.09))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
     }
 }

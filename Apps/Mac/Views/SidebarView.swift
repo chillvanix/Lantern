@@ -6,15 +6,32 @@
 import LanternKit
 import SwiftUI
 
+/// What a sidebar row selects: an app, or one of the selected app's tools.
+private enum SidebarItem: Hashable {
+    case session(Session.ID)
+    case tool(Tool)
+}
+
+private struct ToolOfApp: Equatable {
+    let app: Session.ID
+    let tool: Tool
+}
+
 struct SidebarView: View {
     @Environment(Workspace.self) private var workspace
+    /// The app's own row is highlighted, not one of its tools: it was clicked or reached with
+    /// the arrow keys. Picking a tool, in the list or with ⌘1–⌘7, highlights the tool again.
+    @State private var highlightsApp = false
 
     var body: some View {
-        @Bindable var workspace = workspace
-        List(selection: $workspace.selection) {
+        List(selection: selection) {
             if !workspace.liveSessions.isEmpty {
-                Section("Connected") {
-                    ForEach(workspace.liveSessions) { SessionRow(session: $0).tag($0.id) }
+                Section("Connected") { sessionRows(workspace.liveSessions) }
+            }
+            if !workspace.uninspectedApps.isEmpty {
+                // Running in a Simulator but out of Lantern's sight: one click to look inside.
+                Section("In Simulator") {
+                    ForEach(workspace.uninspectedApps) { UninspectedRow(item: $0) }
                 }
             }
             if !workspace.incompatibleApps.isEmpty {
@@ -23,13 +40,20 @@ struct SidebarView: View {
                 }
             }
             if !workspace.recentSessions.isEmpty {
-                Section("Recent") {
-                    ForEach(workspace.recentSessions) { SessionRow(session: $0).tag($0.id) }
-                }
+                Section("Recent") { sessionRows(workspace.recentSessions) }
             }
         }
         .listStyle(.sidebar)
-        .contextMenu(forSelectionType: Session.ID.self) { ids in
+        .onChange(of: workspace.selectedSession.map { ToolOfApp(app: $0.id, tool: $0.tool) }) { old, new in
+            // ⌘1–⌘7 changed the tool of the same app: the tool takes the highlight back.
+            if old?.app == new?.app { highlightsApp = false }
+        }
+        .contextMenu(forSelectionType: SidebarItem.self) { items in
+            // App rows only: on a tool row, "Remove" would read as clearing that tool and take
+            // the whole app away instead.
+            let ids = Set(items.compactMap { item -> Session.ID? in
+                if case .session(let id) = item { id } else { nil }
+            })
             if ids.count == 1, let session = workspace.sessions.first(where: { ids.contains($0.id) }),
                let udid = session.info?.simulatorUDID, SimulatorLauncher.libraryURL != nil {
                 Button("Relaunch with Lantern") {
@@ -37,11 +61,12 @@ struct SidebarView: View {
                 }
                 Divider()
             }
-            Button("Remove", role: .destructive) { workspace.remove(ids) }
-                .disabled(ids.isEmpty)
+            if !ids.isEmpty {
+                Button("Remove", role: .destructive) { workspace.remove(ids) }
+            }
         }
         .overlay {
-            if workspace.sessions.isEmpty && workspace.incompatibleApps.isEmpty {
+            if workspace.sessions.isEmpty && workspace.incompatibleApps.isEmpty && workspace.uninspectedApps.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "dot.radiowaves.left.and.right")
                         .font(.system(size: 28, weight: .light))
@@ -53,7 +78,7 @@ struct SidebarView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
-                    Button("Inspect Simulator App…") { workspace.isShowingSimulatorApps = true }
+                    Button("Inspect Simulator App…") { workspace.showSimulatorApps() }
                         .controlSize(.small)
                         .padding(.top, 4)
                 }
@@ -64,10 +89,114 @@ struct SidebarView: View {
             DiscoveryFooter()
         }
     }
+
+    /// Each app, with the selected one's tools right under it: they read as that app's, and
+    /// the list stays short however many apps are connected.
+    private func sessionRows(_ sessions: [Session]) -> some View {
+        ForEach(sessions) { session in
+            let isSelected = session.id == workspace.selection
+            SessionRow(session: session, showsFailures: !isSelected)
+                .tag(SidebarItem.session(session.id))
+                .accessibilityIdentifier("sidebar.app.\(session.bundleID)")
+            if isSelected {
+                ForEach(Tool.allCases) { tool in
+                    ToolRow(tool: tool, session: session)
+                        .tag(SidebarItem.tool(tool))
+                        .accessibilityIdentifier("sidebar.tool.\(tool.rawValue)")
+                }
+            }
+        }
+    }
+
+    /// Picking an app opens the tool it was last on, picking a tool switches the selected app
+    /// to it. Either row can hold the highlight, so the arrow keys move through apps and tools.
+    private var selection: Binding<SidebarItem?> {
+        Binding {
+            guard let session = workspace.selectedSession else { return nil }
+            return highlightsApp ? .session(session.id) : .tool(session.tool)
+        } set: { item in
+            switch item {
+            case .session(let id):
+                workspace.selection = id
+                highlightsApp = true
+            case .tool(let tool):
+                workspace.selectedSession?.tool = tool
+                highlightsApp = false
+            // Clicking empty space would clear the selection; keep the app open instead.
+            case nil: break
+            }
+        }
+    }
+}
+
+/// One tool of the selected app, with what's worth a glance: failures in red, else a count.
+private struct ToolRow: View {
+    let tool: Tool
+    let session: Session
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        // Read once: both scan the session's stores, and the body uses each more than once.
+        let failures = failures
+        let count = count
+        HStack(spacing: 6) {
+            Label(tool.title, systemImage: tool.systemImage)
+            Spacer(minLength: 4)
+            if failures > 0 {
+                FailedCountBadge(count: failures)
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+            } else if let count, count > 0 {
+                Text("\(count)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.numericText(value: Double(count)))
+            }
+        }
+        // Counts roll and the failure badge pops in, briefly: a change you can see happen
+        // without it pulling the eye from the tool in use. Nothing moves with Reduce Motion.
+        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: count)
+        .animation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0.3), value: failures)
+        .padding(.leading, 14)
+        // The row reads as one element; its number is its value ("Network, 2 failed requests").
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(failures > 0 ? "\(failures) failed \(failures == 1 ? "request" : "requests")" : count.map { "\($0)" } ?? "")
+        // Dimmed, not restyled: the sidebar tints icons with the accent colour and turns them
+        // white on the selected row, which an explicit foreground style would undo.
+        .opacity(session.supports(tool) ? 1 : 0.5)
+    }
+
+    private var failures: Int { tool == .network ? session.network.failedCount : 0 }
+
+    private var count: Int? {
+        switch tool {
+        case .network: session.network.transactions.count
+        case .logs: session.logs.entries.count
+        case .defaults: session.defaults.entries.count
+        case .database: session.databases.files.count
+        case .overview, .files, .push: nil
+        }
+    }
+}
+
+private struct FailedCountBadge: View {
+    let count: Int
+
+    var body: some View {
+        Text("\(count)")
+            .font(.caption2.weight(.bold).monospacedDigit())
+            .contentTransition(.numericText(value: Double(count)))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(.red.opacity(0.85), in: Capsule())
+            .help("Failed requests")
+    }
 }
 
 private struct SessionRow: View {
     let session: Session
+    /// Off for the selected app, whose Network row shows them instead.
+    var showsFailures = true
 
     var body: some View {
         HStack(spacing: 10) {
@@ -95,18 +224,69 @@ private struct SessionRow: View {
                 .foregroundStyle(.secondary)
             }
             Spacer(minLength: 4)
-            if session.network.failedCount > 0 {
-                Text("\(session.network.failedCount)")
-                    .font(.caption2.weight(.bold).monospacedDigit())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
-                    .background(.red.opacity(0.85), in: Capsule())
-                    .help("Failed requests")
+            if showsFailures, session.network.failedCount > 0 {
+                FailedCountBadge(count: session.network.failedCount)
             }
             StatusDot(status: session.status)
         }
         .padding(.vertical, 4)
+    }
+}
+
+/// An app running in a Simulator without Lantern inside, with the button that puts it there.
+private struct UninspectedRow: View {
+    @Environment(Workspace.self) private var workspace
+    let item: Workspace.UninspectedApp
+    @State private var icon: NSImage?
+    @State private var isLaunching = false
+    @State private var error: String?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            SimulatorAppIcon(app: item.app, image: icon, size: 34)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.app.name)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                // The Inspect button beside it says the rest; the device tells two Simulators apart.
+                Text(error ?? item.device.name)
+                    .font(.caption)
+                    .foregroundStyle(error == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
+                    .lineLimit(1)
+                    .help(error ?? "Running without Lantern: no SDK inside")
+            }
+            Spacer(minLength: 4)
+            if isLaunching {
+                ProgressView().controlSize(.small)
+            } else {
+                Button("Inspect", action: inspect)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Relaunch \(item.app.name) with Lantern inside: no SDK, no code changes")
+            }
+        }
+        .padding(.vertical, 4)
+        .task(id: item.app.bundlePath) {
+            let app = item.app
+            icon = await Task.detached { SimulatorLauncher.icon(for: app) }.value
+        }
+    }
+
+    /// The spinner stays until the app connects and its row goes away: back as a button any
+    /// sooner, a second click would relaunch the app it's waiting for. If it doesn't connect
+    /// within the 20 s a relaunch is given, the button comes back.
+    private func inspect() {
+        isLaunching = true
+        error = nil
+        Task {
+            do {
+                try await workspace.relaunchWithLantern(item.app.bundleID, on: item.device.udid)
+                try? await Task.sleep(for: .seconds(20))
+            } catch {
+                self.error = error.localizedDescription
+            }
+            isLaunching = false
+        }
     }
 }
 
@@ -146,19 +326,14 @@ private struct DiscoveryFooter: View {
                 Text(sourcesText)
                     .lineLimit(1)
                 Spacer()
-                Button {
-                    workspace.isShowingSimulatorApps = true
-                } label: {
-                    Image(systemName: "iphone.badge.play")
-                }
-                .buttonStyle(.borderless)
-                .help("Inspect a Simulator app without the SDK (⇧⌘L)")
             }
         }
         .font(.caption)
         .foregroundStyle(.secondary)
         .padding(.horizontal, 14)
         .padding(.bottom, 10)
+        // Before macOS 26 the sidebar's rows would show through under it once the list scrolls.
+        .barBackground()
     }
 
     private var sourcesText: String {

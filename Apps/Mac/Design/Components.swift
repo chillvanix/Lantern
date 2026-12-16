@@ -12,11 +12,14 @@ struct Badge: View {
     let text: String
     var color: Color = .secondary
     var monospaced = false
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Text(text)
-            .font(.system(size: 10.5, weight: .semibold, design: monospaced ? .monospaced : .rounded))
-            .foregroundStyle(color)
+            .font(monospaced ? .code(size: 10.5, weight: .semibold) : .system(size: 10.5, weight: .semibold, design: .rounded))
+            // Darker on light backgrounds: orange or green text on its own pale tint reads at
+            // under 3:1 otherwise.
+            .foregroundStyle(colorScheme == .light ? color.mix(with: .black, by: 0.3) : color)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(color.opacity(0.14), in: Capsule())
@@ -155,7 +158,7 @@ struct InfoRow: View {
             Text(label).foregroundStyle(.secondary)
             Spacer(minLength: 12)
             Text(value)
-                .font(monospaced ? .system(.body, design: .monospaced) : .body)
+                .font(monospaced ? .code(.body) : .body)
                 .multilineTextAlignment(.trailing)
                 .textSelection(.enabled)
                 .lineLimit(2)
@@ -197,7 +200,7 @@ struct CodeBlock: View {
     var body: some View {
         ScrollView {
             Text(text)
-                .font(.system(size: 12, design: .monospaced))
+                .font(.code(size: 12))
                 .lineSpacing(2)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -222,13 +225,62 @@ struct Checkerboard: View {
     }
 }
 
+/// A filter row's height: that of a segmented control, the tallest thing any of them holds.
+private let toolFilterRowHeight: CGFloat = 24
+
 extension View {
-    /// Bar under the toolbar holding a tool's filters.
+    /// A tool's filters in a bar above its list. When the window is too narrow for them (an
+    /// inspector open beside the list, say), the bar scrolls sideways: filters that insist on
+    /// their width make the split view wider than the window, which then cuts off both edges.
+    func filters<Filters: View>(@ViewBuilder _ filters: () -> Filters) -> some View {
+        let filters = filters()
+        return VStack(spacing: 0) {
+            ViewThatFits(in: .horizontal) {
+                filters
+                ScrollView(.horizontal, showsIndicators: false) { filters }
+            }
+            .filterBar()
+            self
+        }
+    }
+
+    /// The same, with a shorter version of the filters to try before scrolling. Not nested
+    /// view-that-fits: inside the scroll view there's no width limit, so a nested one would
+    /// always pick the long version.
+    func filters<Filters: View, Compact: View>(
+        @ViewBuilder _ filters: () -> Filters, @ViewBuilder compact: () -> Compact
+    ) -> some View {
+        let full = filters()
+        let compact = compact()
+        return VStack(spacing: 0) {
+            ViewThatFits(in: .horizontal) {
+                full
+                compact
+                ScrollView(.horizontal, showsIndicators: false) { compact }
+            }
+            .filterBar()
+            self
+        }
+    }
+
+    /// A header bar over a tool or one of its panes. macOS 26 draws no material behind it: the
+    /// window's own glass already sets the toolbar apart.
     func filterBar() -> some View {
-        padding(.horizontal, 12)
+        // One minimum height for every bar, so lists don't jump between tools and the two
+        // panes of a split tool (Push) end their headers on the same line.
+        frame(minHeight: toolFilterRowHeight)
+            .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.bar)
+            .barBackground()
             .overlay(alignment: .bottom) { Divider() }
+    }
+
+    /// The bar material behind a strip at the top or bottom of a list, before macOS 26 only:
+    /// there the window's glass already sets it apart.
+    func barBackground() -> some View {
+        background {
+            if #unavailable(macOS 26) { Rectangle().fill(.bar) }
+        }
     }
 }

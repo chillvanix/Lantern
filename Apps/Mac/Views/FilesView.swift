@@ -33,55 +33,56 @@ struct FilesView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        Table(rows, selection: $selection, sortOrder: $sortOrder) {
+            TableColumn("Name", value: \.name) { item in
+                Label {
+                    Text(item.displayName).lineLimit(1).truncationMode(.middle)
+                } icon: {
+                    Image(systemName: item.symbol)
+                        .foregroundStyle(item.tint)
+                        .frame(width: 18)
+                }
+            }
+            .width(min: 140, ideal: 340)
+            TableColumn("Size", value: \.size) { item in
+                Text(item.isDirectory ? itemsText(item.childCount ?? 0) : Format.bytes(Int(item.size)))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            .width(min: 60, ideal: 90, max: 120)
+            .alignment(.numeric)
+            TableColumn("Modified", value: \.sortModified) { item in
+                Text(item.modified?.formatted(.relative(presentation: .named)) ?? "—")
+                    .foregroundStyle(.secondary)
+            }
+            .width(min: 80, ideal: 130, max: 180)
+            TableColumn("Kind", value: \.kind) { item in
+                Text(item.kind).foregroundStyle(.secondary)
+            }
+            .width(min: 60, ideal: 100, max: 140)
+        }
+        .contextMenu(forSelectionType: FileItem.ID.self) { ids in
+            if let item = rows.first(where: { ids.contains($0.id) }) {
+                if item.isDirectory {
+                    Button("Open") { open(item) }
+                } else {
+                    Button("Save As…") { saveFile(item) }
+                }
+                Button("Copy Path") { Pasteboard.copy(item.path) }
+                Divider()
+                Button("Delete…", role: .destructive) { itemPendingDeletion = item }
+            }
+        } primaryAction: { ids in
+            if let item = rows.first(where: { ids.contains($0.id) }), item.isDirectory { open(item) }
+        }
+        .onDeleteCommand {
+            itemPendingDeletion = rows.first { $0.id == selection }
+        }
+        .overlay { emptyState }
+        .filters {
             PathBar(path: store.path, sandboxPath: session.info?.sandboxPath, isSimulator: session.info?.isSimulator ?? false, download: store.download) {
                 session.openDirectory($0)
             }
-            Table(rows, selection: $selection, sortOrder: $sortOrder) {
-                TableColumn("Name", value: \.name) { item in
-                    Label {
-                        Text(item.displayName).lineLimit(1).truncationMode(.middle)
-                    } icon: {
-                        Image(systemName: item.symbol)
-                            .foregroundStyle(item.tint)
-                            .frame(width: 18)
-                    }
-                }
-                .width(min: 140, ideal: 340)
-                TableColumn("Size", value: \.size) { item in
-                    Text(item.isDirectory ? itemsText(item.childCount ?? 0) : Format.bytes(Int(item.size)))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
-                .width(min: 60, ideal: 90, max: 120)
-                TableColumn("Modified", value: \.sortModified) { item in
-                    Text(item.modified?.formatted(.relative(presentation: .named)) ?? "—")
-                        .foregroundStyle(.secondary)
-                }
-                .width(min: 80, ideal: 130, max: 180)
-                TableColumn("Kind", value: \.kind) { item in
-                    Text(item.kind).foregroundStyle(.secondary)
-                }
-                .width(min: 60, ideal: 100, max: 140)
-            }
-            .contextMenu(forSelectionType: FileItem.ID.self) { ids in
-                if let item = rows.first(where: { ids.contains($0.id) }) {
-                    if item.isDirectory {
-                        Button("Open") { open(item) }
-                    } else {
-                        Button("Save As…") { saveFile(item) }
-                    }
-                    Button("Copy Path") { Pasteboard.copy(item.path) }
-                    Divider()
-                    Button("Delete…", role: .destructive) { itemPendingDeletion = item }
-                }
-            } primaryAction: { ids in
-                if let item = rows.first(where: { ids.contains($0.id) }), item.isDirectory { open(item) }
-            }
-            .onDeleteCommand {
-                itemPendingDeletion = rows.first { $0.id == selection }
-            }
-            .overlay { emptyState }
         }
         .searchable(text: $query, placement: .toolbar, prompt: "Filter this folder")
         #if DEBUG
@@ -231,7 +232,6 @@ private struct PathBar: View {
                 }
             }
         }
-        .filterBar()
     }
 
     private func crumb(_ title: String, systemImage: String, path: String, isLast: Bool) -> some View {

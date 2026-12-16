@@ -150,7 +150,7 @@ private struct StatusBar: View {
                 .font(.callout.weight(.medium))
             if let udid = session.info?.simulatorUDID {
                 Text(udid.prefix(8) + "…")
-                    .font(.system(.caption, design: .monospaced))
+                    .font(.code(.caption))
                     .foregroundStyle(.tertiary)
                     .help(udid)
             }
@@ -206,6 +206,7 @@ private struct SentList: View {
         if store.sent.isEmpty {
             ContentUnavailableView("Nothing Sent Yet", systemImage: "paperplane",
                                    description: Text("Pick a template or paste your backend's payload, then press ⌘↩."))
+                .frame(maxHeight: .infinity)
         } else {
             List(store.sent) { push in
                 HStack(alignment: .top, spacing: 10) {
@@ -309,7 +310,7 @@ private struct NotificationRow: View {
             }
             if showsPayload, let json = notification.userInfoJSON {
                 Text(JSONHighlighter.highlight(Data(json.utf8)))
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.code(size: 11))
                     .textSelection(.enabled)
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -329,7 +330,7 @@ struct CodeEditor: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView {
         let scrollView = NSTextView.scrollableTextView()
         guard let textView = scrollView.documentView as? NSTextView else { return scrollView }
-        textView.font = .monospacedSystemFont(ofSize: 12.5, weight: .regular)
+        textView.font = .code(size: 12.5)
         textView.isRichText = false
         textView.allowsUndo = true
         textView.isAutomaticQuoteSubstitutionEnabled = false

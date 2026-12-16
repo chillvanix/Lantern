@@ -3,6 +3,7 @@
 //  Copyright © 2026 Ivan Basai. Licensed under the MIT License.
 //
 
+import LanternHost
 import SwiftUI
 
 /// Lists the apps installed on booted Simulators and relaunches one with Lantern inserted:
@@ -19,12 +20,19 @@ struct SimulatorAppsView: View {
     @State private var launching: SimulatorApp.ID?
     @State private var error: String?
     @State private var isShowingXcodeSetup = false
+    @State private var query = ""
     @AppStorage(SimulatorLauncher.interceptsAllSessionsKey) private var interceptsAllSessions = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
                 .padding(20)
+            if apps.count > 6 {
+                TextField("Filter apps", text: $query, prompt: Text("Filter by name or bundle ID"))
+                    .textFieldStyle(.roundedBorder)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 12)
+            }
             Divider()
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -33,9 +41,13 @@ struct SimulatorAppsView: View {
                 .padding(.horizontal, 20)
                 .padding(.vertical, 14)
         }
-        .frame(width: 600, height: 540)
+        .frame(width: 560, height: 520)
         .task { await reload() }
         .task(id: deviceID) { await loadApps() }
+        // The field only shows for longer lists: a filter left from another Simulator, or from
+        // before a refresh shortened the list, would hide apps with no field left to clear it.
+        .onChange(of: deviceID) { query = "" }
+        .onChange(of: apps.count) { if apps.count <= 6 { query = "" } }
     }
 
     private var header: some View {
@@ -87,10 +99,13 @@ struct SimulatorAppsView: View {
                 description: Text("Run an app on this Simulator from Xcode once, then come back.")
             )
         } else {
-            List(apps) { app in
+            List(shownApps) { app in
                 row(app)
             }
             .listStyle(.inset)
+            .overlay {
+                if shownApps.isEmpty { ContentUnavailableView.search(text: query) }
+            }
         }
     }
 
@@ -99,7 +114,7 @@ struct SimulatorAppsView: View {
             icon(for: app)
             VStack(alignment: .leading, spacing: 2) {
                 Text(app.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                Text(app.bundleID).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1)
+                Text(app.bundleID).font(.code(.caption)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
             if let session = liveSession(for: app) {
@@ -118,27 +133,13 @@ struct SimulatorAppsView: View {
     }
 
     private func icon(for app: SimulatorApp) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 32 * 0.225, style: .continuous)
-        return Group {
-            if let image = icons[app.id] {
-                Image(nsImage: image).resizable().interpolation(.high)
-            } else {
-                let tint = Palette.color(for: app.bundleID)
-                ZStack {
-                    LinearGradient(colors: [tint.opacity(0.85), tint], startPoint: .top, endPoint: .bottom)
-                    Text(String(app.name.prefix(1)).uppercased())
-                        .font(.system(size: 16, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
-                }
-            }
-        }
-        .frame(width: 32, height: 32)
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(.black.opacity(0.08), lineWidth: 0.5))
+        SimulatorAppIcon(app: app, image: icons[app.id])
     }
 
+    /// The note on its own line, the controls under it: side by side in the popover's width,
+    /// the note wrapped to five lines.
     private var footer: some View {
-        HStack(alignment: .center, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.red)
@@ -151,34 +152,44 @@ struct SimulatorAppsView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
-            Toggle("All sessions", isOn: $interceptsAllSessions)
-                .toggleStyle(.checkbox)
-                .fixedSize()
-                .help("""
-                    Record and mock every URLSession the app creates (its own, Alamofire, Moya), not only \
-                    URLSession.shared. Certificate pinning done in a session delegate is bypassed while on.
-                    """)
-            Button("Use from Xcode…") { isShowingXcodeSetup = true }
-                .disabled(SimulatorLauncher.libraryURL == nil)
-                .popover(isPresented: $isShowingXcodeSetup, arrowEdge: .top) {
-                    XcodeSchemeSetup(libraryPath: SimulatorLauncher.installedLibraryURL.path)
+            HStack(spacing: 10) {
+                Toggle("All sessions", isOn: $interceptsAllSessions)
+                    .toggleStyle(.checkbox)
+                    .fixedSize()
+                    .help("""
+                        Record and mock every URLSession the app creates (its own, Alamofire, Moya), not only \
+                        URLSession.shared. Certificate pinning done in a session delegate is bypassed while on.
+                        """)
+                Spacer()
+                Button("Use from Xcode…") { isShowingXcodeSetup = true }
+                    .disabled(SimulatorLauncher.libraryURL == nil)
+                    .popover(isPresented: $isShowingXcodeSetup, arrowEdge: .top) {
+                        XcodeSchemeSetup(libraryPath: SimulatorLauncher.installedLibraryURL.path)
+                    }
+                Button {
+                    Task { await reload() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
                 }
-            Button {
-                Task { await reload() }
-            } label: {
-                Image(systemName: "arrow.clockwise")
+                .help("Refresh")
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
             }
-            .help("Refresh")
-            Button("Done") { dismiss() }
-                .keyboardShortcut(.cancelAction)
         }
+    }
+
+    private var shownApps: [SimulatorApp] {
+        apps.filter { SimulatorProcesses.app(named: $0.name, bundleID: $0.bundleID, matches: query) }
     }
 
     // MARK: - Actions
 
     private func liveSession(for app: SimulatorApp) -> Session? {
-        workspace.liveSessions.first { $0.bundleID == app.bundleID && $0.info?.simulatorUDID == deviceID }
+        guard let deviceID else { return nil }
+        return workspace.liveSessions.first {
+            SimulatorProcesses.session(bundleID: $0.bundleID, isSimulator: $0.info?.isSimulator == true,
+                                       simulatorUDID: $0.info?.simulatorUDID, isApp: app.bundleID, on: deviceID)
+        }
     }
 
     private func reload() async {
@@ -276,7 +287,7 @@ private struct XcodeSchemeSetup: View {
                 .frame(width: 40, alignment: .leading)
                 .padding(.top, 2)
             Text(value)
-                .font(.system(size: 11.5, design: .monospaced))
+                .font(.code(size: 11.5))
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
             CopyButton(text: { value })
@@ -285,5 +296,32 @@ private struct XcodeSchemeSetup: View {
         }
         .padding(8)
         .background(Color.well, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+}
+
+/// A Simulator app's home-screen icon, or its initial on a colour of its own.
+struct SimulatorAppIcon: View {
+    let app: SimulatorApp
+    let image: NSImage?
+    var size: CGFloat = 32
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
+        Group {
+            if let image {
+                Image(nsImage: image).resizable().interpolation(.high)
+            } else {
+                let tint = Palette.color(for: app.bundleID)
+                ZStack {
+                    LinearGradient(colors: [tint.opacity(0.85), tint], startPoint: .top, endPoint: .bottom)
+                    Text(String(app.name.prefix(1)).uppercased())
+                        .font(.system(size: size * 0.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(.black.opacity(0.08), lineWidth: 0.5))
     }
 }

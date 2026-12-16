@@ -61,77 +61,89 @@ struct NetworkView: View {
     private var selected: HTTPTransaction? { store.transactions.first { $0.id == selection } }
 
     var body: some View {
-        VStack(spacing: 0) {
-            filterBar
-            Table(rows, selection: $selection, sortOrder: $sortOrder) {
-                TableColumn("Status", value: \.sortStatus) { StatusBadge(transaction: $0) }
-                    .width(min: 40, ideal: 58, max: 70)
-                TableColumn("Method", value: \.method) { MethodBadge(method: $0.method) }
-                    .width(min: 48, ideal: 64, max: 80)
-                TableColumn("URL", value: \.url) { transaction in
-                    // The host stays whole; the path gives way when space is short.
-                    HStack(spacing: 0) {
-                        Text(transaction.host)
-                            .foregroundStyle(.secondary)
-                            .layoutPriority(1)
-                        Text(transaction.pathAndQuery)
-                            .truncationMode(.middle)
-                        if let operation = transaction.graphQLOperation {
-                            Badge(text: operation, color: .pink)
-                                .padding(.leading, 6)
-                                .layoutPriority(2)
+        Table(rows, selection: $selection, sortOrder: $sortOrder) {
+            TableColumn("Status", value: \.sortStatus) { StatusBadge(transaction: $0) }
+                .width(min: 40, ideal: 58, max: 70)
+            TableColumn("Method", value: \.method) { MethodBadge(method: $0.method) }
+                .width(min: 48, ideal: 64, max: 80)
+            TableColumn("URL", value: \.url) { transaction in
+                // The path, which tells requests to one host apart, keeps its room. When the
+                // whole address doesn't fit, the host shrinks to its first label ("api",
+                // "cdn"); the inspector and the tooltip have the rest.
+                HStack(spacing: 0) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 6) {
+                            Text(transaction.host).foregroundStyle(.secondary)
+                            Text(transaction.pathAndQuery)
                         }
-                        if transaction.mockRuleID != nil {
-                            Badge(text: "MOCK", color: .purple)
-                                .padding(.leading, 6)
-                                .layoutPriority(2)
-                                .help("Answered by a mock rule; the network wasn't asked.")
+                        .fixedSize()
+                        HStack(spacing: 6) {
+                            Text(Self.shortHost(transaction.host)).foregroundStyle(.secondary).fixedSize()
+                            Text(transaction.pathAndQuery).truncationMode(.middle)
                         }
                     }
-                    .font(.system(.body, design: .monospaced))
-                    .lineLimit(1)
+                    .help(transaction.url)
+                    .layoutPriority(1)
+                    if let operation = transaction.graphQLOperation {
+                        Badge(text: operation, color: .indigo)
+                            .padding(.leading, 6)
+                            .layoutPriority(2)
+                    }
+                    if transaction.mockRuleID != nil {
+                        Badge(text: "MOCK", color: .purple)
+                            .padding(.leading, 6)
+                            .layoutPriority(2)
+                            .help("Answered by a mock rule; the network wasn't asked.")
+                    }
                 }
-                .width(min: 100, ideal: 520)
-                TableColumn("Duration", value: \.sortDuration) { transaction in
-                    DurationCell(duration: transaction.duration, slowest: slowest)
-                }
-                .width(min: 64, ideal: 96, max: 160)
-                TableColumn("Size", value: \.responseSize) { transaction in
-                    Text(transaction.responseBody == nil ? "—" : Format.compactBytes(transaction.responseSize))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
-                .width(min: 48, ideal: 64, max: 90)
-                TableColumn("Time", value: \.startDate) { transaction in
-                    Text(Format.time(transaction.startDate))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .help(Format.clock(transaction.startDate))
-                }
-                .width(min: 60, ideal: 72, max: 100)
+                .font(.code(.body))
+                .lineLimit(1)
             }
-            .contextMenu(forSelectionType: HTTPTransaction.ID.self) { ids in
-                if let transaction = store.transactions.first(where: { ids.contains($0.id) }) {
-                    Button("Copy URL") { Pasteboard.copy(transaction.url) }
-                    Button("Copy as cURL") { Pasteboard.copy(transaction.curlCommand) }
-                    if let body = transaction.responseBody, let text = String(data: body.data, encoding: .utf8) {
-                        Button("Copy Response Body") { Pasteboard.copy(text) }
-                    }
-                    Divider()
-                    // Only the captured prefix of a truncated body was recorded; a mock of it would
-                    // hand the app a cut-off response.
-                    let isTruncated = transaction.responseBody?.isTruncated == true
-                    Button(isTruncated ? "Mock This Response… (body too large to copy)" : "Mock This Response…") {
-                        mocksSheet = MocksSheet(draft: MockRule(recreating: transaction))
-                    }
-                    .disabled(!session.supportsMocks || isTruncated)
-                    if let id = transaction.mockRuleID, session.mocks.contains(where: { $0.id == id }) {
-                        Button("Show Mock Rule") { mocksSheet = MocksSheet() }
-                    }
-                }
+            .width(min: 100, ideal: 520)
+            TableColumn("Duration", value: \.sortDuration) { transaction in
+                DurationCell(duration: transaction.duration, slowest: slowest)
             }
-            .overlay { emptyState }
+            .width(min: 64, ideal: 96, max: 160)
+            TableColumn("Size", value: \.responseSize) { transaction in
+                Text(transaction.responseBody == nil ? "—" : Format.compactBytes(transaction.responseSize))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            .width(min: 48, ideal: 64, max: 90)
+            .alignment(.numeric)
+            TableColumn("Time", value: \.startDate) { transaction in
+                Text(Format.time(transaction.startDate))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .help(Format.clock(transaction.startDate))
+            }
+            .width(min: 60, ideal: 72, max: 100)
         }
+        // The table measures rows when it first shows them; rows inserted later get this height.
+        // It matches what the badges need, so every row is the same height however it arrived.
+        .environment(\.defaultMinListRowHeight, 26)
+        .contextMenu(forSelectionType: HTTPTransaction.ID.self) { ids in
+            if let transaction = store.transactions.first(where: { ids.contains($0.id) }) {
+                Button("Copy URL") { Pasteboard.copy(transaction.url) }
+                Button("Copy as cURL") { Pasteboard.copy(transaction.curlCommand) }
+                if let body = transaction.responseBody, let text = String(data: body.data, encoding: .utf8) {
+                    Button("Copy Response Body") { Pasteboard.copy(text) }
+                }
+                Divider()
+                // Only the captured prefix of a truncated body was recorded; a mock of it would
+                // hand the app a cut-off response.
+                let isTruncated = transaction.responseBody?.isTruncated == true
+                Button(isTruncated ? "Mock This Response… (body too large to copy)" : "Mock This Response…") {
+                    mocksSheet = MocksSheet(draft: MockRule(recreating: transaction))
+                }
+                .disabled(!session.supportsMocks || isTruncated)
+                if let id = transaction.mockRuleID, session.mocks.contains(where: { $0.id == id }) {
+                    Button("Show Mock Rule") { mocksSheet = MocksSheet() }
+                }
+            }
+        }
+        .overlay { emptyState }
+        .filters { filterContent }
         .searchable(text: $query, placement: .toolbar, prompt: "Filter URLs")
         #if DEBUG
         .task { if snapshotSelectsFirstRow { selection = rows.first { $0.method == "POST" }?.id ?? rows.first?.id } }
@@ -175,11 +187,21 @@ struct NetworkView: View {
         }
     }
 
-    private var filterBar: some View {
+    /// `api.brew.coffee` → `api`: enough to tell hosts apart in a narrow column. An IP address
+    /// stays whole: its first number tells nothing apart.
+    static func shortHost(_ host: String) -> String {
+        let labels = host.split(separator: ".")
+        guard labels.count > 2, !labels.allSatisfy({ $0.allSatisfy(\.isNumber) }) else { return host }
+        return String(labels[0])
+    }
+
+    private var filterContent: some View {
         HStack(spacing: 12) {
             Picker("Filter", selection: $filter) {
                 ForEach(Filter.allCases) { filter in
-                    Text(label(for: filter)).tag(filter)
+                    // Counts stay out of the segments: a label that changes as requests come and go
+                    // would resize every segment of the control while you watch.
+                    Text(filter.rawValue).tag(filter)
                 }
             }
             .pickerStyle(.segmented)
@@ -200,20 +222,18 @@ struct NetworkView: View {
             .fixedSize()
 
             Spacer()
-            Text("\(rows.count) requests · \(Format.bytes(store.totalBytes)) received")
+            Text(summary)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
         }
-        .filterBar()
     }
 
-    private func label(for filter: Filter) -> String {
-        switch filter {
-        case .all: "All"
-        case .failed: store.failedCount > 0 ? "Failed (\(store.failedCount))" : "Failed"
-        case .pending: store.pendingCount > 0 ? "Pending (\(store.pendingCount))" : "Pending"
-        }
+    private var summary: String {
+        var parts = [rows.count == 1 ? "1 request" : "\(rows.count) requests"]
+        if store.failedCount > 0 { parts.append("\(store.failedCount) failed") }
+        parts.append("\(Format.bytes(store.totalBytes)) received")
+        return parts.joined(separator: " · ")
     }
 
     @ViewBuilder private var emptyState: some View {
@@ -281,23 +301,27 @@ struct TransactionDetailView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 MethodBadge(method: transaction.method)
-                if let operation = transaction.graphQLOperation {
-                    Badge(text: "GraphQL · \(operation)", color: .pink)
-                }
                 Text(transaction.statusText)
                     .font(.headline)
                     .foregroundStyle(transaction.statusColor)
-                Spacer()
+                    .lineLimit(1)
+                Spacer(minLength: 8)
                 if let duration = transaction.duration {
                     Label(Format.duration(duration), systemImage: "stopwatch")
                         .font(.callout.monospacedDigit())
                         .foregroundStyle(.secondary)
+                        .fixedSize()
                 }
             }
             Text(transaction.url)
-                .font(.system(.callout, design: .monospaced))
+                .font(.code(.callout))
                 .textSelection(.enabled)
                 .lineLimit(5)
+            // On a line of its own: next to the method and status, a long operation name made
+            // the inspector wider than the window has room for, pushing the window's edges out.
+            if let operation = transaction.graphQLOperation {
+                Badge(text: "GraphQL · \(operation)", color: .indigo)
+            }
             if let mockTitle {
                 Label("Answered by mock: \(mockTitle)", systemImage: "theatermasks.fill")
                     .font(.callout)
@@ -309,7 +333,7 @@ struct TransactionDetailView: View {
                 // The next hop is its own row; this one ended by being followed.
                 Label {
                     Text(target)
-                        .font(.system(.callout, design: .monospaced))
+                        .font(.code(.callout))
                         .textSelection(.enabled)
                         .lineLimit(3)
                 } icon: {
@@ -352,7 +376,7 @@ private struct BodyView: View {
                 HStack(spacing: 8) {
                     if let type = content.contentType {
                         Text(type)
-                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .font(.code(size: 10.5, weight: .semibold))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -424,7 +448,7 @@ private struct HeadersView: View {
                             Text(header.value)
                                 .textSelection(.enabled)
                         }
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(.code(size: 12))
                     }
                 }
             }
@@ -433,6 +457,10 @@ private struct HeadersView: View {
 }
 
 /// Duration text over a thin bar scaled to the slowest request — slow calls stand out at a glance.
+///
+/// The bar is an overlay below the text rather than a second line: the table measures a row's
+/// height only when it first shows its rows, so requests arriving later would get the standard
+/// height and a stacked bar would spill into the next row. As an overlay, every row is the same.
 private struct DurationCell: View {
     let duration: TimeInterval?
     let slowest: TimeInterval
@@ -441,18 +469,20 @@ private struct DurationCell: View {
         if let duration {
             let fraction = min(max(duration / max(slowest, 0.001), 0.04), 1)
             let color: Color = duration > 1 ? .orange : duration > 0.4 ? .yellow : .green
-            VStack(alignment: .leading, spacing: 3) {
-                Text(Format.duration(duration))
-                    .monospacedDigit()
-                    .foregroundStyle(duration > 1 ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
-                GeometryReader { proxy in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.primary.opacity(0.08))
-                        Capsule().fill(color.gradient).frame(width: max(proxy.size.width * fraction, 3))
+            Text(Format.duration(duration))
+                .monospacedDigit()
+                .foregroundStyle(duration > 1 ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .bottomLeading) {
+                    GeometryReader { proxy in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.primary.opacity(0.08))
+                            Capsule().fill(color.gradient).frame(width: max(proxy.size.width * fraction, 3))
+                        }
                     }
+                    .frame(height: 2)
+                    .offset(y: 3)
                 }
-                .frame(height: 3)
-            }
         } else {
             Text("—").foregroundStyle(.secondary)
         }

@@ -3,14 +3,20 @@
 //  Copyright © 2026 Ivan Basai. Licensed under the MIT License.
 //
 
+import AppKit
+import LanternHost
 import SwiftUI
 
 @main
 struct LanternApp: App {
-    @State private var workspace = Workspace()
+    @State private var workspace = Workspace(mocks: Workspace.isIsolated ? MockStore(fileURL: nil) : MockStore())
     @State private var mcpHost = MCPHost()
 
     init() {
+        // `-isolatedAppearance light|dark`: screenshots in either appearance, whatever this Mac uses.
+        if Workspace.isIsolated, let appearance = UserDefaults.standard.string(forKey: "isolatedAppearance") {
+            NSApplication.shared.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua)
+        }
         #if DEBUG
         Snapshot.renderIfRequested()
         #endif
@@ -23,7 +29,7 @@ struct LanternApp: App {
                 .frame(minWidth: 1040, minHeight: 600)
                 .task {
                     workspace.start()
-                    mcpHost.start(serving: workspace)
+                    if !Workspace.isIsolated { mcpHost.start(serving: workspace) }
                 }
         }
         .defaultSize(width: 1320, height: 820)
@@ -32,7 +38,7 @@ struct LanternApp: App {
             SidebarCommands()
             InspectorCommands()
             CommandGroup(after: .newItem) {
-                Button("Inspect Simulator App…") { workspace.isShowingSimulatorApps = true }
+                Button("Inspect Simulator App…") { workspace.showSimulatorApps() }
                     .keyboardShortcut("l", modifiers: [.command, .shift])
                 Button("Open Demo App") { workspace.openDemo() }
                     .keyboardShortcut("d", modifiers: [.command, .shift])

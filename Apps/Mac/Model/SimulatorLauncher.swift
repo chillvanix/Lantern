@@ -6,6 +6,7 @@
 import AppKit
 import CryptoKit
 import Foundation
+import LanternHost
 
 /// A booted iOS Simulator.
 nonisolated struct SimulatorDevice: Identifiable, Hashable, Sendable {
@@ -97,6 +98,13 @@ enum SimulatorLauncher {
         let result = try await Simctl.run(["listapps", udid])
         guard result.status == 0 else { throw Failure(message: explain(result.output, status: result.status)) }
         return parseApps(Data(result.output.utf8))
+    }
+
+    /// Bundle IDs of the apps running on the Simulator right now, system apps included.
+    static func runningBundleIDs(on udid: String) async throws -> Set<String> {
+        let result = try await Simctl.run(["spawn", udid, "launchctl", "list"])
+        guard result.status == 0 else { throw Failure(message: explain(result.output, status: result.status)) }
+        return SimulatorProcesses.runningBundleIDs(inLaunchctlList: result.output)
     }
 
     /// Quits the app if it's running and launches it again with Lantern inside.
