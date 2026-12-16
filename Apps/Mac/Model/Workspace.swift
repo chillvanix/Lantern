@@ -12,9 +12,14 @@ import Observation
 
 /// All sessions the Mac app knows about, and the discovery that finds them:
 ///
-/// - **This Mac** — probes the loopback port range every couple of seconds (Simulator
-///   apps share the Mac's loopback; so do Mac apps using the SDK).
-/// - **USB** — asks usbmuxd for cabled devices and probes the same ports through it.
+/// - **This Mac** — probes the loopback port range ten times a second (Simulator apps share
+///   the Mac's loopback; so do Mac apps using the SDK).
+/// - **USB** — asks usbmuxd for cabled devices and probes the same ports through it: the two
+///   ports a newly launched app would take ten times a second (fifty, right after an app on the
+///   device went away), all of them less often.
+///
+/// Finding an app fast matters beyond the sidebar: its mock rules reach it only once Lantern
+/// has connected, so a request the app makes before then goes to the network.
 ///
 /// Main-actor isolated, so `Sendable`: the MCP server's connections hold it from other
 /// threads and call into it on the main actor (`Workspace+Inspector.swift`). Implied by the
@@ -108,7 +113,28 @@ final class Workspace: Sendable {
     /// Less often than discovery: each look is two `simctl` calls per booted Simulator.
     private let simulatorInterval: Duration = .seconds(4)
     private let recentLimit = 12
-    private let scanInterval: Duration = .seconds(1.5)
+    /// A probe of a free loopback port is one refused `connect()`, so they can be frequent.
+    private let scanInterval: Duration = .milliseconds(100)
+    @ObservationIgnored private var usbScanTask: Task<Void, Never>?
+    /// How often USB devices are listed again and all ports probed, those of apps Lantern won't link included.
+    private let fullScanInterval: Duration = .milliseconds(1_500)
+    /// A USB probe is a round trip through usbmuxd (about 0.7 ms): every 100 ms costs usbmuxd
+    /// about 1% of a core, every 20 ms about 6%. So 20 ms only for a while after an app on that
+    /// device went away, which is when one is about to launch again (Xcode's Run quits the old one).
+    @ObservationIgnored private var expectingRelaunch: [Int: ContinuousClock.Instant] = [:]
+    private let relaunchWindow: Duration = .seconds(30)
+    private var usbScanInterval: Duration {
+        let now = ContinuousClock.now
+        return expectingRelaunch.values.contains { $0 > now } ? .milliseconds(20) : .milliseconds(100)
+    }
+    @ObservationIgnored private var usbDevices: [USBDevice] = []
+    /// Apps on this Mac's loopback ring it as soon as they listen; see `Doorbell`.
+    @ObservationIgnored private var doorbell: Doorbell?
+    @ObservationIgnored private var isScanningLoopback = false
+    @ObservationIgnored private var loopbackRescanNeeded = false
+    @ObservationIgnored private var lastFullLoopbackScan: ContinuousClock.Instant?
+    /// Links that brought an app (their hello came): when one on USB closes, a relaunch is likely.
+    @ObservationIgnored private var adoptedLinks: Set<ObjectIdentifier> = []
 
     var selectedSession: Session? { sessions.first { $0.id == selection } }
     var liveSessions: [Session] { sessions.filter { !$0.status.isDisconnected } }
@@ -135,10 +161,23 @@ final class Workspace: Sendable {
         guard scanTask == nil, !Self.isIsolated else { return }
         // Keeps the library that Xcode schemes point at in step with this version of Lantern.
         Task.detached { _ = try? SimulatorLauncher.installLibrary() }
+        doorbell = try? Doorbell { [weak self] in
+            Task { @MainActor in await self?.scanLoopback() }
+        }
+        doorbell?.start()
         scanTask = Task { [weak self] in
             while !Task.isCancelled {
-                await self?.scan()
+                await self?.scanLoopback()
                 try? await Task.sleep(for: self?.scanInterval ?? .seconds(2))
+            }
+        }
+        usbScanTask = Task { [weak self] in
+            var lastFullScan: ContinuousClock.Instant?
+            while !Task.isCancelled {
+                let isFull = lastFullScan.map { ContinuousClock.now - $0 >= self?.fullScanInterval ?? .zero } ?? true
+                if isFull { lastFullScan = .now }
+                await self?.scanUSB(isFull: isFull)
+                try? await Task.sleep(for: self?.usbScanInterval ?? .seconds(2))
             }
         }
         simulatorTask = Task { [weak self] in
@@ -256,27 +295,63 @@ final class Workspace: Sendable {
 
     // MARK: - Loopback and USB
 
-    private func scan() async {
+    /// A ring during a scan runs one more after it: the app that rang may have bound its port
+    /// after this scan probed it. Rings can't make it scan more than about 100 times a second.
+    private func scanLoopback() async {
+        guard !isScanningLoopback else {
+            loopbackRescanNeeded = true
+            return
+        }
+        isScanningLoopback = true
+        defer { isScanningLoopback = false }
+        var started = ContinuousClock.now
+        repeat {
+            loopbackRescanNeeded = false
+            started = .now
+            let isFull = lastFullLoopbackScan.map { started - $0 >= fullScanInterval } ?? true
+            if isFull { lastFullLoopbackScan = started }
+            await probeLoopback(isFull: isFull)
+            if loopbackRescanNeeded { try? await Task.sleep(until: started + .milliseconds(10)) }
+        } while loopbackRescanNeeded
+    }
+
+    /// Ports of apps Lantern won't link (another protocol version, a UI test run) are probed
+    /// only by full scans, to notice them going away: each probe costs the app an accepted
+    /// connection.
+    private func probeLoopback(isFull: Bool) async {
         // Probe quietly first; only open a real connection where something listens.
         let unlinked = LanternService.localPorts.filter { links[.simulator(port: $0)] == nil }
-        let listening = await Task.detached { unlinked.filter(LoopbackProbe.isListening) }.value
+        let probed = isFull ? unlinked : unlinked.filter {
+            incompatibleApps[.simulator(port: $0)] == nil && !testRunRoutes.contains(.simulator(port: $0))
+        }
+        let listening = await Task.detached { probed.filter(LoopbackProbe.isListening) }.value
         forgetIncompatible { route in
-            if case .simulator(let port) = route { !listening.contains(port) } else { false }
+            if case .simulator(let port) = route { probed.contains(port) && !listening.contains(port) } else { false }
         }
         for port in listening where incompatibleApps[.simulator(port: port)] == nil && !testRunRoutes.contains(.simulator(port: port)) {
             guard let nwPort = NWEndpoint.Port(rawValue: port) else { continue }
             open(.simulator(port: port)) { WireConnection(to: .hostPort(host: .ipv4(.loopback), port: nwPort)) }
         }
 
-        let devices = await Task.detached { ((try? USBMux.listDevices()) ?? []).filter(\.isUSB) }.value
-        usbDeviceCount = devices.count
-        for device in devices {
+    }
+
+    private func scanUSB(isFull: Bool) async {
+        if isFull {
+            usbDevices = await Task.detached { ((try? USBMux.listDevices()) ?? []).filter(\.isUSB) }.value
+            usbDeviceCount = usbDevices.count
+        }
+        for device in usbDevices {
+            // Each probe is a round trip through usbmuxd, so between full scans only the two
+            // lowest ports nothing holds: an app takes the first free one when it launches.
             let unlinked = LanternService.localPorts.filter { links[.usb(deviceID: device.id, port: $0)] == nil }
+            let probed = isFull ? unlinked : Array(unlinked.filter {
+                incompatibleApps[.usb(deviceID: device.id, port: $0)] == nil && !testRunRoutes.contains(.usb(deviceID: device.id, port: $0))
+            }.prefix(2))
             let listening = await Task.detached {
-                unlinked.filter { USBMux.isListening(deviceID: device.id, port: $0) }
+                probed.filter { USBMux.isListening(deviceID: device.id, port: $0) }
             }.value
             forgetIncompatible { route in
-                if case .usb(device.id, let port) = route { !listening.contains(port) } else { false }
+                if case .usb(device.id, let port) = route { probed.contains(port) && !listening.contains(port) } else { false }
             }
             for port in listening where incompatibleApps[.usb(deviceID: device.id, port: port)] == nil {
                 open(.usb(deviceID: device.id, port: port)) { USBMux.connection(toDevice: device.id, port: port) }
@@ -305,8 +380,10 @@ final class Workspace: Sendable {
             // Already linked (a duplicate probe raced the first one): keep the first.
             guard !existing.hasLiveLink else { return nil }
             existing.attach(link)
+            adoptedLinks.insert(ObjectIdentifier(link))
             return existing
         }
+        adoptedLinks.insert(ObjectIdentifier(link))
         let session = Session(info: info)
         session.mockStore = mocks
         session.attach(link)
@@ -336,8 +413,14 @@ final class Workspace: Sendable {
 
     /// The next scan finds the app again if it's still there.
     private func linkDidClose(_ link: Link, reason: String?) {
+        let hadApp = adoptedLinks.remove(ObjectIdentifier(link)) != nil
         guard links[link.route] === link else { return }
         links[link.route] = nil
+        // Only an app that had connected: a stranger on the port would otherwise keep the fast
+        // pace on, its link closing again after every hello timeout.
+        if hadApp, case .usb(let deviceID, _) = link.route {
+            expectingRelaunch[deviceID] = .now + relaunchWindow
+        }
     }
 
     /// When the selected app is relaunched from Xcode, jump to its new session.

@@ -94,7 +94,7 @@ public enum Lantern {
     static let runtime = LanternRuntime()
 
     private enum Command: Sendable {
-        case start(Configuration)
+        case start(Configuration, DeviceDescription?)
         case stop
     }
 
@@ -104,7 +104,7 @@ public enum Lantern {
         Task {
             for await command in stream {
                 switch command {
-                case .start(let configuration): await runtime.start(configuration)
+                case .start(let configuration, let device): await runtime.start(configuration, device: device)
                 case .stop: await runtime.stop()
                 }
             }
@@ -128,7 +128,16 @@ public enum Lantern {
         if configuration.features.contains(.logs), configuration.capturesStandardOutput {
             StandardOutputCapture.start(into: LogBuffer.shared)
         }
-        commands.yield(.start(configuration))
+        // Apps call this on the main thread, where reading the device (`UIDevice`) takes
+        // microseconds. Read later from the runtime, it would wait for the main thread to finish
+        // launching the app, and Lantern couldn't connect (or send mock rules) until then.
+        // On macOS the runtime reads it off the main thread anyway.
+        #if canImport(UIKit)
+        let device = Thread.isMainThread ? MainActor.assumeIsolated { DeviceDescription.current } : nil
+        #else
+        let device: DeviceDescription? = nil
+        #endif
+        commands.yield(.start(configuration, device))
     }
 
     /// Stops listening and disconnects all hosts.
