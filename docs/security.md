@@ -20,4 +20,6 @@ A debugging backdoor is still a backdoor, so Lantern is built to be safe to leav
 
 **Defensive on both ends.** Hosts can send at most 1 MB per message to an app; file paths are resolved with symlinks and anything outside the sandbox is refused; the Mac app ignores a link until it receives a valid hello, never traps on duplicate ids in device data, and caps the size of images it decodes. Sensitive headers are redacted by default.
 
+**The doorbell carries nothing.** Lantern for Mac also listens on `127.0.0.1:47209`: an app in a Simulator connects there and hangs up as soon as it listens, so Lantern finds it at once. No data is read; a connection only makes Lantern probe the app ports sooner, as it does ten times a second anyway.
+
 **Threat model, honestly:** on a device, another app could connect to the loopback port while a debug build is running. On a Mac, so can any local process. Both need code already running on your machine, and only debug builds are affected.

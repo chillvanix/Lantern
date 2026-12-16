@@ -28,6 +28,11 @@ app  → host  app: incompatible(Incompatibility)  versions differ — then the 
 6. **History before live updates.** Live updates that happen while a new host is receiving its
    initial state are held back and sent after it, in order — so an update can never be
    overwritten by an older history chunk.
+7. **A plugin gets the host's messages once its own initial state is out.** The app keeps reading
+   while its plugins send their initial state, one after another, the network plugin first; a
+   message to a plugin that hasn't finished waits for it, so a reply never comes before that
+   plugin's initial state. The host's mock rules, sent right after the hello, therefore apply
+   without waiting for the other plugins' history.
 
 **What never changes.** `app.hello` (both directions) and `app.incompatible` are how two
 versions discover they disagree, so their shape is frozen: fields may be added as optional,
