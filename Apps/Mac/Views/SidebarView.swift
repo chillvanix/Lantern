@@ -319,6 +319,7 @@ private struct DiscoveryFooter: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Divider()
+            UpdateBanner()
             HStack(spacing: 8) {
                 Image(systemName: "antenna.radiowaves.left.and.right")
                     .foregroundStyle(Color.lantern)

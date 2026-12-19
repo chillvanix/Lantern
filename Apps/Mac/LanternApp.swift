@@ -11,6 +11,7 @@ import SwiftUI
 struct LanternApp: App {
     @State private var workspace = Workspace(mocks: Workspace.isIsolated ? MockStore(fileURL: nil) : MockStore())
     @State private var mcpHost = MCPHost()
+    @State private var updater = Updater()
 
     init() {
         // `-isolatedAppearance light|dark`: screenshots in either appearance, whatever this Mac uses.
@@ -26,15 +27,22 @@ struct LanternApp: App {
         Window("Lantern", id: "main") {
             ContentView()
                 .environment(workspace)
+                .environment(updater)
                 .frame(minWidth: 1040, minHeight: 600)
                 .task {
                     workspace.start()
                     if !Workspace.isIsolated { mcpHost.start(serving: workspace) }
+                    updater.start()
                 }
+                .updateAlerts(updater)
         }
         .defaultSize(width: 1320, height: 820)
         .windowToolbarStyle(.unified)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { updater.checkFromMenu() }
+                Toggle("Check for Updates Automatically", isOn: $updater.checksAutomatically)
+            }
             SidebarCommands()
             InspectorCommands()
             CommandGroup(after: .newItem) {
