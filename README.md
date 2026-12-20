@@ -50,6 +50,10 @@ Or download the notarized DMG from [Releases](https://github.com/chillvanix/Lant
 lives outside the Mac App Store because it talks to `usbmuxd` and runs `simctl`, which the App Store
 sandbox doesn't allow.
 
+Once a day Lantern asks GitHub for its latest release and says so at the foot of the sidebar when
+there's a newer one. Installed with Homebrew, **Update** quits Lantern, runs `brew upgrade` and opens
+it again. Turn the check off under *Lantern → Check for Updates Automatically*.
+
 ## Quick start
 
 **In a Simulator, no code changes.** Apps running in a Simulator show in Lantern's sidebar under
