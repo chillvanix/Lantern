@@ -96,4 +96,25 @@ struct QueryTests {
               --data-raw '{"a":"b'\\''c"}'
             """)
     }
+
+    @Test func curlKeepsTheMethodOfARequestWithABody() {
+        #expect(transaction("https://a.test", method: "GET", body: "{}").curlCommand.contains("-X 'GET'"))
+        #expect(!transaction("https://a.test", method: "GET").curlCommand.contains("-X"))
+        #expect(transaction("https://a.test", method: "HEAD").curlCommand.contains("--head"))
+        #expect(!transaction("https://a.test", method: "HEAD").curlCommand.contains("-X"))
+    }
+
+    /// A cut or binary body mustn't be sent as if it were the whole one, nor left out unsaid.
+    @Test func curlReadsABodyItCannotHoldFromAFile() {
+        var cut = transaction("https://a.test", method: "POST", body: "abc")
+        cut.requestBody?.totalSize = 10
+        var binary = transaction("https://a.test", method: "POST", body: "abc")
+        binary.requestBody?.data = Data([0xFF, 0xD8])
+        binary.requestBody?.totalSize = 2
+        for request in [cut, binary] {
+            #expect(request.curlCommand.contains("--data-binary '@request-body'"))
+            #expect(request.curlNote?.contains("request-body") == true)
+        }
+        #expect(transaction("https://a.test", method: "POST", body: "abc").curlNote == nil)
+    }
 }

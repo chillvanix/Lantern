@@ -86,4 +86,33 @@ struct PlistValueTests {
         #expect(PlistValue.parse("forty-two", as: .integer) == nil)
         #expect(PlistValue.parse("maybe", as: .bool) == nil)
     }
+
+    /// Regression: one "never expires" date in the defaults left the whole tab empty.
+    @Test(arguments: [Double.infinity, -.infinity])
+    func anInfiniteDateSurvivesTheWire(interval: Double) throws {
+        let value = PlistValue.array([.date(Date(timeIntervalSinceReferenceDate: interval)), .integer(1)])
+        let received = try WireCoding.decoder.decode(PlistValue.self, from: WireCoding.encoder.encode(value))
+        #expect(received.isEquivalent(to: value))
+    }
+
+    /// Regression: encoding a value nested a few hundred deep overflowed the app's stack.
+    @Test func deepNestingIsCutShort() async throws {
+        var foundation: Any = "bottom"
+        for _ in 0..<500 { foundation = [foundation] }
+        let value = try #require(PlistValue(foundation: foundation))
+        let data = try WireCoding.encoder.encode(DefaultsSnapshot(suite: nil, entries: [.init(key: "deep", value: value)], availableSuites: []))
+        #expect(String(decoding: data, as: UTF8.self).contains("nested too deep"))
+        #expect(try WireCoding.decoder.decode(DefaultsSnapshot.self, from: data).entries.first?.value == value)
+    }
+
+    @Test func refusesToDecodeWhatIsNestedTooDeep() {
+        let depth = 200
+        let json = String(repeating: #"{"type":"array","value":["#, count: depth) + #"{"type":"integer","value":1}"# + String(repeating: "]}", count: depth)
+        #expect(throws: DecodingError.self) { try WireCoding.decoder.decode(PlistValue.self, from: Data(json.utf8)) }
+    }
+
+    @Test func anUnsignedIntegerOverTheLimitStaysPositive() {
+        #expect(PlistValue(foundation: NSNumber(value: UInt64.max)) == .double(Double(UInt64.max)))
+        #expect(PlistValue(foundation: NSNumber(value: Int64.min)) == .integer(.min))
+    }
 }

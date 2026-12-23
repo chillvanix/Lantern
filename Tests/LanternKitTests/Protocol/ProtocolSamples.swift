@@ -119,6 +119,7 @@ enum ProtocolSamples {
                 DefaultsEntry(key: "minZoom", value: .double(-.infinity)),
                 DefaultsEntry(key: "pushToken", value: .data(png)),
                 DefaultsEntry(key: "ratio", value: .double(.nan)),
+                DefaultsEntry(key: "subscriptionEnds", value: .date(Date(timeIntervalSinceReferenceDate: .infinity))),
                 DefaultsEntry(key: "tiny", value: .double(5e-324)),
             ],
             availableSuites: ["coffee.brew.ios.widget", "group.coffee.brew"]

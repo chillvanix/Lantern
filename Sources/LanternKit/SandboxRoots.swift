@@ -25,9 +25,9 @@ public struct SandboxRoots: Sendable {
     public let groups: [Root]
 
     public init(sandbox: URL, groupContainers: [String: URL] = [:]) {
-        self.sandbox = Root(prefix: "", url: sandbox.standardizedFileURL.resolvingSymlinksInPath())
+        self.sandbox = Root(prefix: "", url: Self.resolvingLinks(sandbox.standardizedFileURL))
         groups = groupContainers
-            .map { Root(prefix: "@" + $0.key, url: $0.value.standardizedFileURL.resolvingSymlinksInPath()) }
+            .map { Root(prefix: "@" + $0.key, url: Self.resolvingLinks($0.value.standardizedFileURL)) }
             .sorted { $0.prefix < $1.prefix }
     }
 
@@ -49,9 +49,9 @@ public struct SandboxRoots: Sendable {
         let joined = root.url.appending(path: rest).standardizedFileURL
         let url: URL
         if followingFinalLink || joined.path == root.url.path {
-            url = joined.resolvingSymlinksInPath()
+            url = Self.resolvingLinks(joined)
         } else {
-            url = joined.deletingLastPathComponent().resolvingSymlinksInPath().appending(path: joined.lastPathComponent)
+            url = Self.resolvingLinks(joined.deletingLastPathComponent()).appending(path: joined.lastPathComponent)
         }
         // Compare paths, not URLs: URL equality is sensitive to a trailing slash, which a
         // link pointing at an ancestor produces.
@@ -62,10 +62,26 @@ public struct SandboxRoots: Sendable {
         return (url, root)
     }
 
+    /// `url` with every symlink followed, also when it doesn't exist: Foundation then leaves the
+    /// links in its parent folders as they are, and `link-out/new.txt` would pass for a file inside.
+    private static func resolvingLinks(_ url: URL) -> URL {
+        var existing = url
+        var missing: [String] = []
+        while existing.pathComponents.count > 1, !FileManager.default.fileExists(atPath: existing.path) {
+            missing.append(existing.lastPathComponent)
+            existing.deleteLastPathComponent()
+        }
+        return missing.reversed().reduce(existing.resolvingSymlinksInPath()) { $0.appending(path: $1) }
+    }
+
     /// The wire path of a URL inside `root`. Doesn't resolve the final component, so a
     /// symlink keeps its own path instead of its target's.
     public func relativePath(of url: URL, in root: Root) -> String {
-        let path = url.standardizedFileURL.path
+        // Standardize the folder, not the URL: for a link whose target is missing Foundation keeps
+        // the `/private` that it removes from the root's path.
+        let path = url.path == root.url.path
+            ? root.url.path
+            : url.deletingLastPathComponent().standardizedFileURL.appending(path: url.lastPathComponent).path
         let relative = path.count > root.url.path.count ? String(path.dropFirst(root.url.path.count + 1)) : ""
         guard !root.prefix.isEmpty else { return relative }
         return relative.isEmpty ? root.prefix : root.prefix + "/" + relative

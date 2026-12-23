@@ -119,6 +119,13 @@
           }
         },
         {
+          "key" : "subscriptionEnds",
+          "value" : {
+            "type" : "date",
+            "value" : "+Infinity"
+          }
+        },
+        {
           "key" : "tiny",
           "value" : {
             "type" : "double",
