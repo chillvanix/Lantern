@@ -30,6 +30,14 @@ struct ChangeBufferTests {
         #expect(buffer.takePending().isEmpty)
     }
 
+    /// With no one taking the changes, ids of evicted elements used to pile up without end.
+    @Test func evictedElementsLeaveNothingBehind() {
+        let buffer = ChangeBuffer<Item>(capacity: 10)
+        for index in 0..<10_000 { buffer.upsert(Item(id: index, value: "")) }
+        #expect(buffer.pendingCount < 100)
+        #expect(buffer.takePending().map(\.id) == Array(9_990..<10_000))
+    }
+
     @Test func survivesConcurrentWriters() async {
         let buffer = ChangeBuffer<Item>(capacity: 10_000)
         await withTaskGroup(of: Void.self) { group in

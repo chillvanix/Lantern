@@ -66,4 +66,17 @@ struct StandardOutputCaptureTests {
     func recognisesUnifiedLogEchoes(line: String, isEcho: Bool) {
         #expect(StandardOutputCapture.isUnifiedLogEcho(line) == isEcho)
     }
+
+    /// Lines and the bytes between them, however the output was cut into reads.
+    @Test func keepsLinesWholeInABurst() async throws {
+        let buffer = ChangeBuffer<LogEntry>(capacity: Self.capacity)
+        StandardOutputCapture.start(into: buffer)
+        let marker = "lantern-burst-\(UUID().uuidString.prefix(6))"
+        for index in 0..<500 { print("\(marker) \(index) кава") }
+        print(marker)
+        try await Self.waitFor(marker, in: buffer)
+        StandardOutputCapture.stop()
+        let lines = buffer.history().map(\.message).filter { $0.hasPrefix(marker + " ") }
+        #expect(lines == (0..<500).map { "\(marker) \($0) кава" })
+    }
 }

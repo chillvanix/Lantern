@@ -124,6 +124,7 @@ public enum Lantern {
                 redactedHeaders: configuration.redactedHeaders
             )
         }
+        if configuration.features.contains(.logs) { LogBuffer.setRecording(true) }
         // Same for stdout: anything printed right after `start()` must already be captured.
         if configuration.features.contains(.logs), configuration.capturesStandardOutput {
             StandardOutputCapture.start(into: LogBuffer.shared)
@@ -146,6 +147,7 @@ public enum Lantern {
         // Synchronously, mirroring `start()`: a queued runtime stop must not tear down the
         // capture of a `start()` that follows right after.
         StandardOutputCapture.stop()
+        LogBuffer.setRecording(false)
         commands.yield(.stop)
     }
 
@@ -156,7 +158,7 @@ public enum Lantern {
     }
 
     /// Writes a message to the Lantern console (and to the unified log, so it also
-    /// shows up in Xcode).
+    /// shows up in Xcode). While Lantern isn't running, only to the unified log.
     public static func log(
         _ message: @autoclosure () -> String,
         level: LogLevel = .info,
@@ -165,15 +167,17 @@ public enum Lantern {
         line: Int = #line
     ) {
         let text = message()
-        let file = fileID.split(separator: "/").last.map(String.init) ?? fileID
-        LogBuffer.shared.append(LogEntry(
-            level: level,
-            subsystem: Bundle.main.bundleIdentifier ?? "app",
-            category: category,
-            message: text,
-            origin: .lantern,
-            location: "\(file):\(line)"
-        ))
+        if LogBuffer.isRecording {
+            let file = fileID.split(separator: "/").last.map(String.init) ?? fileID
+            LogBuffer.shared.append(LogEntry(
+                level: level,
+                subsystem: Bundle.main.bundleIdentifier ?? "app",
+                category: category,
+                message: text,
+                origin: .lantern,
+                location: "\(file):\(line)"
+            ))
+        }
         Logger(subsystem: LogBuffer.ownSubsystem, category: category)
             .log(level: level.osLogType, "\(text, privacy: .public)")
     }

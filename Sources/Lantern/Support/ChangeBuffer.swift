@@ -102,7 +102,8 @@ final class ChangeBuffer<Element: Identifiable & Sendable>: Sendable where Eleme
                 state.pending.removeAll(keepingCapacity: true)
                 state.pendingSet.removeAll(keepingCapacity: true)
             }
-            return state.pending.compactMap { state.elements[$0] }
+            // Evicted ids stay in `pending` for a while, but not in the set.
+            return state.pending.compactMap { state.pendingSet.remove($0) == nil ? nil : state.elements[$0] }
         }
     }
 
@@ -110,6 +111,8 @@ final class ChangeBuffer<Element: Identifiable & Sendable>: Sendable where Eleme
         state.withLockUnchecked { $0 = State() }
     }
 
+    /// Ids kept for ``takePending()``, evicted ones included; for tests.
+    var pendingCount: Int { state.withLockUnchecked { $0.pending.count } }
     var totalCost: Int { state.withLockUnchecked { $0.totalCost } }
 
     private func setCost(_ newCost: Int, of id: Element.ID, in state: inout State) {
@@ -121,6 +124,13 @@ final class ChangeBuffer<Element: Identifiable & Sendable>: Sendable where Eleme
             let evicted = state.order.removeFirst()
             state.elements[evicted] = nil
             state.totalCost -= state.costs.removeValue(forKey: evicted) ?? 0
+            state.pendingSet.remove(evicted)
+        }
+        // With no one taking the changes, ids of evicted elements would pile up. Dropped once they
+        // are the larger part, so this costs little per change.
+        if state.pending.count > 64 + state.pendingSet.count * 2 {
+            let live = state.pendingSet
+            state.pending.removeAll { !live.contains($0) }
         }
     }
 }
