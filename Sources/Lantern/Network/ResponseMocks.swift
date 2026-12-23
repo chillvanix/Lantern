@@ -43,11 +43,18 @@ final class ResponseMocks: Sendable {
     static func response(for rule: MockRule, url: URL) -> HTTPURLResponse? {
         var fields: [String: String] = [:]
         for header in rule.headers where !header.name.trimmingCharacters(in: .whitespaces).isEmpty {
-            fields[header.name] = header.value
+            // One field per name, as the system reports a real response: repeated headers are joined.
+            let name = fields.keys.first { $0.caseInsensitiveCompare(header.name) == .orderedSame } ?? header.name
+            fields[name] = fields[name].map { "\($0), \(header.value)" } ?? header.value
         }
         if !fields.keys.contains(where: { $0.caseInsensitiveCompare("Content-Length") == .orderedSame }) {
             fields["Content-Length"] = "\(rule.body.count)"
         }
         return HTTPURLResponse(url: url, statusCode: rule.statusCode, httpVersion: "HTTP/1.1", headerFields: fields)
+    }
+
+    static func cookies(in response: HTTPURLResponse, url: URL) -> [HTTPCookie] {
+        guard let value = response.value(forHTTPHeaderField: "Set-Cookie") else { return [] }
+        return HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": value], for: url)
     }
 }

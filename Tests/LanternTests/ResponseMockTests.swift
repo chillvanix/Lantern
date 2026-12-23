@@ -156,6 +156,19 @@ struct ResponseMockTests {
         #expect(row(url)?.state == .failed)
     }
 
+    @Test func aMocksCookiesAreStored() async throws {
+        defer { ResponseMocks.shared.removeAll() }
+        let url = URL(string: "https://cookies.lantern.test/login")!
+        ResponseMocks.shared.replace(with: [MockRule(urlPattern: url.absoluteString, headers: [
+            HTTPHeader(name: "Set-Cookie", value: "session=abc; Path=/"), HTTPHeader(name: "set-cookie", value: "theme=dark; Path=/"),
+        ])])
+        _ = try await URLSession.shared.data(from: url)
+
+        let cookies = HTTPCookieStorage.shared.cookies(for: url) ?? []
+        defer { cookies.forEach(HTTPCookieStorage.shared.deleteCookie) }
+        #expect(Set(cookies.map { "\($0.name)=\($0.value)" }) == ["session=abc", "theme=dark"])
+    }
+
     /// A second Mac connecting with no rules mustn't wipe the first one's; each host's rules
     /// leave with it.
     @Test func rulesBelongToTheHostThatSentThem() async throws {
