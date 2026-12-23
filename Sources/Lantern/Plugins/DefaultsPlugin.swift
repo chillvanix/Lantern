@@ -49,11 +49,24 @@ actor DefaultsPlugin: DevicePlugin {
             watchedSuites.insert(suite)
             await hub?.send(DefaultsChannel.self, .snapshot(Self.snapshot(suite: suite, groups: groups)), to: peer)
         case .set(let key, let value, let suite):
-            Self.defaults(for: suite).set(value.foundationValue, forKey: key)
+            await Self.write(value, forKey: key, suite: suite)
             scheduleRefresh()
         case .remove(let key, let suite):
-            Self.defaults(for: suite).removeObject(forKey: key)
+            await Self.write(nil, forKey: key, suite: suite)
             scheduleRefresh()
+        }
+    }
+
+    /// Writes on the main thread, where the app itself does: `UserDefaults` calls its observers
+    /// (KVO, `didChangeNotification`, `@AppStorage`) on the thread that writes, and an app that
+    /// updates its UI from them would do so off the main thread.
+    @MainActor
+    static func write(_ value: PlistValue?, forKey key: String, suite: String?) {
+        let defaults = defaults(for: suite)
+        if let value {
+            defaults.set(value.foundationValue, forKey: key)
+        } else {
+            defaults.removeObject(forKey: key)
         }
     }
 
@@ -63,8 +76,10 @@ actor DefaultsPlugin: DevicePlugin {
         refreshTask = Task {
             try? await Task.sleep(for: .milliseconds(200))
             refreshTask = nil
+            // An app no one inspects pays nothing; a host that connects gets a fresh snapshot.
+            guard let hub, await hub.hasPeers() else { return }
             for suite in watchedSuites {
-                await hub?.send(DefaultsChannel.self, .snapshot(Self.snapshot(suite: suite, groups: groups)))
+                await hub.send(DefaultsChannel.self, .snapshot(Self.snapshot(suite: suite, groups: groups)))
             }
         }
     }
@@ -110,7 +125,13 @@ actor DefaultsPlugin: DevicePlugin {
         let local = files
             .filter { $0.hasSuffix(".plist") }
             .map { String($0.dropLast(".plist".count)) }
-            .filter { $0 != own && !$0.hasPrefix("com.apple.") }
+            .filter { $0 != own && !$0.hasPrefix("com.apple.") && isOwnSuite($0, hasContainer: FilesPlugin.hasContainer, bundleID: own) }
         return Array(Set(local + groups)).sorted()
+    }
+
+    /// A Mac app without the sandbox shares its Preferences folder with every other app. Of what's
+    /// there, only the suites named after the app are taken for its own.
+    static func isOwnSuite(_ suite: String, hasContainer: Bool, bundleID: String?) -> Bool {
+        hasContainer || bundleID.map { suite.hasPrefix($0 + ".") } ?? false
     }
 }

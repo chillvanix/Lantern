@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import os
 import Testing
 @testable import Lantern
 @testable import LanternKit
@@ -47,5 +48,36 @@ struct DefaultsPluginTests {
         }
 
         #expect(snapshot.contains("at", equivalentTo: sent))
+    }
+
+    /// Observers of `UserDefaults` run on the thread that writes, and apps update their UI there.
+    @Test func writesOnTheMainThread() async throws {
+        let suite = "dev.lantern.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let threads = OSAllocatedUnfairLock(initialState: [Bool]())
+        let observer = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: nil) { note in
+            guard (note.object as? UserDefaults)?.string(forKey: "theme") != nil else { return }
+            threads.withLock { $0.append(Thread.isMainThread) }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        let plugin = DefaultsPlugin()
+        await plugin.receive(try Envelope(DefaultsChannel.self, host: .set(key: "theme", value: .string("dark"), suite: suite)), from: UUID())
+
+        #expect(defaults.string(forKey: "theme") == "dark")
+        let onMain = threads.withLock { $0 }
+        #expect(!onMain.isEmpty && onMain.allSatisfy { $0 })
+        await plugin.receive(try Envelope(DefaultsChannel.self, host: .remove(key: "theme", suite: suite)), from: UUID())
+        #expect(defaults.string(forKey: "theme") == nil)
+    }
+
+    /// An unsandboxed Mac app's Preferences folder holds every other app's defaults too.
+    @Test func offersOnlyTheAppsOwnSuitesWithoutAContainer() {
+        #expect(DefaultsPlugin.isOwnSuite("com.other.app", hasContainer: true, bundleID: "com.coffee.brew"))
+        #expect(!DefaultsPlugin.isOwnSuite("com.other.app", hasContainer: false, bundleID: "com.coffee.brew"))
+        #expect(!DefaultsPlugin.isOwnSuite("com.coffee.brewery", hasContainer: false, bundleID: "com.coffee.brew"))
+        #expect(DefaultsPlugin.isOwnSuite("com.coffee.brew.shared", hasContainer: false, bundleID: "com.coffee.brew"))
+        #expect(!DefaultsPlugin.isOwnSuite("com.other.app", hasContainer: false, bundleID: nil))
     }
 }
