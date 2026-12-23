@@ -52,8 +52,15 @@ actor DatabasePlugin: DevicePlugin {
     func peerDidConnect(_ peer: PeerID) async {}
 
     func receive(_ envelope: Envelope, from peer: PeerID) async {
-        guard let message = try? envelope.hostMessage(of: DatabaseChannel.self),
-              let answer = await handle(message, from: peer) else { return }
+        guard let message = try? envelope.hostMessage(of: DatabaseChannel.self) else { return }
+        if case .watch = message { return await answer(message, from: peer) } // in the order they came
+        // In a task of its own: the runtime delivers a host's messages one after another, so
+        // waiting here would hold up everything else the host asks for while a statement runs.
+        Task { await answer(message, from: peer) }
+    }
+
+    private func answer(_ message: DatabaseChannel.HostMessage, from peer: PeerID) async {
+        guard let answer = await handle(message, from: peer) else { return }
         await hub?.send(DatabaseChannel.self, answer, to: peer)
     }
 
@@ -123,13 +130,13 @@ actor DatabasePlugin: DevicePlugin {
             return .databases((try? await SQLiteReader.perform { roots.findDatabases() }) ?? [])
         case .schema(let path):
             do {
-                return .schema(try await SQLiteReader.perform { try SQLiteReader.schema(of: roots.resolve(path).url, path: path) })
+                return .schema(try await SQLiteReader.perform { try SQLiteReader.schema(of: roots.resolve(path).url, path: path, reader: .app) })
             } catch {
                 return .failure(path: path, requestID: nil, message: error.localizedDescription)
             }
         case .query(let query):
             do {
-                return .result(try await SQLiteReader.perform { try SQLiteReader.run(query, on: roots.resolve(query.path).url) })
+                return .result(try await SQLiteReader.perform { try SQLiteReader.run(query, on: roots.resolve(query.path).url, reader: .app) })
             } catch {
                 return .failure(path: query.path, requestID: query.id, message: error.localizedDescription)
             }

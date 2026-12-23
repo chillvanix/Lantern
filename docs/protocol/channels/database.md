@@ -86,8 +86,14 @@ stays a small part of a result. The value then carries `totalSize`, the full siz
 So that reading never gets in the app's way, every request opens its own connection and closes
 it before answering:
 
-- read-only (`SQLITE_OPEN_READONLY`, then `PRAGMA query_only = 1`), with no statement allowed to
-  read or build a value over 128 MiB (`SQLITE_LIMIT_LENGTH`);
+- it can't write: `PRAGMA query_only = 1`, only statements `sqlite3_stmt_readonly` accepts, and
+  none that reads or builds a value over 128 MiB (`SQLITE_LIMIT_LENGTH`). A database in WAL mode is
+  also opened with `SQLITE_OPEN_READONLY`. One without WAL is opened with `SQLITE_OPEN_READWRITE`
+  when the reader runs inside the app: SQLite shares locks between the connections of a process,
+  and while a `READONLY` one reads, the app's own write fails at once with `SQLITE_IOERR_LOCK`
+  ("disk I/O error"), whatever its busy timeout;
+- inside the app, a `-journal` that holds a transaction is waited for (250 ms) and then answered
+  with `failure`: rolling back one that a crash left behind is up to the app;
 - it waits at most 250 ms for the app's lock (opening included), and a statement is interrupted
   after **5 s**, or **1 s** for a database without WAL: there a reader holds a lock the app's
   next commit must wait for (or fails on, without a busy timeout);
