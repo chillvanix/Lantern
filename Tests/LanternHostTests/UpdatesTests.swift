@@ -54,7 +54,8 @@ struct UpdatesTests {
         try Data(#"{"installed_on_request": true, "source": {"tap": "\#(tap)", "version": "0.6.1"}}"#.utf8)
             .write(to: metadata.appending(path: "INSTALL_RECEIPT.json"))
         if let appdir {
-            try Data(#"{"default": {"appdir": "\#(appdir)", "fontdir": "~/Library/Fonts"}, "env": {}}"#.utf8)
+            // `--appdir` goes under `explicit`; `default` stays what it is without it.
+            try Data(#"{"default": {"appdir": "/Applications", "fontdir": "~/Library/Fonts"}, "env": {}, "explicit": {"appdir": "\#(appdir)"}}"#.utf8)
                 .write(to: metadata.appending(path: "config.json"))
         }
         if brew {
@@ -94,6 +95,15 @@ struct UpdatesTests {
         #expect(HomebrewInstall.find(appURL: URL(filePath: "/Users/me/Applications/Lantern.app"), prefixes: [prefix]) != nil)
     }
 
+    @Test(arguments: [
+        (#"{"default": {"appdir": "/Applications"}, "env": {}, "explicit": {}}"#, "/Applications"),
+        (#"{"default": {"appdir": "/Applications"}, "env": {"appdir": "/Env"}, "explicit": {}}"#, "/Env"),
+        (#"{"default": {"appdir": "/Applications"}, "env": {"appdir": "/Env"}, "explicit": {"appdir": "/Flag"}}"#, "/Flag"),
+    ])
+    func readsTheAppDirectoryInHomebrewsOrder(config: String, expected: String) {
+        #expect(HomebrewInstall.appDirectory(inConfig: Data(config.utf8)) == expected)
+    }
+
     @Test func withoutAConfigTheAppIsInApplications() throws {
         let prefix = try prefix(appdir: nil)
         defer { try? FileManager.default.removeItem(at: prefix) }
@@ -111,36 +121,48 @@ struct UpdatesTests {
     }
 
     /// Runs the real script with a stand-in `brew` and `open`, which write down how they were called.
-    @Test(arguments: [true, false])
-    func updateScriptReopensTheAppAndReportsAFailure(brewSucceeds: Bool) throws {
+    @Test(arguments: [
+        // `brew update` fails when any of the user's taps does; the upgrade still decides.
+        (update: "exit 1", upgrade: "/usr/libexec/PlistBuddy -c 'Set :CFBundleShortVersionString 2.0' \"$PLIST\"", outcome: UpdateOutcome.updated),
+        (update: "exit 0", upgrade: "echo 'already installed'", outcome: .unchanged),
+        (update: "exit 0", upgrade: "echo 'Error: no network'; exit 1", outcome: .failed),
+    ])
+    func updateScriptReopensTheAppAndLeavesTheOutcome(update: String, upgrade: String, outcome: UpdateOutcome) throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "update-\(UUID().uuidString)")
         let bin = folder.appending(path: "bin")
+        let app = folder.appending(path: "Lantern.app")
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: app.appending(path: "Contents"), withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
+        let plist = app.appending(path: "Contents/Info.plist")
+        try PropertyListSerialization.data(fromPropertyList: ["CFBundleShortVersionString": "1.0"], format: .xml, options: 0).write(to: plist)
         let calls = folder.appending(path: "calls").path
         let tool = { (name: String, body: String) in
-            FileManager.default.createFile(atPath: bin.appending(path: name).path,
-                                           contents: Data("#!/bin/sh\necho \"\(name) $*\" >> '\(calls)'\n\(body)\n".utf8),
-                                           attributes: [.posixPermissions: 0o755])
+            _ = FileManager.default.createFile(
+                atPath: bin.appending(path: name).path,
+                contents: Data("#!/bin/sh\necho \"\(name) $*\" >> '\(calls)'\nPLIST='\(plist.path)'\n\(body)\n".utf8),
+                attributes: [.posixPermissions: 0o755]
+            )
         }
-        tool("brew", brewSucceeds ? "exit 0" : "echo 'Error: no network'; exit 1")
+        tool("brew", "if [ \"$1\" = update ]; then \(update); else \(upgrade); fi")
         tool("open", "")
 
         let process = Process()
         process.executableURL = URL(filePath: "/bin/sh")
         process.environment = ["LANTERN_OPEN": bin.appending(path: "open").path]
         let log = folder.appending(path: "update.log").path
+        let result = folder.appending(path: "state/outcome")
         // PID 999999 isn't running: the script goes straight on.
-        process.arguments = ["-c", HomebrewInstall.updateScript, "update", "999999", bin.appending(path: "brew").path, "/Applications/Lantern.app", log]
+        process.arguments = [
+            "-c", HomebrewInstall.updateScript, "update", "999999", bin.appending(path: "brew").path, app.path, log, result.path,
+        ]
         try process.run()
         process.waitUntilExit()
 
         let lines = try String(contentsOfFile: calls, encoding: .utf8).split(separator: "\n")
-        if brewSucceeds {
-            #expect(lines == ["brew update --quiet", "brew upgrade --cask chillvanix/tap/lantern", "open /Applications/Lantern.app"])
-        } else {
-            #expect(lines == ["brew update --quiet", "open /Applications/Lantern.app --args -updateLog \(log)"])
-            #expect(try String(contentsOfFile: log, encoding: .utf8).contains("Error: no network"))
-        }
+        #expect(lines == ["brew update --quiet", "brew upgrade --cask chillvanix/tap/lantern", "open \(app.path)"])
+        #expect(UpdateOutcome.take(from: result) == outcome)
+        #expect(UpdateOutcome.take(from: result) == nil, "told once")
+        if outcome == .failed { #expect(try String(contentsOfFile: log, encoding: .utf8).contains("Error: no network")) }
     }
 }

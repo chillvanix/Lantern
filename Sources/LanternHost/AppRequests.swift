@@ -81,6 +81,7 @@ extension AppConnection {
     ) async throws -> Reply {
         guard isReachable else { throw SessionError.disconnected(appName: appName) }
         let envelope = try Envelope(checked: channel, host: message)
+        try Task.checkCancellation() // A cancelled delete must not be sent after all.
         do {
             return try await replies.expect(channel, delivery: delivery, within: timeout, after: { deliver(envelope) }, answer: answer)
         } catch is ReplyRouter.Timeout {
@@ -157,16 +158,25 @@ extension AppConnection {
         }
     }
 
-    /// The first 8 MB of a file (the app's preview limit).
+    /// Part of a file: its first 8 MB (the app's preview limit), or up to 4 MB from `offset` on.
     ///
-    /// Any contents answer the oldest read waiting: the app may name the file by where it
-    /// resolved to (a symbolic link's target, say) rather than as asked, and it answers reads
-    /// in the order they came (``ReplyRouter``). A failure still has to name the path.
-    public func readFile(_ path: String) async throws -> FileContents {
+    /// The answer has to name the path asked for, or a file the window is reading at the same
+    /// moment would be returned as this one.
+    public func readFile(_ path: String, from offset: Int64 = 0) async throws -> FileContents {
         let path = Self.sandboxPath(path)
+        guard offset == 0 else {
+            return try await request(FilesChannel.self, .readChunk(path: path, offset: offset), delivery: .exclusive) { message in
+                switch message {
+                case .chunk(let chunk) where chunk.path == path && chunk.offset == offset:
+                    return FileContents(path: path, data: chunk.data, totalSize: chunk.totalSize)
+                case .failure(path, let reason): throw SessionError.refused(reason)
+                default: return nil
+                }
+            }
+        }
         return try await request(FilesChannel.self, .read(path: path), delivery: .exclusive) { message in
             switch message {
-            case .contents(let contents): return contents
+            case .contents(let contents) where contents.path == path: return contents
             case .failure(path, let reason): throw SessionError.refused(reason)
             default: return nil
             }
@@ -186,7 +196,9 @@ extension AppConnection {
         do {
             return try await request(FilesChannel.self, .delete(path: path), delivery: .exclusive, timeout: timeout) { message in
                 switch message {
-                case .listing(let listing) where listing.path == parent: return listing
+                // Someone may be opening that folder just now: a listing that still has the item
+                // is the answer to them, not to the delete.
+                case .listing(let listing) where listing.path == parent && !listing.items.contains { $0.path == path }: return listing
                 case .failure(path, let reason): throw SessionError.refused(reason)
                 default: return nil
                 }
@@ -215,8 +227,12 @@ extension AppConnection {
     }
 
     public func clearDeliveredNotificationsAndWait() async throws -> PushStatus {
-        try await request(PushChannel.self, .clearDelivered) { message in
-            if case .status(let status) = message { status } else { nil }
+        let started = Date.now
+        return try await request(PushChannel.self, .clearDelivered) { message in
+            // A status sent before the clear still has the old notifications; one delivered
+            // meanwhile is fine.
+            guard case .status(let status) = message, status.delivered.allSatisfy({ $0.date >= started }) else { return nil }
+            return status
         }
     }
 }

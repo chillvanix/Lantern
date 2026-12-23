@@ -27,9 +27,6 @@ final class InMemoryApp: AppConnection {
     var defaults: [String?: [String: PlistValue]] = [nil: [:]]
     var files: [String: Data] = [:]
     var deliveredNotifications = 2
-    /// Set to answer a read with the file under another path, as the SDK names a symbolic
-    /// link's target.
-    var renamesReads: ((String) -> String)?
     /// How the app's database plugin answers; `nil` leaves database requests unanswered.
     var answerDatabase: ((DatabaseChannel.HostMessage) -> DatabaseChannel.DeviceMessage)?
 
@@ -118,14 +115,15 @@ final class InMemoryApp: AppConnection {
             return try Envelope(FilesChannel.self, device: .listing(listing(of: path)))
         case .read(let path):
             guard let data = files[path] else { return try failure(path, "No such file.") }
-            let answered = renamesReads?(path) ?? path
-            return try Envelope(FilesChannel.self, device: .contents(FileContents(path: answered, data: data, totalSize: Int64(data.count))))
+            return try Envelope(FilesChannel.self, device: .contents(FileContents(path: path, data: data, totalSize: Int64(data.count))))
         case .delete(let path):
             guard files.removeValue(forKey: path) != nil else { return try failure(path, "No such file.") }
             let parent = path.split(separator: "/").dropLast().joined(separator: "/")
             return try Envelope(FilesChannel.self, device: .listing(listing(of: parent)))
-        case .readChunk:
-            return nil
+        case .readChunk(let path, let offset):
+            guard let data = files[path] else { return try failure(path, "No such file.") }
+            let rest = Data(data.dropFirst(Int(offset)))
+            return try Envelope(FilesChannel.self, device: .chunk(FileChunk(path: path, offset: offset, data: rest, totalSize: Int64(data.count))))
         }
     }
 
