@@ -20,6 +20,10 @@ enum DefaultsTools {
     /// Most string and data bytes in one answer, all values together. As base64 (data is a
     /// third larger) they still fit a result (1 MB).
     static let answerBudget = 393_216
+    /// How long the answer listing every key of a suite may get by default, in bytes of JSON: about
+    /// ten thousand tokens. Keys that don't fit are named, for reading one by one.
+    static let listBudget = 40_960
+    static let maximumListBudget = 786_432
 
     private static let suite = Schema.string("Suite name from defaults_list. Omit for the app's standard defaults.")
 
@@ -49,7 +53,8 @@ enum DefaultsTools {
             "double" | "bool" | "date" | "data" | "array" | "dictionary", "value": …}; dates are ISO 8601, \
             data is base64, and the members of an array or dictionary are typed values too. A string or \
             data value over max_value_bytes is cut and says so ("truncated": true, with "size" and \
-            "returned_bytes"); value_truncated says whether anything in an entry's value was cut.
+            "returned_bytes"); value_truncated says whether anything in an entry's value was cut. When a suite \
+            doesn't fit in max_total_bytes, "omitted_keys" names the keys left out: read those by key.
             """,
         inputSchema: Schema.object([
             "session_id": Schema.sessionID,
@@ -58,6 +63,9 @@ enum DefaultsTools {
             "prefix": Schema.string("Only keys starting with this text (case-sensitive). Ignored when key is given."),
             "max_value_bytes": Schema.integer(
                 "Longest string or data value to return, in bytes.", minimum: 0, maximum: maximumValueLimit, default: valueLimit
+            ),
+            "max_total_bytes": Schema.integer(
+                "Longest answer when reading every key, in bytes of JSON.", minimum: 1_024, maximum: maximumListBudget, default: listBudget
             ),
         ]),
         annotations: .readOnly
@@ -74,16 +82,30 @@ enum DefaultsTools {
         }
         let prefix = try call.arguments.string("prefix") ?? ""
         let entries = snapshot.entries.filter { $0.key.hasPrefix(prefix) }
+        let budget = try call.arguments.integer("max_total_bytes", in: 1_024...maximumListBudget) ?? listBudget
         var returned: [JSONValue] = []
+        var omitted: [String] = []
+        var size = 0
         for entry in entries.prefix(entryLimit) {
-            let value = typed(entry.value, cut: &cut)
-            returned.append(["key": .string(entry.key), "value": value, "value_truncated": .bool(cut.takeIsCut())])
+            var attempt = cut
+            let value = typed(entry.value, cut: &attempt)
+            let json: JSONValue = ["key": .string(entry.key), "value": value, "value_truncated": .bool(attempt.takeIsCut())]
+            let length = json.jsonString().utf8.count + 1
+            // One large value is left out; the small ones after it still fit.
+            guard size + length <= budget else {
+                omitted.append(entry.key)
+                continue
+            }
+            size += length
+            cut = attempt
+            returned.append(json)
         }
         return [
             "suite": .init(suiteName),
             "total_keys": .integer(entries.count),
-            "truncated": .bool(entries.count > entryLimit),
+            "truncated": .bool(returned.count < entries.count),
             "entries": .array(returned),
+            "omitted_keys": .init(omitted),
         ]
     }
 

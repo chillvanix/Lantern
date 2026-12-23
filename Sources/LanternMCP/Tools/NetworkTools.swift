@@ -10,6 +10,9 @@ import LanternKit
 enum NetworkTools {
     static let all = [list, get, clear, asCurl]
 
+    /// Longest URL in a list. Some carry whole tokens or queries; `network_get` has them in full.
+    static let listedURLLimit = 500
+
     private static let requestID = Schema.string("Request id from network_list.")
 
     static let list = Tool(
@@ -17,7 +20,7 @@ enum NetworkTools {
         title: "List network requests",
         description: """
             Lists recorded HTTP requests matching the filters: the most recent `limit` matches, \
-            oldest first, without headers or bodies (network_get has those).
+            oldest first, without headers or bodies, and with URLs over 500 characters cut (network_get has it all).
             """,
         inputSchema: Schema.object([
             "session_id": Schema.sessionID,
@@ -131,7 +134,10 @@ enum NetworkTools {
     }
 
     static func summary(_ transaction: HTTPTransaction) -> JSONValue {
-        .object(summaryFields(transaction))
+        var fields = summaryFields(transaction)
+        fields["url"] = .string(Output.text(transaction.url, limit: listedURLLimit))
+        fields["redirected_to"] = .init(transaction.redirectedTo.map { Output.text($0, limit: listedURLLimit) })
+        return .object(fields)
     }
 
     private static func summaryFields(_ transaction: HTTPTransaction) -> [String: JSONValue] {
