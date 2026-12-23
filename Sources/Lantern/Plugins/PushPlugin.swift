@@ -14,6 +14,15 @@ import UIKit
 /// see whether a push it just sent actually arrived.
 actor PushPlugin: DevicePlugin {
     nonisolated let id = PluginID.push
+
+    /// Notifications belong to apps and their extensions. In any other process (a command-line
+    /// tool, an unbundled `swift run`) `UNUserNotificationCenter.current()` raises an exception.
+    static var isSupported: Bool { isSupported(bundleID: Bundle.main.bundleIdentifier, bundleURL: Bundle.main.bundleURL) }
+
+    static func isSupported(bundleID: String?, bundleURL: URL) -> Bool {
+        bundleID != nil && ["app", "appex"].contains(bundleURL.pathExtension.lowercased())
+    }
+
     private var hub: Hub?
 
     func activate(_ hub: Hub) { self.hub = hub }
