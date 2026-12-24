@@ -4,6 +4,7 @@
 //
 
 import AppKit
+import LanternHost
 import LanternKit
 import SwiftUI
 
@@ -15,6 +16,20 @@ extension Color {
     static let hairline = Color(nsColor: .separatorColor)
     /// Subtle fill for code and path wells inside cards; visible in both appearances.
     static let well = Color.primary.opacity(0.06)
+}
+
+/// A colour for text. On light backgrounds it's darker: orange, green or teal text reads at about
+/// 2:1 on white, and at 3:1 or less on its own pale tint; this brings every colour used to 4.5:1.
+struct ReadableColor: ShapeStyle {
+    let color: Color
+
+    func resolve(in environment: EnvironmentValues) -> Color {
+        environment.colorScheme == .light ? color.mix(with: .black, by: 0.3) : color
+    }
+}
+
+extension ShapeStyle where Self == ReadableColor {
+    static func readable(_ color: Color) -> ReadableColor { ReadableColor(color: color) }
 }
 
 /// Code and data (URLs, log lines, JSON, SQL, keys) are set in JetBrains Mono, bundled under the
@@ -32,12 +47,12 @@ extension Font {
 
 extension NSFont {
     /// The AppKit twin of `Font.code`, for text views; SF Mono if the bundled face is missing.
-    static func code(size: CGFloat) -> NSFont {
+    nonisolated static func code(size: CGFloat) -> NSFont {
         NSFont(name: CodeFace.name(for: .regular), size: CodeFace.fitted(size)) ?? .monospacedSystemFont(ofSize: size, weight: .regular)
     }
 }
 
-private enum CodeFace {
+private nonisolated enum CodeFace {
     /// Bundled weights; lighter or heavier requests take the nearest.
     static func name(for weight: Font.Weight) -> String {
         switch weight {
@@ -170,14 +185,23 @@ nonisolated enum Format {
         count < 1024 ? "\(count) B" : bytes(count)
     }
 
-    /// Hours, minutes, seconds — for tables; `clock` adds milliseconds for consoles.
+    /// Hours, minutes, seconds — for tables; `clock` adds milliseconds for consoles. 24-hour in
+    /// every region: columns this narrow have no room for AM and PM, and 09:41 alone could be both.
     static func time(_ date: Date) -> String {
-        date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).second(.twoDigits))
+        date.formatted(Date.VerbatimFormatStyle(
+            format: "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits)",
+            timeZone: .current, calendar: Calendar(identifier: .gregorian)
+        ))
     }
 
     static func clock(_ date: Date) -> String {
-        date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).second(.twoDigits)
-            .secondFraction(.fractional(3)))
+        date.formatted(Date.VerbatimFormatStyle(
+            format: """
+                \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\
+                \(second: .twoDigits).\(secondFraction: .fractional(3))
+                """,
+            timeZone: .current, calendar: Calendar(identifier: .gregorian)
+        ))
     }
 
     static func uptime(since date: Date, now: Date = .now) -> String {

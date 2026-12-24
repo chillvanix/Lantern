@@ -7,11 +7,8 @@ import LanternKit
 import SwiftUI
 
 struct DefaultsView: View {
-    let session: Session
+    @Bindable var session: Session
 
-    @State private var query = ""
-    @State private var selection: DefaultsEntry.ID?
-    @State private var sortOrder = [KeyPathComparator(\DefaultsEntry.key)]
     @State private var isAdding = false
     @State private var keyPendingDeletion: String?
     #if DEBUG
@@ -19,12 +16,16 @@ struct DefaultsView: View {
     #endif
 
     private var store: DefaultsStore { session.defaults }
+    private var query: String { session.defaultsView.query }
+    private var selection: DefaultsEntry.ID? { session.defaultsView.selection }
+    /// Values stay readable after the app is gone, but there's nothing left to change.
+    private var isReadOnly: Bool { session.status.isDisconnected }
 
     private var rows: [DefaultsEntry] {
         let filtered = query.isEmpty ? store.entries : store.entries.filter {
             $0.key.localizedCaseInsensitiveContains(query) || $0.value.summary.localizedCaseInsensitiveContains(query)
         }
-        return filtered.sorted(using: sortOrder)
+        return filtered.sorted(using: session.defaultsView.sortOrder)
     }
 
     private var selectedEntry: DefaultsEntry? {
@@ -32,7 +33,7 @@ struct DefaultsView: View {
     }
 
     var body: some View {
-        Table(rows, selection: $selection, sortOrder: $sortOrder) {
+        Table(rows, selection: $session.defaultsView.selection, sortOrder: $session.defaultsView.sortOrder) {
             TableColumn("Key", value: \.key) { entry in
                 // The changed-key dot sits in the margin, so keys line up with the column header.
                 Text(entry.key)
@@ -55,6 +56,7 @@ struct DefaultsView: View {
 
             TableColumn("Value") { entry in
                 ValueCell(entry: entry) { session.setDefault(entry.key, to: $0) }
+                    .disabled(isReadOnly)
             }
             .width(min: 100, ideal: 360)
         }
@@ -67,26 +69,28 @@ struct DefaultsView: View {
                 Button("Copy Value") { Pasteboard.copy(entry.value.copyText) }
                 Divider()
                 Button("Delete…", role: .destructive) { keyPendingDeletion = entry.key }
+                    .disabled(isReadOnly)
             }
         }
-        .onDeleteCommand { keyPendingDeletion = selection }
+        .onDeleteCommand { if !isReadOnly { keyPendingDeletion = selection } }
         .overlay { emptyState }
         .filters { filterContent }
-        .searchable(text: $query, placement: .toolbar, prompt: "Filter keys and values")
+        .searchable(text: $session.defaultsView.query, placement: .toolbar, prompt: "Filter keys and values")
         #if DEBUG
-        .task { if snapshotSelectsFirstRow { selection = "cart.items" } }
+        .task { if snapshotSelectsFirstRow { session.defaultsView.selection = "cart.items" } }
         #endif
         .toolbar {
             ToolbarItem {
                 Button { isAdding = true } label: { Label("Add Key", systemImage: "plus") }
                     .help("Add a key")
+                    .disabled(isReadOnly)
             }
         }
-        .inspector(isPresented: Binding(get: { selection != nil }, set: { if !$0 { selection = nil } })) {
+        .inspector(isPresented: Binding(get: { selection != nil }, set: { if !$0 { session.defaultsView.selection = nil } })) {
             Group {
                 if let entry = selectedEntry {
                     DefaultsInspector(entry: entry, session: session) { keyPendingDeletion = entry.key }
-                        .id(entry)
+                        .id(entry.key)
                 } else {
                     ContentUnavailableView("Key Removed", systemImage: "key.slash")
                 }
@@ -103,7 +107,7 @@ struct DefaultsView: View {
         ) {
             Button("Delete", role: .destructive) {
                 if let key = keyPendingDeletion { session.removeDefault(key) }
-                if selection == keyPendingDeletion { selection = nil }
+                if selection == keyPendingDeletion { session.defaultsView.selection = nil }
             }
         } message: {
             Text("The key is removed from the app's defaults immediately.")
@@ -126,6 +130,7 @@ struct DefaultsView: View {
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
+            .disabled(isReadOnly)
 
             Text("\(rows.count) of \(store.entries.count) keys")
                 .font(.caption)
@@ -133,7 +138,7 @@ struct DefaultsView: View {
             Spacer()
             if let updated = store.lastUpdated {
                 TimelineView(.periodic(from: .now, by: 5)) { _ in
-                    Text("Live · updated \(updated, format: .relative(presentation: .named))")
+                    Text("\(isReadOnly ? "Not connected" : "Live") · updated \(updated, format: .relative(presentation: .named))")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -142,7 +147,10 @@ struct DefaultsView: View {
     }
 
     @ViewBuilder private var emptyState: some View {
-        if !store.hasLoaded {
+        if !store.hasLoaded, isReadOnly {
+            ContentUnavailableView("Not Connected", systemImage: "cable.connector.slash",
+                                   description: Text("The app disconnected before it sent this suite."))
+        } else if !store.hasLoaded {
             ProgressView("Loading defaults…")
         } else if store.entries.isEmpty {
             ContentUnavailableView("No Values", systemImage: "tray", description: Text("This suite is empty. Add a key with ＋."))
@@ -205,12 +213,19 @@ private struct DefaultsInspector: View {
                 Button(role: .destructive, action: onDelete) {
                     Label("Delete", systemImage: "trash")
                 }
+                .disabled(isReadOnly)
             }
             .controlSize(.small)
             .padding(12)
         }
         .onAppear(perform: resetDraft)
+        // The app changed the value: show the new one, unless there's an edit it would wipe.
+        .onChange(of: entry.value) { old, new in
+            if old.kind != new.kind || !isDirty(comparedTo: old) { resetDraft() }
+        }
     }
+
+    private var isReadOnly: Bool { session.status.isDisconnected }
 
     @ViewBuilder private var editor: some View {
         switch entry.value {
@@ -221,6 +236,7 @@ private struct DefaultsInspector: View {
             }
             .formStyle(.grouped)
             .frame(maxHeight: .infinity, alignment: .top)
+            .disabled(isReadOnly)
         case .string, .integer, .double:
             VStack(alignment: .leading, spacing: 10) {
                 TextField("Value", text: $draft, axis: .vertical)
@@ -231,15 +247,15 @@ private struct DefaultsInspector: View {
                 if parsedDraft == nil {
                     Label("Not a valid \(entry.value.kind.title.lowercased())", systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(.readable(.orange))
                 }
                 HStack {
-                    Button("Revert", action: resetDraft).disabled(!isDirty)
+                    Button("Revert", action: resetDraft).disabled(!isDirty(comparedTo: entry.value))
                     Spacer()
                     Button("Save", action: save)
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut("s", modifiers: .command)
-                        .disabled(!isDirty || parsedDraft == nil)
+                        .disabled(isReadOnly || !isDirty(comparedTo: entry.value) || parsedDraft == nil)
                 }
             }
             .padding(16)
@@ -255,6 +271,7 @@ private struct DefaultsInspector: View {
                     Button("Save") { session.setDefault(entry.key, to: .date(draftDate)) }
                         .buttonStyle(.borderedProminent)
                         .keyboardShortcut("s", modifiers: .command)
+                        .disabled(isReadOnly)
                 }
             }
             .padding(16)
@@ -267,7 +284,11 @@ private struct DefaultsInspector: View {
     }
 
     private var parsedDraft: PlistValue? { PlistValue.parse(draft, as: entry.value.kind) }
-    private var isDirty: Bool { parsedDraft != entry.value }
+
+    private func isDirty(comparedTo value: PlistValue) -> Bool {
+        if case .date(let date) = value { return draftDate != date }
+        return PlistValue.parse(draft, as: value.kind) != value
+    }
 
     private func resetDraft() {
         switch entry.value {
@@ -280,7 +301,7 @@ private struct DefaultsInspector: View {
     }
 
     private func save() {
-        guard let value = parsedDraft, isDirty else { return }
+        guard let value = parsedDraft, !isReadOnly, isDirty(comparedTo: entry.value) else { return }
         session.setDefault(entry.key, to: value)
     }
 }
@@ -321,7 +342,7 @@ private struct AddDefaultSheet: View {
                 if existingKeys.contains(trimmedKey) {
                     Text("A key with this name exists; adding will overwrite it.")
                         .font(.caption)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(.readable(.orange))
                 }
                 Picker("Type", selection: $kind) {
                     ForEach(Self.kinds, id: \.self) { Text($0.title).tag($0) }
@@ -375,7 +396,7 @@ private struct ContainerInspector: View {
             .padding(12)
             Divider()
             switch mode {
-            case .json: CodeBlock(JSONHighlighter.highlight(Data(value.prettyJSON.utf8)))
+            case .json: DataPreview(data: Data(value.prettyJSON.utf8), contentType: "application/json")
             case .tree: PlistOutline(value: value)
             }
         }

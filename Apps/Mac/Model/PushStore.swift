@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import LanternHost
 import LanternKit
 import Observation
 
@@ -130,8 +131,5 @@ final class PushStore {
 
 extension String {
     /// Reformats JSON with two-space indentation, keeping key order; returns self if invalid.
-    var prettyJSON: String {
-        guard let data = data(using: .utf8), JSONHighlighter.isJSON(data) else { return self }
-        return String(JSONHighlighter.highlight(data).characters)
-    }
+    var prettyJSON: String { JSONText.formatted(self) }
 }
