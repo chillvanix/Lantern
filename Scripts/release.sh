@@ -23,6 +23,13 @@ step() { printf '\n\033[1;33m▸ %s\033[0m\n' "$*"; }
 
 rm -rf "$OUT" && mkdir -p "$OUT"
 
+# The SDK reports this version to the Mac app; a tag that disagrees with it would ship the wrong one.
+SDK_VERSION="$(sed -nE 's/.*static let sdkVersion = "([^"]+)".*/\1/p' "$ROOT/Sources/LanternKit/Transport/LanternService.swift")"
+if [[ "$SDK_VERSION" != "$VERSION" ]]; then
+  echo "Releasing $VERSION, but LanternService.sdkVersion is '$SDK_VERSION'. Update it first." >&2
+  exit 1
+fi
+
 step "Generating the Xcode project"
 (cd "$ROOT/Apps" && xcodegen generate --quiet)
 

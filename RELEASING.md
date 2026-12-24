@@ -33,7 +33,8 @@ plus a Homebrew cask.
 git tag v0.2.0 && git push origin v0.2.0     # CI builds, signs, notarizes, publishes
 ```
 
-or locally:
+The version must equal `LanternService.sdkVersion`, which the SDK reports to the Mac app;
+`Scripts/release.sh` stops if it doesn't. Or locally:
 
 ```bash
 SIGN=1 NOTARY_PROFILE=lantern-notary Scripts/release.sh 0.2.0

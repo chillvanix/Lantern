@@ -6,14 +6,18 @@ cask "lantern" do
 
   url "https://github.com/chillvanix/Lantern/releases/download/v#{version}/Lantern-#{version}.dmg"
   name "Lantern"
-  desc "Look inside running iOS apps: defaults, network, logs, files and push"
+  desc "Inspect running iOS apps: network, mocks, defaults, logs, files, databases"
   homepage "https://github.com/chillvanix/Lantern"
 
   depends_on macos: :sequoia
 
   app "Lantern.app"
 
+  uninstall quit: "dev.lantern.mac"
+
   zap trash: [
+    "~/Library/Application Support/Lantern",
+    "~/Library/Logs/Lantern-update.log",
     "~/Library/Preferences/dev.lantern.mac.plist",
     "~/Library/Saved Application State/dev.lantern.mac.savedState",
   ]
