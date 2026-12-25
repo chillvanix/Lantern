@@ -128,6 +128,8 @@ struct DatabasesTests {
         )
         #expect(result.tabSeparated() == "name\tprice\tnote\tphoto\nFlat White\t4.5\t\t/9g=\nMocha\tnan\tx y\t3")
         #expect(result.json().contains(#""note" : null"#))
+        let joined = QueryResult(id: UUID(), path: "a", columns: ["id", "id"], rows: [[.integer(1), .integer(2)]], hasMoreRows: false, duration: 0)
+        #expect(joined.json().contains(#""id" : 1"#) && joined.json().contains(#""id (2)" : 2"#), "both tables' ids stay")
         #expect(result.json().contains(#""price" : "nan""#))
         #expect(result.json().contains(#""photo" : "/9g=""#))
     }

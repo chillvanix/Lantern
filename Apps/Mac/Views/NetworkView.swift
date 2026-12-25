@@ -10,42 +10,20 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct NetworkView: View {
-    enum Filter: String, CaseIterable, Identifiable {
-        case all = "All", failed = "Failed", pending = "Pending"
-        var id: Self { self }
+    @Environment(Workspace.self) private var workspace
+    @Bindable var session: Session
 
-        var outcome: TransactionQuery.Outcome? {
-            switch self {
-            case .all: nil
-            case .failed: .failed
-            case .pending: .pending
-            }
-        }
-    }
-
-    let session: Session
-
-    /// The mocks sheet, optionally opening the editor on a draft right away.
-    private struct MocksSheet: Identifiable {
-        let id = UUID()
-        var draft: MockRule?
-    }
-
-    @State private var mocksSheet: MocksSheet?
-    @State private var query = ""
-    @State private var filter = Filter.all
-    @State private var method: String?
-    @State private var selection: HTTPTransaction.ID?
-    @State private var sortOrder = [KeyPathComparator(\HTTPTransaction.startDate, order: .reverse)]
     #if DEBUG
     @Environment(\.snapshotSelectsFirstRow) private var snapshotSelectsFirstRow
     #endif
 
     private var store: NetworkStore { session.network }
+    private var selection: HTTPTransaction.ID? { session.networkView.selection }
 
     private var rows: [HTTPTransaction] {
-        let query = TransactionQuery(method: method, text: query, outcome: filter.outcome)
-        return store.transactions.filter(query.matches).sorted(using: sortOrder)
+        let state = session.networkView
+        let query = TransactionQuery(method: state.method, text: state.query, outcome: state.filter.outcome)
+        return store.transactions.filter(query.matches).sorted(using: state.sortOrder)
     }
 
     /// Longest finished request, for scaling the timing bars (capped so one 30 s timeout
@@ -61,8 +39,8 @@ struct NetworkView: View {
     private var selected: HTTPTransaction? { store.transactions.first { $0.id == selection } }
 
     var body: some View {
-        Table(rows, selection: $selection, sortOrder: $sortOrder) {
-            TableColumn("Status", value: \.sortStatus) { StatusBadge(transaction: $0) }
+        Table(rows, selection: $session.networkView.selection, sortOrder: $session.networkView.sortOrder) {
+            TableColumn("Status", value: \.sortStatus) { StatusBadge(transaction: $0, isLive: !session.status.isDisconnected) }
                 .width(min: 40, ideal: 58, max: 70)
             TableColumn("Method", value: \.method) { MethodBadge(method: $0.method) }
                 .width(min: 48, ideal: 64, max: 80)
@@ -126,7 +104,7 @@ struct NetworkView: View {
             if let transaction = store.transactions.first(where: { ids.contains($0.id) }) {
                 Button("Copy URL") { Pasteboard.copy(transaction.url) }
                 Button("Copy as cURL") { Pasteboard.copy(transaction.curlCommand) }
-                if let body = transaction.responseBody, let text = String(data: body.data, encoding: .utf8) {
+                if let text = transaction.responseBody?.text, !text.isEmpty {
                     Button("Copy Response Body") { Pasteboard.copy(text) }
                 }
                 Divider()
@@ -134,31 +112,31 @@ struct NetworkView: View {
                 // hand the app a cut-off response.
                 let isTruncated = transaction.responseBody?.isTruncated == true
                 Button(isTruncated ? "Mock This Response… (body too large to copy)" : "Mock This Response…") {
-                    mocksSheet = MocksSheet(draft: MockRule(recreating: transaction))
+                    workspace.editMock(MockRule(recreating: transaction), for: session.bundleID)
                 }
                 .disabled(!session.supportsMocks || isTruncated)
                 if let id = transaction.mockRuleID, session.mocks.contains(where: { $0.id == id }) {
-                    Button("Show Mock Rule") { mocksSheet = MocksSheet() }
+                    Button("Show Mock Rule") {
+                        session.mocksView.selection = [id]
+                        session.tool = .mocks
+                    }
                 }
             }
         }
         .overlay { emptyState }
         .filters { filterContent }
-        .searchable(text: $query, placement: .toolbar, prompt: "Filter URLs")
+        .searchable(text: $session.networkView.query, placement: .toolbar, prompt: "Filter URLs")
         #if DEBUG
-        .task { if snapshotSelectsFirstRow { selection = rows.first { $0.method == "POST" }?.id ?? rows.first?.id } }
+        .task { if snapshotSelectsFirstRow { session.networkView.selection = rows.first { $0.method == "POST" }?.id ?? rows.first?.id } }
         #endif
-        .sheet(item: $mocksSheet) { sheet in
-            MocksView(session: session, initialDraft: sheet.draft)
-        }
         .toolbar {
             ToolbarItem {
-                Button { mocksSheet = MocksSheet() } label: {
+                Button { session.tool = .mocks } label: {
                     Label(mocksTitle, systemImage: activeMocks > 0 ? "theatermasks.fill" : "theatermasks")
                 }
                 .foregroundStyle(activeMocks > 0 ? AnyShapeStyle(.purple) : AnyShapeStyle(.primary))
                 .help(activeMocks > 0
-                      ? "\(activeMocks) response mock\(activeMocks == 1 ? "" : "s") active"
+                      ? "\(activeMocks) response mock\(activeMocks == 1 ? "" : "s") active: open Mocks"
                       : "Response mocks: answer matching requests with your own response")
             }
             ToolbarItem {
@@ -169,11 +147,13 @@ struct NetworkView: View {
                 .disabled(store.transactions.isEmpty)
             }
         }
-        .inspector(isPresented: Binding(get: { selection != nil }, set: { if !$0 { selection = nil } })) {
+        .inspector(isPresented: Binding(get: { selection != nil }, set: { if !$0 { session.networkView.selection = nil } })) {
             Group {
                 if let selected {
                     TransactionDetailView(
                         transaction: selected,
+                        tab: $session.networkView.detailTab,
+                        isLive: !session.status.isDisconnected,
                         mockTitle: selected.mockRuleID.map { id in session.mocks.first { $0.id == id }?.title ?? "a rule since deleted" }
                     )
                 } else {
@@ -197,8 +177,8 @@ struct NetworkView: View {
 
     private var filterContent: some View {
         HStack(spacing: 12) {
-            Picker("Filter", selection: $filter) {
-                ForEach(Filter.allCases) { filter in
+            Picker("Filter", selection: $session.networkView.filter) {
+                ForEach(NetworkViewState.Filter.allCases) { filter in
                     // Counts stay out of the segments: a label that changes as requests come and go
                     // would resize every segment of the control while you watch.
                     Text(filter.rawValue).tag(filter)
@@ -209,14 +189,14 @@ struct NetworkView: View {
             .fixedSize()
 
             Menu {
-                Picker("Method", selection: $method) {
+                Picker("Method", selection: $session.networkView.method) {
                     Text("Any Method").tag(String?.none)
                     Divider()
                     ForEach(methods, id: \.self) { Text($0).tag(Optional($0)) }
                 }
                 .pickerStyle(.inline)
             } label: {
-                Text(method ?? "Any Method")
+                Text(session.networkView.method ?? "Any Method")
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
@@ -244,7 +224,14 @@ struct NetworkView: View {
                 Text("HTTP(S) requests made through URLSession appear here as they happen.")
             }
         } else if rows.isEmpty {
-            ContentUnavailableView.search(text: query)
+            let state = session.networkView
+            if state.query.isEmpty {
+                let kind = [state.filter == .all ? nil : state.filter.rawValue, state.method].compactMap(\.self).joined(separator: " ")
+                ContentUnavailableView("No \(kind) Requests", systemImage: "line.3.horizontal.decrease.circle",
+                                       description: Text("None of the \(store.transactions.count) recorded match the filter."))
+            } else {
+                ContentUnavailableView.search(text: state.query)
+            }
         }
     }
 }
@@ -258,9 +245,11 @@ struct TransactionDetailView: View {
     }
 
     let transaction: HTTPTransaction
+    /// Kept outside: stepping through requests with the arrow keys stays on one tab.
+    @Binding var tab: Tab
+    var isLive = true
     /// The mock rule that answered, by name.
     var mockTitle: String?
-    @State private var tab = Tab.response
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -276,7 +265,7 @@ struct TransactionDetailView: View {
             Divider()
             switch tab {
             case .response:
-                BodyView(content: transaction.responseBody, placeholder: transaction.state == .pending ? "Waiting for response…" : "No response body")
+                BodyView(content: transaction.responseBody, placeholder: responsePlaceholder)
             case .request:
                 BodyView(content: transaction.requestBody, placeholder: "No request body")
             case .headers:
@@ -290,11 +279,24 @@ struct TransactionDetailView: View {
                     }
                     .controlSize(.small)
                     .padding(10)
+                    if let note = transaction.curlNote {
+                        Label(note, systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.readable(.orange))
+                            .lineLimit(4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding([.horizontal, .bottom], 10)
+                    }
                     Divider()
                     CodeBlock(plain: transaction.curlCommand)
                 }
             }
         }
+    }
+
+    private var responsePlaceholder: String {
+        guard transaction.state == .pending else { return "No response body" }
+        return isLive ? "Waiting for response…" : "The app disconnected before the response came"
     }
 
     private var summary: some View {
@@ -303,7 +305,7 @@ struct TransactionDetailView: View {
                 MethodBadge(method: transaction.method)
                 Text(transaction.statusText)
                     .font(.headline)
-                    .foregroundStyle(transaction.statusColor)
+                    .foregroundStyle(.readable(transaction.statusColor))
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 if let duration = transaction.duration {
@@ -325,7 +327,7 @@ struct TransactionDetailView: View {
             if let mockTitle {
                 Label("Answered by mock: \(mockTitle)", systemImage: "theatermasks.fill")
                     .font(.callout)
-                    .foregroundStyle(.purple)
+                    .foregroundStyle(.readable(.purple))
                     .lineLimit(2)
                     .help("This response came from a mock rule; the request never reached the network.")
             }
@@ -356,7 +358,7 @@ struct TransactionDetailView: View {
             if let error = transaction.errorDescription {
                 Label(error, systemImage: "exclamationmark.octagon.fill")
                     .font(.callout)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(.readable(.red))
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -383,10 +385,10 @@ private struct BodyView: View {
                     }
                     Text(Format.bytes(content.totalSize)).font(.caption).foregroundStyle(.secondary)
                     if content.isTruncated {
-                        Label("Truncated", systemImage: "scissors").font(.caption).foregroundStyle(.orange)
+                        Label("Truncated", systemImage: "scissors").font(.caption).foregroundStyle(.readable(.orange))
                     }
                     Spacer()
-                    if let text = String(data: content.data, encoding: .utf8) {
+                    if let text = content.text, !text.isEmpty {
                         CopyButton(text: { text })
                     }
                     Button { save(content) } label: { Label("Save…", systemImage: "square.and.arrow.down") }
@@ -394,7 +396,7 @@ private struct BodyView: View {
                 .controlSize(.small)
                 .padding(10)
                 Divider()
-                DataPreview(data: content.data, contentType: content.contentType)
+                DataPreview(data: content.data, contentType: content.contentType, isCutOff: content.isTruncated)
             }
         } else {
             ContentUnavailableView(placeholder, systemImage: "doc")
@@ -402,14 +404,10 @@ private struct BodyView: View {
     }
 
     private func save(_ content: HTTPBody) {
-        let panel = NSSavePanel()
         // "text/html; charset=utf-8" → "html"
         let mimeType = content.contentType?.split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces) }
         let ext = mimeType.flatMap { UTType(mimeType: $0)?.preferredFilenameExtension } ?? "bin"
-        panel.nameFieldStringValue = "body.\(ext)"
-        if panel.runModal() == .OK, let url = panel.url {
-            try? content.data.write(to: url)
-        }
+        FileSaver.save(content.data, suggestedName: "body.\(ext)")
     }
 }
 
@@ -471,7 +469,7 @@ private struct DurationCell: View {
             let color: Color = duration > 1 ? .orange : duration > 0.4 ? .yellow : .green
             Text(Format.duration(duration))
                 .monospacedDigit()
-                .foregroundStyle(duration > 1 ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
+                .foregroundStyle(duration > 1 ? AnyShapeStyle(.readable(.orange)) : AnyShapeStyle(.secondary))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .overlay(alignment: .bottomLeading) {
                     GeometryReader { proxy in

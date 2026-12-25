@@ -28,7 +28,7 @@ struct OverviewContent: View {
             Header(session: session)
             ActivitySection(session: session)
             if let info = session.info {
-                ApplicationSection(info: info)
+                ApplicationSection(session: session, info: info)
                 DeviceSection(info: info)
                 ConnectionSection(session: session, info: info)
                 SandboxSection(session: session, info: info)
@@ -179,7 +179,7 @@ private struct ActivityRow: View {
                 Text(value)
                     .monospacedDigit()
                     .fontWeight(isAlert ? .semibold : .regular)
-                    .foregroundStyle(isAlert ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(isAlert ? AnyShapeStyle(.readable(.red)) : AnyShapeStyle(.secondary))
                     .contentTransition(.numericText())
                 Image(systemName: "chevron.right")
                     .font(.system(size: 11, weight: .semibold))
@@ -230,6 +230,7 @@ private struct InfoRows: View {
 }
 
 private struct ApplicationSection: View {
+    let session: Session
     let info: AppInfo
 
     var body: some View {
@@ -240,7 +241,8 @@ private struct ApplicationSection: View {
                         .init(label: "Version", value: info.appVersion),
                         .init(label: "Build", value: info.buildNumber),
                         .init(label: "Launched", value: info.launchDate.formatted(date: .omitted, time: .standard)),
-                        .init(label: "Running for", value: Format.uptime(since: info.launchDate, now: context.date)),
+                        .init(label: session.disconnectedAt == nil ? "Running for" : "Ran for",
+                              value: Format.uptime(since: info.launchDate, now: session.disconnectedAt ?? context.date)),
                     ])
                 }
             }

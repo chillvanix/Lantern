@@ -4,26 +4,27 @@
 //
 
 import AppKit
+import LanternHost
 import LanternKit
 import SwiftUI
 
 struct FilesView: View {
-    let session: Session
+    @Bindable var session: Session
 
-    @State private var selection: FileItem.ID?
-    @State private var sortOrder = [KeyPathComparator(\FileItem.name, comparator: .localizedStandard)]
-    @State private var query = ""
     @State private var itemPendingDeletion: FileItem?
     #if DEBUG
     @Environment(\.snapshotSelectsFirstRow) private var snapshotSelectsFirstRow
     #endif
 
     private var store: FileStore { session.files }
+    private var query: String { session.filesView.query }
+    private var selection: FileItem.ID? { session.filesView.selection }
+    private var isDisconnected: Bool { session.status.isDisconnected }
 
     private var rows: [FileItem] {
         let items = store.listing?.items ?? []
         let filtered = query.isEmpty ? items : items.filter { $0.name.localizedCaseInsensitiveContains(query) }
-        let sorted = filtered.sorted(using: sortOrder)
+        let sorted = filtered.sorted(using: session.filesView.sortOrder)
         // Folders stay on top whatever the column sort.
         return sorted.filter(\.isDirectory) + sorted.filter { !$0.isDirectory }
     }
@@ -33,7 +34,7 @@ struct FilesView: View {
     }
 
     var body: some View {
-        Table(rows, selection: $selection, sortOrder: $sortOrder) {
+        Table(rows, selection: $session.filesView.selection, sortOrder: $session.filesView.sortOrder) {
             TableColumn("Name", value: \.name) { item in
                 Label {
                     Text(item.displayName).lineLimit(1).truncationMode(.middle)
@@ -64,42 +65,43 @@ struct FilesView: View {
         .contextMenu(forSelectionType: FileItem.ID.self) { ids in
             if let item = rows.first(where: { ids.contains($0.id) }) {
                 if item.isDirectory {
-                    Button("Open") { open(item) }
+                    Button("Open") { open(item.path) }.disabled(isDisconnected)
                 } else {
-                    Button("Save As…") { saveFile(item) }
+                    Button("Save As…") { saveFile(item) }.disabled(isDisconnected)
                 }
                 Button("Copy Path") { Pasteboard.copy(item.path) }
                 Divider()
-                Button("Delete…", role: .destructive) { itemPendingDeletion = item }
+                Button("Delete…", role: .destructive) { itemPendingDeletion = item }.disabled(isDisconnected)
             }
         } primaryAction: { ids in
-            if let item = rows.first(where: { ids.contains($0.id) }), item.isDirectory { open(item) }
+            if let item = rows.first(where: { ids.contains($0.id) }), item.isDirectory { open(item.path) }
         }
         .onDeleteCommand {
-            itemPendingDeletion = rows.first { $0.id == selection }
+            if !isDisconnected { itemPendingDeletion = rows.first { $0.id == selection } }
         }
         .overlay { emptyState }
         .filters {
             PathBar(path: store.path, sandboxPath: session.info?.sandboxPath, isSimulator: session.info?.isSimulator ?? false, download: store.download) {
-                session.openDirectory($0)
+                open($0)
             }
         }
-        .searchable(text: $query, placement: .toolbar, prompt: "Filter this folder")
+        .searchable(text: $session.filesView.query, placement: .toolbar, prompt: "Filter this folder")
         #if DEBUG
         .task {
             guard snapshotSelectsFirstRow else { return }
             session.openDirectory("Documents")
             try? await Task.sleep(for: .milliseconds(300))
-            selection = "Documents/avatar.png"
+            session.filesView.selection = "Documents/avatar.png"
         }
         #endif
         .toolbar {
             ToolbarItemGroup {
                 Button { goUp() } label: { Label("Enclosing Folder", systemImage: "chevron.up") }
                     .keyboardShortcut(.upArrow, modifiers: .command)
-                    .disabled(store.path.isEmpty)
-                Button { session.openDirectory(store.path) } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+                    .disabled(store.path.isEmpty || isDisconnected)
+                Button { refresh() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
                     .keyboardShortcut("r", modifiers: .command)
+                    .disabled(isDisconnected)
             }
         }
         .onChange(of: selection) { _, id in
@@ -107,13 +109,14 @@ struct FilesView: View {
                 session.previewFile(item.path)
             }
         }
-        .inspector(isPresented: Binding(get: { selectedFile != nil }, set: { if !$0 { selection = nil } })) {
+        .inspector(isPresented: Binding(get: { selectedFile != nil }, set: { if !$0 { session.filesView.selection = nil } })) {
             Group {
                 if let file = selectedFile {
                     FilePreviewInspector(
                         item: file,
                         contents: store.preview?.path == file.path ? store.preview : nil,
                         error: store.previewError,
+                        isReadOnly: isDisconnected,
                         onSave: { saveFile(file) },
                         onDelete: { itemPendingDeletion = file }
                     )
@@ -122,14 +125,6 @@ struct FilesView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .inspectorColumnWidth(min: 300, ideal: 420, max: 640)
         }
-        .alert(
-            "Something Went Wrong",
-            isPresented: Binding(get: { store.actionError != nil }, set: { if !$0 { session.files.actionError = nil } })
-        ) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(store.actionError ?? "")
-        }
         .confirmationDialog(
             "Delete “\(itemPendingDeletion?.name ?? "")”?",
             isPresented: Binding(get: { itemPendingDeletion != nil }, set: { if !$0 { itemPendingDeletion = nil } })
@@ -137,7 +132,7 @@ struct FilesView: View {
             Button("Delete", role: .destructive) {
                 if let item = itemPendingDeletion {
                     session.deleteFile(item.path)
-                    if selection == item.id { selection = nil }
+                    if selection == item.id { session.filesView.selection = nil }
                 }
             }
         } message: {
@@ -154,15 +149,21 @@ struct FilesView: View {
         session.downloadFile(item.path, to: destination)
     }
 
-    private func open(_ item: FileItem) {
-        selection = nil
-        query = ""
-        session.openDirectory(item.path)
+    /// The filter is for the folder it was typed in.
+    private func open(_ path: String) {
+        session.filesView.selection = nil
+        session.filesView.query = ""
+        session.openDirectory(path)
+    }
+
+    /// The folder, and the open file with it.
+    private func refresh() {
+        session.openDirectory(store.path)
+        if let selectedFile { session.previewFile(selectedFile.path) }
     }
 
     private func goUp() {
-        selection = nil
-        session.openDirectory(store.path.split(separator: "/").dropLast().joined(separator: "/"))
+        open(store.path.split(separator: "/").dropLast().joined(separator: "/"))
     }
 
     private func itemsText(_ count: Int) -> String {
@@ -172,6 +173,8 @@ struct FilesView: View {
     @ViewBuilder private var emptyState: some View {
         if let error = store.error {
             ContentUnavailableView("Can't Open Folder", systemImage: "exclamationmark.triangle", description: Text(error))
+        } else if store.listing == nil, isDisconnected {
+            ContentUnavailableView("Not Connected", systemImage: "cable.connector.slash", description: Text("Files are read from the running app."))
         } else if store.listing == nil {
             ProgressView("Reading sandbox…")
         } else if rows.isEmpty {
@@ -189,7 +192,7 @@ private struct PathBar: View {
     let path: String
     let sandboxPath: String?
     let isSimulator: Bool
-    let download: FileStore.Download?
+    let download: FileDownload?
     let onSelect: (String) -> Void
 
     private var crumbs: [(name: String, path: String)] {
@@ -252,6 +255,7 @@ private struct FilePreviewInspector: View {
     let item: FileItem
     let contents: FileContents?
     let error: String?
+    let isReadOnly: Bool
     let onSave: () -> Void
     let onDelete: () -> Void
 
@@ -274,9 +278,11 @@ private struct FilePreviewInspector: View {
 
             HStack {
                 Button(action: onSave) { Label("Save As…", systemImage: "square.and.arrow.down") }
+                    .disabled(isReadOnly)
                 CopyButton(text: { item.path }, label: "Copy Path")
                 Spacer()
                 Button(role: .destructive, action: onDelete) { Label("Delete", systemImage: "trash") }
+                    .disabled(isReadOnly)
             }
             .controlSize(.small)
             .padding(.horizontal, 16)
@@ -285,13 +291,13 @@ private struct FilePreviewInspector: View {
             if let contents, contents.isTruncated {
                 Label("Showing the first \(Format.bytes(contents.data.count)) of \(Format.bytes(Int(contents.totalSize)))", systemImage: "scissors")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(.readable(.orange))
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
             }
             Divider()
             if let contents {
-                DataPreview(data: contents.data, fileName: item.name)
+                DataPreview(data: contents.data, fileName: item.name, isCutOff: contents.isTruncated)
             } else if let error {
                 ContentUnavailableView("Can't Read File", systemImage: "exclamationmark.triangle", description: Text(error))
             } else {
@@ -315,10 +321,11 @@ enum FileSaver {
     }
 
     static func save(_ data: Data, suggestedName: String) {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = suggestedName
-        if panel.runModal() == .OK, let url = panel.url {
-            try? data.write(to: url)
+        guard let url = chooseDestination(suggestedName: suggestedName) else { return }
+        do {
+            try data.write(to: url, options: .atomic)
+        } catch {
+            NSAlert(error: error).runModal()
         }
     }
 }

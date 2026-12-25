@@ -23,20 +23,24 @@ enum MockTools {
         "App id (bundle id) whose rules to use. Omit to use the app of session_id, or of the only connected app."
     )
 
-    private static let ruleFields: [String: JSONValue] = [
-        "name": Schema.string("Optional label shown in Lantern's list."),
-        "method": Schema.string("HTTP method to match, e.g. GET. Omit or null for any method."),
-        "url_pattern": Schema.string(
-            "URL to match; * matches any run of characters (https://api.example.com/users/*). Without a ? the query string "
-                + "is ignored. Case-insensitive."
-        ),
-        "status": Schema.integer("Status code to answer with.", minimum: 100, maximum: 599, default: 200),
-        "headers": Schema.array(of: Schema.header, "Response headers. A JSON body without Content-Type gets application/json."),
-        "body": Schema.string("Response body as text."),
-        "body_base64": Schema.string("Response body as base64, for binary bodies. Use either body or body_base64."),
-        "delay_seconds": Schema.number("Seconds to wait before answering, to try loading states.", minimum: 0, maximum: MockRule.maximumDelay),
-        "enabled": Schema.boolean("Whether the rule is used.", default: true),
-    ]
+    /// The rule's fields as arguments. Their defaults are a new rule's: stated for a change, a
+    /// client that fills defaults in would reset the fields it wasn't asked to touch.
+    private static func ruleFields(isNew: Bool) -> [String: JSONValue] {
+        [
+            "name": Schema.string("Optional label shown in Lantern's list."),
+            "method": Schema.anyOf(["string", "null"], "HTTP method to match, e.g. GET; null for any method\(isNew ? ", as when omitted" : "")."),
+            "url_pattern": Schema.string(
+                "URL to match; * matches any run of characters (https://api.example.com/users/*). Without a ? the query string "
+                    + "is ignored. Case-insensitive."
+            ),
+            "status": Schema.integer("Status code to answer with.", minimum: 100, maximum: 599, default: isNew ? 200 : nil),
+            "headers": Schema.array(of: Schema.header, "Response headers. A JSON body without Content-Type gets application/json."),
+            "body": Schema.string("Response body as text."),
+            "body_base64": Schema.string("Response body as base64, for binary bodies. Use either body or body_base64."),
+            "delay_seconds": Schema.number("Seconds to wait before answering, to try loading states.", minimum: 0, maximum: MockRule.maximumDelay),
+            "enabled": Schema.boolean("Whether the rule is used.", default: isNew ? true : nil),
+        ]
+    }
 
     static let list = Tool(
         name: "mocks_list",
@@ -72,10 +76,11 @@ enum MockTools {
         title: "Add a mock rule",
         description: """
             Adds a rule at the end of the app's list and sends the list to its connected sessions. \
-            Matching requests are then answered by the rule; their network_list rows carry its mock_rule_id.
+            Matching requests are then answered by the rule; their network_list rows carry its mock_rule_id. \
+            applied_to_sessions names the sessions that have it now; note says why when there are none.
             """,
         inputSchema: Schema.object(
-            ruleFields.merging(["app_id": appID, "session_id": Schema.sessionID]) { $1 },
+            ruleFields(isNew: true).merging(["app_id": appID, "session_id": Schema.sessionID]) { $1 },
             required: ["url_pattern"]
         ),
         annotations: .additive(idempotent: false)
@@ -83,7 +88,8 @@ enum MockTools {
         let app = try call.appID()
         var draft = MockRule(urlPattern: "")
         try apply(call.arguments, to: &draft)
-        return ["app_id": .string(app), "rule": summary(try save(draft, forApp: app, in: call))]
+        let saved = summary(try save(draft, forApp: app, in: call))
+        return .object(["app_id": .string(app), "rule": saved].merging(reach(ofApp: app, in: call)) { $1 })
     }
 
     static let update = Tool(
@@ -91,7 +97,7 @@ enum MockTools {
         title: "Update a mock rule",
         description: "Changes the given fields of a rule and leaves the others as they are. Its place in the list stays.",
         inputSchema: Schema.object(
-            ruleFields.merging([
+            ruleFields(isNew: false).merging([
                 "app_id": appID, "session_id": Schema.sessionID, "rule_id": Schema.string("Rule id from mocks_list."),
             ]) { $1 },
             required: ["rule_id"]
@@ -101,7 +107,8 @@ enum MockTools {
         let app = try call.appID()
         var draft = try find(try call.arguments.requiredUUID("rule_id"), in: call.inspector.mockRules(forApp: app), app: app)
         try apply(call.arguments, to: &draft)
-        return ["app_id": .string(app), "rule": summary(try save(draft, forApp: app, in: call))]
+        let saved = summary(try save(draft, forApp: app, in: call))
+        return .object(["app_id": .string(app), "rule": saved].merging(reach(ofApp: app, in: call)) { $1 })
     }
 
     static let remove = Tool(
@@ -157,7 +164,8 @@ enum MockTools {
             return changed
         }
         let saved = try call.inspector.saveMockRules(changed, forApp: app)
-        return ["app_id": .string(app), "rules": .array(saved.map { ["rule_id": .init($0.id), "enabled": .bool($0.isEnabled), "name": .string($0.name)] })]
+        let changes = saved.map { rule -> JSONValue in ["rule_id": .init(rule.id), "enabled": .bool(rule.isEnabled), "name": .string(rule.name)] }
+        return .object(["app_id": .string(app), "rules": .array(changes)].merging(reach(ofApp: app, in: call)) { $1 })
     }
 
     // MARK: - Helpers
@@ -168,6 +176,21 @@ enum MockTools {
             throw ToolError("Lantern didn't save the rule.")
         }
         return saved
+    }
+
+    /// Which running copies of the app have its rules now, and why none has when that's so: a rule
+    /// that is saved but not used yet would otherwise look like one that doesn't match.
+    @MainActor private static func reach(ofApp app: String, in call: ToolCall) -> [String: JSONValue] {
+        let connected = call.inspector.inspectedSessions.filter { $0.info?.bundleID == app && $0.state == .connected }
+        let applied = connected.filter { $0.info?.capabilities?.contains(AppCapability.responseMocks) == true }
+        let note: String? = if !applied.isEmpty {
+            nil
+        } else if let old = connected.first?.info {
+            "Saved, but not used: \(old.appName) has the Lantern SDK \(old.sdkVersion), and mocks need 0.5 or later."
+        } else {
+            "Saved. No running copy of \(app) is connected; the rules apply once one is."
+        }
+        return ["applied_to_sessions": .array(applied.map { .init($0.id) }), "note": .init(note)]
     }
 
     private static func find(_ id: UUID, in rules: [MockRule], app: String) throws -> MockRule {
@@ -186,7 +209,7 @@ enum MockTools {
         if let status = try arguments.integer("status", in: 100...599) { rule.statusCode = status }
         if let delay = try arguments.number("delay_seconds", in: 0...MockRule.maximumDelay) { rule.delay = delay }
         if let isEnabled = try arguments.bool("enabled") { rule.isEnabled = isEnabled }
-        if arguments.contains("headers") { rule.headers = try headers(arguments.value("headers")) }
+        if let value = arguments.value("headers") { rule.headers = try headers(value) }
         switch (try arguments.string("body"), try arguments.string("body_base64")) {
         case (.some, .some):
             throw ToolError("Pass either body or body_base64, not both.")
@@ -200,8 +223,7 @@ enum MockTools {
         }
     }
 
-    private static func headers(_ value: JSONValue?) throws -> [HTTPHeader] {
-        guard let value else { return [] }
+    private static func headers(_ value: JSONValue) throws -> [HTTPHeader] {
         guard case .array(let items) = value else { throw ToolError("`headers` must be an array of {\"name\", \"value\"} objects.") }
         return try items.map { item in
             guard case .string(let name)? = item["name"], case .string(let value)? = item["value"], !name.isEmpty else {
@@ -228,14 +250,14 @@ enum MockTools {
 
     private static func summaryFields(_ rule: MockRule) -> [String: JSONValue] {
         [
-            "rule_id": .init(rule.id),
-            "enabled": .bool(rule.isEnabled),
-            "name": .string(rule.name),
-            "method": .init(rule.method),
-            "url_pattern": .string(rule.urlPattern),
-            "status": .integer(rule.statusCode),
-            "body_bytes": .integer(rule.body.count),
-            "delay_seconds": .double(rule.delay),
+                "rule_id": .init(rule.id),
+                "enabled": .bool(rule.isEnabled),
+                "name": .string(rule.name),
+                "method": .init(rule.method),
+                "url_pattern": .string(rule.urlPattern),
+                "status": .integer(rule.statusCode),
+                "body_bytes": .integer(rule.body.count),
+                "delay_seconds": .double(rule.delay),
         ]
     }
 }

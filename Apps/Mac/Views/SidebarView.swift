@@ -20,7 +20,7 @@ private struct ToolOfApp: Equatable {
 struct SidebarView: View {
     @Environment(Workspace.self) private var workspace
     /// The app's own row is highlighted, not one of its tools: it was clicked or reached with
-    /// the arrow keys. Picking a tool, in the list or with ⌘1–⌘7, highlights the tool again.
+    /// the arrow keys. Picking a tool, in the list or with ⌘1–⌘8, highlights the tool again.
     @State private var highlightsApp = false
 
     var body: some View {
@@ -45,7 +45,7 @@ struct SidebarView: View {
         }
         .listStyle(.sidebar)
         .onChange(of: workspace.selectedSession.map { ToolOfApp(app: $0.id, tool: $0.tool) }) { old, new in
-            // ⌘1–⌘7 changed the tool of the same app: the tool takes the highlight back.
+            // ⌘1–⌘8 changed the tool of the same app: the tool takes the highlight back.
             if old?.app == new?.app { highlightsApp = false }
         }
         .contextMenu(forSelectionType: SidebarItem.self) { items in
@@ -56,13 +56,12 @@ struct SidebarView: View {
             })
             if ids.count == 1, let session = workspace.sessions.first(where: { ids.contains($0.id) }),
                let udid = session.info?.simulatorUDID, SimulatorLauncher.libraryURL != nil {
-                Button("Relaunch with Lantern") {
-                    Task { try? await workspace.relaunchWithLantern(session.bundleID, on: udid) }
-                }
+                Button("Relaunch with Lantern") { workspace.relaunchOrAlert(session, on: udid) }
                 Divider()
             }
-            if !ids.isEmpty {
-                Button("Remove", role: .destructive) { workspace.remove(ids) }
+            let removable = ids.filter(workspace.canRemove)
+            if !removable.isEmpty {
+                Button("Remove", role: .destructive) { workspace.remove(removable) }
             }
         }
         .overlay {
@@ -170,6 +169,7 @@ private struct ToolRow: View {
     private var count: Int? {
         switch tool {
         case .network: session.network.transactions.count
+        case .mocks: session.mocks.count(where: \.isEnabled)
         case .logs: session.logs.entries.count
         case .defaults: session.defaults.entries.count
         case .database: session.databases.files.count

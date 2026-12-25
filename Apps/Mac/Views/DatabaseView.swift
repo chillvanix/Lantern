@@ -12,8 +12,6 @@ import SwiftUI
 struct DatabaseView: View {
     let session: Session
 
-    @State private var selectedRow: ResultRow.ID?
-    @FocusState private var isEditorFocused: Bool
     #if DEBUG
     @Environment(\.snapshotSelectsFirstRow) private var snapshotSelectsFirstRow
     #endif
@@ -32,7 +30,8 @@ struct DatabaseView: View {
                 editor
                     .frame(height: 140)
                 Divider()
-                ResultTable(result: store.result, rows: store.rows, error: store.queryError, selection: $selectedRow)
+                ResultTable(result: store.result, rows: store.rows, error: store.queryError,
+                            isStatementWaiting: !store.sql.isEmpty && !store.isRunning, selection: $store.selectedRow)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -48,8 +47,6 @@ struct DatabaseView: View {
             #endif
         }
         .task(id: store.selectedPath) { await store.watchSelectedDatabase() }
-        // A live update keeps the selected row; a different statement's columns don't.
-        .onChange(of: store.result?.columns) { selectedRow = nil }
         .toolbar {
             ToolbarItemGroup {
                 Menu {
@@ -58,14 +55,14 @@ struct DatabaseView: View {
                 } label: {
                     Label("Copy Result", systemImage: "doc.on.doc")
                 }
-                .disabled(store.result?.rows.isEmpty ?? true)
+                .disabled(store.queryError != nil || store.result?.rows.isEmpty ?? true)
                 Button { Task { await store.refresh() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
                     .keyboardShortcut("r", modifiers: .command)
             }
         }
-        .inspector(isPresented: Binding(get: { selectedRow != nil }, set: { if !$0 { selectedRow = nil } })) {
+        .inspector(isPresented: Binding(get: { store.selectedRow != nil && store.queryError == nil }, set: { if !$0 { store.selectedRow = nil } })) {
             Group {
-                if let result = store.result, let index = selectedRow, result.rows.indices.contains(index) {
+                if let result = store.result, let index = store.selectedRow, result.rows.indices.contains(index) {
                     RowInspector(columns: result.columns, values: result.rows[index])
                 }
             }
@@ -76,19 +73,14 @@ struct DatabaseView: View {
     private var editor: some View {
         @Bindable var store = store
         return VStack(spacing: 0) {
-            TextEditor(text: $store.sql)
-                .font(.code(size: 12.5))
-                .scrollContentBackground(.hidden)
-                .padding(6)
-                .background(Color.codeBackground)
-                .focused($isEditorFocused)
+            CodeEditor(text: $store.sql, highlightsJSON: false)
                 .overlay(alignment: .topLeading) {
                     if store.sql.isEmpty {
                         Text("SELECT …")
                             .font(.code(size: 12.5))
                             .foregroundStyle(.tertiary)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 6)
+                            .padding(.leading, CodeEditor.textOrigin.x)
+                            .padding(.top, CodeEditor.textOrigin.y)
                             .allowsHitTesting(false)
                     }
                 }
@@ -118,7 +110,7 @@ struct DatabaseView: View {
                     .help(store.schema?.isWAL == false
                           ? "This database has no write-ahead log: while Lantern reads it, the app can't save, so it isn't read again by itself."
                           : "This statement takes a while, so it isn't run again by itself on every change.")
-                } else if store.result != nil, store.schema?.isWAL != false {
+                } else if store.result != nil, store.queryError == nil, store.schema?.isWAL != false {
                     Label("Live", systemImage: "dot.radiowaves.left.and.right")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -133,6 +125,7 @@ struct DatabaseView: View {
     }
 
     private var status: String {
+        if store.queryError != nil { return "Failed" }
         guard let result = store.result else { return "⌘↩ runs the statement" }
         let rows = result.rows.count == 1 ? "1 row" : "\(result.rows.count) rows"
         let more = result.hasMoreRows ? " (more not shown)" : ""
@@ -284,6 +277,8 @@ private struct ResultTable: View {
     let result: QueryResult?
     let rows: [ResultRow]
     let error: String?
+    /// The editor holds a statement nobody has run, such as the app's previous launch's.
+    let isStatementWaiting: Bool
     @Binding var selection: ResultRow.ID?
 
     // While a statement runs, whatever was shown stays until its answer replaces it: an empty
@@ -307,7 +302,11 @@ private struct ResultTable: View {
         } else if result != nil {
             ContentUnavailableView("No Rows", systemImage: "tablecells", description: Text("The statement returned no columns."))
         } else {
-            ContentUnavailableView("Pick a Table", systemImage: "tablecells", description: Text("Choose one on the left, or write a statement above."))
+            ContentUnavailableView(
+                isStatementWaiting ? "Not Run Yet" : "Pick a Table", systemImage: "tablecells",
+                description: Text(isStatementWaiting ? "Press ⌘↩ to run the statement above, or choose a table on the left."
+                                                     : "Choose one on the left, or write a statement above.")
+            )
         }
     }
 }
@@ -344,7 +343,7 @@ private struct RowInspector: View {
                             Text(columns[index]).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                             Spacer()
                             if value.isTruncated {
-                                Label("cut", systemImage: "scissors").font(.caption2).foregroundStyle(.orange)
+                                Label("cut", systemImage: "scissors").font(.caption2).foregroundStyle(.readable(.orange))
                                     .help("Values over \(Format.bytes(DatabaseQuery.maximumValueSize)) are cut.")
                             }
                             CopyButton(text: { value.plainText }, label: "Copy").labelStyle(.iconOnly).buttonStyle(.borderless)

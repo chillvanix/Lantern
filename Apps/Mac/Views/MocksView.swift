@@ -10,55 +10,61 @@ import SwiftUI
 /// The app's response mock rules: the first enabled rule matching a request answers it
 /// instead of the network. Rules belong to the bundle ID, so they apply to every launch.
 struct MocksView: View {
-    let session: Session
-    /// Opens the editor on this rule right away ("Mock This Response…").
-    var initialDraft: MockRule?
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var selection: Set<MockRule.ID> = []
-    @State private var editing: MockRule?
+    @Environment(Workspace.self) private var workspace
+    @Bindable var session: Session
+    @State private var pendingDeletion: Set<MockRule.ID> = []
 
     private var rules: [MockRule] { session.mocks }
-    private var store: MockStore? { session.mockStore }
+    private var store: MockStore { workspace.mocks }
+    private var bundleID: String { session.bundleID }
+    /// Without rules deleted elsewhere (an agent, another launch of the app).
+    private var selection: Set<MockRule.ID> { session.mocksView.selection.intersection(rules.map(\.id)) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header.padding(20)
-            Divider()
-            content.frame(maxWidth: .infinity, maxHeight: .infinity)
-            Divider()
-            footer.padding(.horizontal, 20).padding(.vertical, 14)
-        }
-        .frame(width: 720, height: 520)
-        .sheet(item: $editing) { rule in
-            MockEditorView(rule: rule, isNew: !rules.contains { $0.id == rule.id }) { saved in
-                store?.save(saved, for: session.bundleID)
-                selection = [saved.id]
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .safeAreaInset(edge: .bottom, spacing: 0) { footer }
+            .filters { filterContent }
+            .toolbar {
+                ToolbarItemGroup {
+                    Button { pendingDeletion = selection } label: { Label("Delete", systemImage: "trash") }
+                        .help("Delete the selected rules")
+                        .disabled(selection.isEmpty)
+                    Button { addRule() } label: { Label("Add Rule", systemImage: "plus") }
+                        .help("Add a rule")
+                }
             }
-        }
-        .onAppear {
-            if let initialDraft { editing = initialDraft }
+            .confirmationDialog(
+                deletionTitle,
+                isPresented: Binding { !pendingDeletion.isEmpty } set: { if !$0 { pendingDeletion = [] } }
+            ) {
+                Button("Delete", role: .destructive) {
+                    store.delete(pendingDeletion, for: bundleID)
+                    session.mocksView.selection.subtract(pendingDeletion)
+                }
+            } message: {
+                Text("This can't be undone. To stop using a rule for now, untick it instead.")
+            }
+    }
+
+    private var filterContent: some View {
+        HStack(spacing: 12) {
+            Text(summary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer()
+            if !rules.isEmpty {
+                let allOn = rules.allSatisfy(\.isEnabled)
+                Button(allOn ? "Turn All Off" : "Turn All On") { store.setAllEnabled(!allOn, for: bundleID) }
+                    .controlSize(.small)
+            }
         }
     }
 
-    private var header: some View {
-        HStack(alignment: .top, spacing: 14) {
-            Image(systemName: "theatermasks")
-                .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(.purple)
-                .frame(width: 40, height: 40)
-                .background(.purple.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Response Mocks").font(.title2.weight(.semibold))
-                Text("Requests that match a rule get its response; the network is never asked. The first match wins.")
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer()
-            Text(session.bundleID)
-                .font(.code(.caption))
-                .foregroundStyle(.secondary)
-        }
+    private var summary: String {
+        guard !rules.isEmpty else { return "No rules for \(bundleID)" }
+        let active = rules.count(where: \.isEnabled)
+        return "\(rules.count) \(rules.count == 1 ? "rule" : "rules") for \(bundleID) · \(active) on"
     }
 
     @ViewBuilder private var content: some View {
@@ -66,80 +72,93 @@ struct MocksView: View {
             ContentUnavailableView {
                 Label("No Mocks", systemImage: "theatermasks")
             } description: {
-                Text("Add a rule, or right-click a request in the list and choose Mock This Response…")
+                Text("A rule answers matching requests with a response of yours; the network is never asked. "
+                    + "Add one here, or right-click a request in Network and choose Mock This Response…")
             } actions: {
-                Button("Add Rule") { editing = MockRule(urlPattern: "https://") }
+                Button("Add Rule") { addRule() }
             }
         } else {
-            List(selection: $selection) {
+            List(selection: $session.mocksView.selection) {
                 ForEach(rules) { rule in
-                    MockRuleRow(rule: rule, store: store, bundleID: session.bundleID)
-                    .tag(rule.id)
+                    MockRuleRow(rule: rule, store: store, bundleID: bundleID)
+                        .tag(rule.id)
                 }
                 .onMove { source, destination in
-                    store?.move(from: source, to: destination, for: session.bundleID)
+                    store.move(from: source, to: destination, for: bundleID)
                 }
             }
             .listStyle(.inset)
             .contextMenu(forSelectionType: MockRule.ID.self) { ids in
                 if ids.count == 1, let id = ids.first, let rule = rules.first(where: { $0.id == id }) {
-                    Button("Edit…") { editing = rule }
-                    Button("Duplicate") { store?.duplicate(id, for: session.bundleID) }
+                    Button("Edit…") { workspace.editMock(rule, for: bundleID) }
+                    Button("Duplicate") { store.duplicate(id, for: bundleID) }
                     Divider()
                 }
-                Button("Delete", role: .destructive) { store?.delete(ids, for: session.bundleID) }
+                Button("Delete…", role: .destructive) { pendingDeletion = ids }
                     .disabled(ids.isEmpty)
             } primaryAction: { ids in
-                if let id = ids.first, let rule = rules.first(where: { $0.id == id }) { editing = rule }
+                if let id = ids.first, let rule = rules.first(where: { $0.id == id }) { workspace.editMock(rule, for: bundleID) }
             }
-            .onDeleteCommand { store?.delete(selection, for: session.bundleID) }
+            .onDeleteCommand { pendingDeletion = selection }
         }
     }
 
     private var footer: some View {
-        HStack(spacing: 10) {
-            Button { editing = MockRule(urlPattern: "https://") } label: { Image(systemName: "plus") }
-                .help("Add a rule")
-            Button { store?.delete(selection, for: session.bundleID) } label: { Image(systemName: "minus") }
-                .disabled(selection.isEmpty)
-                .help("Delete the selected rules")
-            if !rules.isEmpty {
-                let allOn = rules.allSatisfy(\.isEnabled)
-                Button(allOn ? "Turn All Off" : "Turn All On") {
-                    store?.setAllEnabled(!allOn, for: session.bundleID)
+        VStack(alignment: .leading, spacing: 6) {
+            if let problem = store.storageProblem {
+                HStack(alignment: .firstTextBaseline) {
+                    warning(problem)
+                    Spacer()
+                    Button("Dismiss") { store.dismissStorageProblem() }.controlSize(.small)
                 }
             }
             status
-                .font(.caption)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-            Button("Done") { dismiss() }
-                .keyboardShortcut(.defaultAction)
         }
+        .font(.caption)
+        // Not fixedSize: measured at no width, the wrapped text would set the window's minimum height.
+        .lineLimit(4)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.background)
+        .overlay(alignment: .top) { Divider() }
     }
 
     @ViewBuilder private var status: some View {
         if let error = session.mocksError {
-            Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).lineLimit(3)
+            warning(error)
         } else if !session.supportsMocks {
-            Label("This app's Lantern SDK is too old for mocks. Update the package to 0.5 or later.", systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
+            warning("This app's Lantern SDK is too old for mocks. Update the package to 0.5 or later.")
         } else if session.status.isDisconnected {
-            Text("Saved. They're sent the next time the app connects.").foregroundStyle(.secondary)
+            Text("The app isn't connected. It gets these rules the next time it is.").foregroundStyle(.secondary)
         } else {
             Text("""
-                Applies to URLSession.shared, sessions passed to Lantern.instrument, and every session \
-                with interceptsAllSessions (on by default without the SDK).
+                The first match wins; drag to reorder. Applies to URLSession.shared, sessions passed to Lantern.instrument, \
+                and every session with interceptsAllSessions (on by default without the SDK).
                 """)
                 .foregroundStyle(.secondary)
-                .lineLimit(3)
         }
+    }
+
+    private func warning(_ text: String) -> some View {
+        Label(text, systemImage: "exclamationmark.triangle.fill")
+            .foregroundStyle(.readable(.orange))
+            .textSelection(.enabled)
+    }
+
+    private var deletionTitle: String {
+        let chosen = rules.filter { pendingDeletion.contains($0.id) }
+        return chosen.count == 1 ? "Delete “\(chosen[0].title)”?" : "Delete \(chosen.count) rules?"
+    }
+
+    private func addRule() {
+        workspace.editMock(MockRule(urlPattern: "https://"), for: bundleID)
     }
 }
 
 private struct MockRuleRow: View {
     let rule: MockRule
-    let store: MockStore?
+    let store: MockStore
     let bundleID: String
 
     var body: some View {
@@ -148,7 +167,7 @@ private struct MockRuleRow: View {
             // crashes emitting the @isolated(any) thunk for one.
             Toggle("Enabled", isOn: Binding(
                 get: { rule.isEnabled },
-                set: { [store, bundleID, id = rule.id] isOn in store?.setEnabled(isOn, rule: id, for: bundleID) }
+                set: { [store, bundleID, id = rule.id] isOn in store.setEnabled(isOn, rule: id, for: bundleID) }
             ))
                 .labelsHidden()
                 .toggleStyle(.checkbox)
@@ -178,6 +197,8 @@ private struct MockRuleRow: View {
         }
         .opacity(rule.isEnabled ? 1 : 0.5)
         .padding(.vertical, 3)
+        // The whole row's width; by default it starts at whichever text SwiftUI finds first.
+        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
     }
 }
 
@@ -218,12 +239,13 @@ struct MockEditorView: View {
                         Divider()
                         ForEach(Self.methods, id: \.self) { Text($0).tag(Optional($0)) }
                     }
-                    // The label stays in the form's font; only the pattern is code.
-                    LabeledContent("URL") {
+                    // Under its label and full width, like Headers: patterns are long.
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("URL")
                         TextField("URL", text: $rule.urlPattern, prompt: Text("https://api.example.com/users/*"))
                             .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
                             .font(.code(.body))
-                            // Leading: a long pattern keeps its scheme and host in view.
                             .multilineTextAlignment(.leading)
                     }
                     Text("`*` matches anything. Without a `?` in the pattern the query string is ignored.")
@@ -249,7 +271,7 @@ struct MockEditorView: View {
                         .fixedSize()
                     }
                     LabeledContent("Delay") {
-                        TextField("Delay", value: $rule.delay, format: .number.precision(.fractionLength(0...2)))
+                        TextField("Delay", value: $rule.delay, format: .seconds)
                             .labelsHidden()
                             .multilineTextAlignment(.trailing)
                             .frame(width: 60)
@@ -270,7 +292,7 @@ struct MockEditorView: View {
                         Spacer()
                         bodyStatus
                         if !keepsBinaryBody {
-                            Button("Format JSON") { bodyText = Self.prettyIfJSON(bodyText) }
+                            Button("Format JSON") { bodyText = JSONText.formatted(bodyText) }
                                 .controlSize(.small)
                                 .disabled(!isJSON)
                         }
@@ -281,7 +303,7 @@ struct MockEditorView: View {
             Divider()
             HStack {
                 if !MockRule.validStatusCodes.contains(rule.statusCode) {
-                    Label("Status must be 100–599.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.caption)
+                    Label("Status must be 100–599.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.readable(.orange)).font(.caption)
                 }
                 Spacer()
                 Button("Cancel") { dismiss() }
@@ -316,13 +338,13 @@ struct MockEditorView: View {
     @ViewBuilder private var bodyStatus: some View {
         if !keepsBinaryBody, !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             if isJSON {
-                Label("Valid JSON", systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.caption)
+                Label("Valid JSON", systemImage: "checkmark.circle.fill").foregroundStyle(.readable(.green)).font(.caption)
             } else if hasCurlyQuotes {
                 Button("Fix Curly Quotes", systemImage: "quote.opening", action: straightenQuotes)
                     .controlSize(.small)
                     .help("The body has “typographic” quotes, which JSON doesn't accept. Replace them with straight ones.")
             } else if declaresJSON {
-                Label("Not valid JSON", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.caption)
+                Label("Not valid JSON", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.readable(.orange)).font(.caption)
             }
         }
     }
@@ -365,14 +387,6 @@ struct MockEditorView: View {
         }
         onSave(saved.normalized())
         dismiss()
-    }
-
-    /// Pretty-prints JSON text and leaves anything else exactly as it was.
-    static func prettyIfJSON(_ text: String) -> String {
-        guard let object = try? JSONSerialization.jsonObject(with: Data(text.utf8), options: .fragmentsAllowed),
-              let data = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes, .fragmentsAllowed])
-        else { return text }
-        return String(decoding: data, as: UTF8.self)
     }
 }
 

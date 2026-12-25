@@ -66,7 +66,11 @@ if [[ "$APP" != demo ]]; then
 fi
 
 say "Starting Lantern for Mac"
-pkill -x Lantern 2>/dev/null && sleep 1 || true
+# Only copies an earlier check left running: the person may have their own Lantern open.
+pkill -f '/\.build/ui-check/Build/Products/Debug/Lantern\.app/Contents/MacOS/Lantern' 2>/dev/null && sleep 1 || true
+if pgrep -x Lantern > /dev/null; then
+  say "Another Lantern is open and was left alone; the copy to check is the window that opens now"
+fi
 if [[ "$APP" == demo ]]; then
   open -n "$MAC_APP" --args -demo
 else

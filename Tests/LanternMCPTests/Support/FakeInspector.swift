@@ -137,10 +137,10 @@ final class FakeSession: InspectedSession {
         return DirectoryListing(path: path, items: items)
     }
 
-    func readFile(_ path: String) async throws -> FileContents {
+    func readFile(_ path: String, from offset: Int64) async throws -> FileContents {
         try await roundTrip()
         guard let data = files[path] else { throw FakeError("The file “\(path)” couldn’t be opened.") }
-        return FileContents(path: path, data: data, totalSize: Int64(data.count))
+        return FileContents(path: path, data: Data(data.dropFirst(Int(offset))), totalSize: Int64(data.count))
     }
 
     func removeFile(_ path: String) async throws {

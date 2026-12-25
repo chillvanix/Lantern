@@ -12,7 +12,7 @@ final class ScreenshotUITests: XCTestCase {
     @MainActor
     func testScreenshotsInLightAndDark() {
         continueAfterFailure = false
-        let titles = ["overview": "Overview", "network": "Network", "logs": "Logs", "defaults": "Defaults",
+        let titles = ["overview": "Overview", "network": "Network", "mocks": "Mocks", "logs": "Logs", "defaults": "Defaults",
                       "files": "Files", "database": "Database", "push": "Push"]
         for appearance in ["light", "dark"] {
             let app = XCUIApplication.isolatedLantern
@@ -23,7 +23,7 @@ final class ScreenshotUITests: XCTestCase {
             let failed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS 'failed'"), object: network)
             XCTAssertEqual(XCTWaiter().wait(for: [failed], timeout: 15), .completed)
 
-            for tool in ["overview", "network", "logs", "defaults", "files", "database", "push"] {
+            for tool in ["overview", "network", "mocks", "logs", "defaults", "files", "database", "push"] {
                 let row = app.descendants(matching: .any)["sidebar.tool.\(tool)"].firstMatch
                 XCTAssertTrue(row.waitForExistence(timeout: 10))
                 row.click()

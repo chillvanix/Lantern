@@ -171,3 +171,61 @@ struct MockStoreTests {
         #expect(MockStore(fileURL: file).rules(for: app) == [rule])
     }
 }
+
+@Suite("Mock rules on disk")
+@MainActor
+struct MockStorageTests {
+    private let file: URL
+
+    init() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "LanternMocks-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        file = folder.appending(path: "mocks.json")
+    }
+
+    private var copy: URL { file.deletingLastPathComponent().appending(path: "mocks.unreadable.json") }
+
+    @Test func rulesSurviveARestart() {
+        let store = MockStore(fileURL: file)
+        store.save(MockRule(urlPattern: "a"), for: "coffee.brew")
+        #expect(MockStore(fileURL: file).rules(for: "coffee.brew").map(\.urlPattern) == ["a"])
+        #expect(store.storageProblem == nil)
+    }
+
+    /// Regression: a file with one slip in it was taken for empty, and the next save wiped it.
+    @Test func aBrokenFileIsKeptAside() throws {
+        try Data("{ not json".utf8).write(to: file)
+        let store = MockStore(fileURL: file)
+        #expect(store.storageProblem?.contains("mocks.unreadable.json") == true)
+        store.save(MockRule(urlPattern: "new"), for: "coffee.brew")
+        #expect(try String(contentsOf: copy, encoding: .utf8) == "{ not json")
+        #expect(MockStore(fileURL: file).rules(for: "coffee.brew").count == 1)
+    }
+
+    @Test func oneUnreadableRuleDoesNotTakeTheOthers() throws {
+        MockStore(fileURL: file).save(MockRule(urlPattern: "good"), for: "coffee.brew")
+        var stored = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: [[String: Any]]])
+        stored["coffee.brew"]?.append(["urlPattern": 7])
+        try JSONSerialization.data(withJSONObject: stored).write(to: file)
+
+        let store = MockStore(fileURL: file)
+        #expect(store.rules(for: "coffee.brew").map(\.urlPattern) == ["good"])
+        #expect(FileManager.default.fileExists(atPath: copy.path))
+    }
+
+    @Test func twoCopiesOfLanternKeepEachOthersRules() {
+        let first = MockStore(fileURL: file), second = MockStore(fileURL: file)
+        first.save(MockRule(urlPattern: "a"), for: "app.one")
+        second.save(MockRule(urlPattern: "b"), for: "app.two")
+        #expect(Set(MockStore(fileURL: file).rulesByApp.keys) == ["app.one", "app.two"])
+    }
+
+    @Test func aFailedSaveIsReported() throws {
+        let blocked = file.deletingLastPathComponent().appending(path: "file")
+        try Data().write(to: blocked)
+        let store = MockStore(fileURL: blocked.appending(path: "mocks.json")) // its folder is a file
+        store.save(MockRule(urlPattern: "a"), for: "coffee.brew")
+        #expect(store.storageProblem?.contains("couldn't be saved") == true)
+        #expect(store.rules(for: "coffee.brew").count == 1)
+    }
+}
