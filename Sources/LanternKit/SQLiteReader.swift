@@ -4,15 +4,15 @@
 //
 
 import Foundation
+import os
 import SQLite3
 
 /// Reads an app's SQLite database without being able to change it.
 ///
 /// The app may have the same database open and be writing to it, so every call:
 ///
-/// - opens its own connection read-only (`SQLITE_OPEN_READONLY`, then `PRAGMA query_only`),
-///   refuses any statement that could write (`sqlite3_stmt_readonly`), and closes the
-///   connection when it returns. A connection held open would keep the app's write-ahead log
+/// - opens its own connection, one that can't write (``Reader`` says how), refuses any statement
+///   that could (`sqlite3_stmt_readonly`), and closes the connection when it returns. A connection held open would keep the app's write-ahead log
 ///   from being checkpointed, and it would keep growing;
 /// - waits at most a quarter of a second for the app's lock, and stops a statement after
 ///   ``DatabaseQuery/timeout``, a result at its row and size limits;
@@ -33,6 +33,20 @@ public enum SQLiteReader {
     public static let countingBudget: Duration = .seconds(1)
     /// The same without a write-ahead log, where counting holds the app's writes back.
     public static let countingBudgetWithoutWAL: Duration = .milliseconds(100)
+
+    /// Whose process reads the database.
+    public enum Reader: Sendable {
+        /// The app itself, through the SDK.
+        ///
+        /// A database without a write-ahead log is then opened with `SQLITE_OPEN_READWRITE` and
+        /// kept from writing by `PRAGMA query_only`, the authorizer and `sqlite3_stmt_readonly`.
+        /// Opened with `SQLITE_OPEN_READONLY`, it would break the app: while such a connection
+        /// reads, a write by the app's own connection fails at once with `SQLITE_IOERR_LOCK`
+        /// ("disk I/O error"), which its busy timeout doesn't cover. This way it waits as usual.
+        case app
+        /// Another process: the Mac reading a Simulator app's container.
+        case otherProcess
+    }
 
     /// Pragmas that may be given an argument: they only read (`table_info(name)`, …). Any other
     /// pragma with a value sets something, and is refused.
@@ -77,8 +91,8 @@ public enum SQLiteReader {
 
     /// The tables and views, with their columns and (for tables) row counts. `path` is what
     /// the schema is labelled with, the database's wire path.
-    public static func schema(of url: URL, path: String) throws -> DatabaseSchema {
-        let connection = try Connection(url: url)
+    public static func schema(of url: URL, path: String, reader: Reader = .otherProcess) throws -> DatabaseSchema {
+        let connection = try Connection(url: url, reader: reader)
         let objects = try connection.rows(
             "SELECT name, type, sql FROM sqlite_schema WHERE type IN ('table', 'view') ORDER BY name COLLATE NOCASE"
         )
@@ -101,6 +115,7 @@ public enum SQLiteReader {
         // 40 ms on a Mac). The counts share one time limit; tables it doesn't reach have none.
         connection.startTimer(connection.isWAL ? countingBudget : countingBudgetWithoutWAL)
         for index in tables.indices where tables[index].kind == .table {
+            guard !connection.isOutOfTime else { break }
             let count = try? connection.rows("SELECT count(*) FROM \(quoteIdentifier(tables[index].name))").first?.first?.integerValue
             tables[index].rowCount = count ?? nil
         }
@@ -110,9 +125,9 @@ public enum SQLiteReader {
     // MARK: Queries
 
     /// Runs one read-only statement and returns its first rows.
-    public static func run(_ query: DatabaseQuery, on url: URL) throws -> QueryResult {
+    public static func run(_ query: DatabaseQuery, on url: URL, reader: Reader = .otherProcess) throws -> QueryResult {
         let started = ContinuousClock.now
-        let connection = try Connection(url: url)
+        let connection = try Connection(url: url, reader: reader)
         let statement = try connection.prepareSingle(query.sql)
         defer { sqlite3_finalize(statement) }
         connection.startTimer(connection.isWAL ? DatabaseQuery.timeout : DatabaseQuery.timeoutWithoutWAL)
@@ -154,6 +169,8 @@ public enum SQLiteReaderError: LocalizedError, Equatable {
     case timedOut(isWAL: Bool)
     case notAllowed
     case tooBig
+    /// The app is in the middle of a write, or a crash cut one short.
+    case writeInProgress
     case sqlite(String)
 
     public var errorDescription: String? {
@@ -175,6 +192,8 @@ public enum SQLiteReaderError: LocalizedError, Equatable {
             "That isn't allowed: Lantern reads only the database you picked (no ATTACH) and changes no settings (no pragma with a value)."
         case .tooBig:
             "The statement reads or builds a value over \(SQLiteReader.maximumValueLength / 1_048_576) MB, which Lantern doesn't allow."
+        case .writeInProgress:
+            "The app is saving to this database, or a crash cut a save short. Try again once the app has used the database."
         case .sqlite(let message):
             message
         }
@@ -192,6 +211,7 @@ private final class Connection {
     let handle: OpaquePointer
     /// Read by the progress handler to interrupt a statement that runs too long.
     private let deadline: Deadline
+    private let interrupter = Interrupter()
 
     final class Deadline {
         /// `nil` until ``Connection/startTimer()``: opening and Lantern's own lookups aren't limited.
@@ -199,13 +219,33 @@ private final class Connection {
         var hasPassed: Bool { instant.map { ContinuousClock.now >= $0 } ?? false }
     }
 
+    /// Interrupts the connection from another thread once its time is up. The progress handler
+    /// alone isn't enough: SQLite runs `SELECT count(*) FROM t` as a single step that reads the
+    /// whole table without calling it.
+    private final class Interrupter: Sendable {
+        private let handle = OSAllocatedUnfairLock<OpaquePointer?>(uncheckedState: nil)
+
+        func interrupt(_ connection: OpaquePointer, after limit: Duration) {
+            handle.withLockUnchecked { $0 = connection }
+            let milliseconds = Int((limit / .milliseconds(1)).rounded(.up))
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + .milliseconds(milliseconds)) { [self] in
+                // Under the lock, so the connection can't be closed meanwhile.
+                handle.withLockUnchecked { if let connection = $0 { sqlite3_interrupt(connection) } }
+            }
+        }
+
+        func connectionWillClose() {
+            handle.withLockUnchecked { $0 = nil }
+        }
+    }
+
     /// The database records it is in WAL mode; reads are then kept apart from the app's writes.
     let isWAL: Bool
 
-    init(url: URL) throws {
+    init(url: URL, reader: SQLiteReader.Reader) throws {
         deadline = Deadline()
         isWAL = SQLiteReader.isWAL(url)
-        handle = try Self.openReadOnly(url, isWAL: isWAL)
+        handle = try Self.openReadOnly(url, isWAL: isWAL, reader: reader)
         sqlite3_exec(handle, "PRAGMA query_only = 1", nil, nil, nil)
         sqlite3_limit(handle, SQLITE_LIMIT_LENGTH, Int32(SQLiteReader.maximumValueLength))
         sqlite3_set_authorizer(handle, { _, action, name, value, _, _ in
@@ -233,8 +273,11 @@ private final class Connection {
     /// has quit or crashed, say). With no `-wal`, every committed change is in the main file, so
     /// it is read as an immutable file. Only then: a lock the app holds is waited for (``open``),
     /// never read around, which could show a transaction half-written.
-    private static func openReadOnly(_ url: URL, isWAL: Bool) throws -> OpaquePointer {
-        switch open(url.path, flags: SQLITE_OPEN_READONLY) {
+    private static func openReadOnly(_ url: URL, isWAL: Bool, reader: SQLiteReader.Reader) throws -> OpaquePointer {
+        // `SQLITE_OPEN_READWRITE` without `CREATE`: see `SQLiteReader.Reader.app`.
+        let flags = reader == .app && !isWAL ? SQLITE_OPEN_READWRITE : SQLITE_OPEN_READONLY
+        if flags == SQLITE_OPEN_READWRITE { try waitForJournal(of: url) }
+        switch open(url.path, flags: flags) {
         case .success(let handle):
             return handle
         case .failure(let failure) where failure.status == SQLITE_CANTOPEN && isWAL && isClosed(url):
@@ -244,6 +287,30 @@ private final class Connection {
             throw failure.error
         }
     }
+
+    /// Waits for a transaction under way to end, and refuses if it doesn't.
+    ///
+    /// A connection that may write also rolls back a "hot" journal, one a crash left behind.
+    /// That's the app's to do, not Lantern's; and an app that brings its own copy of SQLite holds
+    /// locks the system's copy can't see, so its open transaction would look like such a crash.
+    private static func waitForJournal(of url: URL) throws {
+        let deadline = ContinuousClock.now + .milliseconds(lockWait)
+        while hasActiveJournal(url) {
+            guard ContinuousClock.now < deadline else { throw SQLiteReaderError.writeInProgress }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+    }
+
+    /// Whether the rollback journal holds a transaction. A finished one is deleted, emptied or
+    /// starts with zeros, depending on the journal mode.
+    private static func hasActiveJournal(_ url: URL) -> Bool {
+        guard let handle = FileHandle(forReadingAtPath: url.path + "-journal") else { return false }
+        defer { try? handle.close() }
+        return (try? handle.read(upToCount: 1))?.first ?? 0 != 0
+    }
+
+    /// How long to wait for the app's lock, in milliseconds.
+    private static let lockWait = 250
 
     private struct OpenFailure: Error {
         /// SQLite's primary result code (`SQLITE_CANTOPEN`, `SQLITE_BUSY`, …).
@@ -257,7 +324,7 @@ private final class Connection {
     private static func open(_ filename: String, flags: Int32) -> Result<OpaquePointer, OpenFailure> {
         var handle: OpaquePointer?
         let status = sqlite3_open_v2(filename, &handle, flags | SQLITE_OPEN_NOMUTEX, nil)
-        if let handle { sqlite3_busy_timeout(handle, 250) }
+        if let handle { sqlite3_busy_timeout(handle, Int32(lockWait)) }
         guard status == SQLITE_OK, let handle else {
             let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? String(cString: sqlite3_errstr(status))
             sqlite3_close_v2(handle)
@@ -292,13 +359,17 @@ private final class Connection {
     /// the connection before a `defer` that finalizes runs) keeps the connection alive until it
     /// is, instead of the close failing and leaking it.
     deinit {
+        interrupter.connectionWillClose()
         sqlite3_close_v2(handle)
     }
 
     /// Statements stepped from now on are interrupted after `limit`.
     func startTimer(_ limit: Duration = DatabaseQuery.timeout) {
         deadline.instant = .now + limit
+        interrupter.interrupt(handle, after: limit)
     }
+
+    var isOutOfTime: Bool { deadline.hasPassed }
 
     /// Prepares `sql`, which must hold exactly one statement, and only one that reads.
     func prepareSingle(_ sql: String) throws -> OpaquePointer {
@@ -350,7 +421,8 @@ private final class Connection {
         (0..<sqlite3_column_count(statement)).map { value(of: statement, column: $0, limit: valueLimit) }
     }
 
-    private static func value(of statement: OpaquePointer, column: Int32, limit: Int) -> SQLValue {        switch sqlite3_column_type(statement, column) {
+    private static func value(of statement: OpaquePointer, column: Int32, limit: Int) -> SQLValue {
+        switch sqlite3_column_type(statement, column) {
         case SQLITE_INTEGER:
             return .integer(sqlite3_column_int64(statement, column))
         case SQLITE_FLOAT:

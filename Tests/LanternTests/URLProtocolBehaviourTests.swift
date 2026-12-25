@@ -247,6 +247,45 @@ struct URLProtocolBehaviourTests {
         #expect(server.requests.map(\.body.count) == [payload.count, payload.count])
     }
 
+    /// The system asks about `ws://` as `http://`; intercepted, the socket never opened (-1005).
+    @Test(arguments: [true, false])
+    func webSocketsConnect(shared: Bool) async throws {
+        let parameters = NWParameters.tcp
+        parameters.defaultProtocolStack.applicationProtocols.insert(NWProtocolWebSocket.Options(), at: 0)
+        let listener = try NWListener(using: parameters, on: .any)
+        defer { listener.cancel() }
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: .global())
+            let text = NWConnection.ContentContext(identifier: "text", metadata: [NWProtocolWebSocket.Metadata(opcode: .text)])
+            connection.send(content: Data("hello".utf8), contentContext: text, isComplete: true, completion: .idempotent)
+        }
+        let port: UInt16 = await withCheckedContinuation { continuation in
+            listener.stateUpdateHandler = { state in
+                guard case .ready = state else { return }
+                listener.stateUpdateHandler = nil
+                continuation.resume(returning: listener.port!.rawValue)
+            }
+            listener.start(queue: .global())
+        }
+
+        let session = shared ? URLSession.shared : URLSession(configuration: .ephemeral)
+        let task = session.webSocketTask(with: URL(string: "ws://127.0.0.1:\(port)/")!)
+        task.resume()
+        defer { task.cancel(with: .normalClosure, reason: nil) }
+        guard case .string("hello") = try await task.receive() else {
+            Issue.record("Expected the server's greeting")
+            return
+        }
+    }
+
+    /// A body that can't be read to its end isn't sent as if it were whole.
+    @Test func aBodyStreamThatFailsIsAnError() throws {
+        let folder = FileManager.default.temporaryDirectory // opens, but reading a folder fails
+        let stream = try #require(InputStream(url: folder))
+        #expect(StreamDrain(stream, prefixLimit: 10, inMemoryLimit: 10).error != nil)
+        #expect(StreamDrain(InputStream(data: Data("ok".utf8)), prefixLimit: 10, inMemoryLimit: 10).error == nil)
+    }
+
     @Test func urlProtocolsTheAppRegisteredStillAnswer() async throws {
         URLProtocol.registerClass(AppStub.self)
         // Lantern registered last, so asked first.

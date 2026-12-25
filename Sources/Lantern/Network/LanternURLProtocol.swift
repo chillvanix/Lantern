@@ -61,7 +61,10 @@ final class LanternURLProtocol: URLProtocol, @unchecked Sendable {
         guard
             NetworkRecorder.shared.isEnabled,
             let scheme = request.url?.scheme?.lowercased(),
-            scheme == "http" || scheme == "https"
+            scheme == "http" || scheme == "https",
+            // A WebSocket's handshake: the system asks about `ws://` as `http://`. Performed as an
+            // ordinary request it never becomes a socket, and the app's connection fails.
+            request.value(forHTTPHeaderField: "Sec-WebSocket-Key") == nil
         else { return false }
         return property(forKey: handledKey, in: request) == nil
     }
@@ -132,6 +135,12 @@ final class LanternURLProtocol: URLProtocol, @unchecked Sendable {
             if let file = drained.file { try? FileManager.default.removeItem(at: file) }
             return
         }
+        if let error = drained.error {
+            // Sending what was read so far would pass a cut body off as the whole one.
+            if let file = drained.file { try? FileManager.default.removeItem(at: file) }
+            transactionID = NetworkRecorder.shared.begin(base, bodyPrefix: drained.prefix, bodySize: drained.size)
+            return didComplete(error)
+        }
         var outgoing = base
         if let file = drained.file {
             bodySource = .file(file)
@@ -166,6 +175,10 @@ final class LanternURLProtocol: URLProtocol, @unchecked Sendable {
         pendingMock = nil
         guard let response = ResponseMocks.response(for: rule, url: url) else {
             return didComplete(URLError(.badServerResponse))
+        }
+        if request.httpShouldHandleCookies {
+            // A real response's cookies are stored by `URLSession.shared` on the way.
+            HTTPCookieStorage.shared.setCookies(ResponseMocks.cookies(in: response, url: url), for: url, mainDocumentURL: request.mainDocumentURL)
         }
         didReceive(response)
         if !rule.body.isEmpty { didLoad(rule.body) }
@@ -356,6 +369,8 @@ struct StreamDrain {
     private(set) var data = Data()
     private(set) var file: URL?
     private(set) var size = 0
+    /// Why the body couldn't be read to its end, or kept.
+    private(set) var error: (any Error)?
 
     init(_ stream: InputStream, prefixLimit: Int, inMemoryLimit: Int) {
         stream.open()
@@ -369,7 +384,10 @@ struct StreamDrain {
         // `hasBytesAvailable` can be false right after `open()`; read until EOF instead.
         while true {
             let count = stream.read(buffer, maxLength: chunkSize)
-            guard count > 0 else { break }
+            guard count > 0 else {
+                if count < 0 { error = stream.streamError ?? URLError(.requestBodyStreamExhausted) }
+                break
+            }
             let chunk = Data(bytes: buffer, count: count)
             size += count
             if prefix.count < prefixLimit {
@@ -385,7 +403,12 @@ struct StreamDrain {
                 }
             }
             if let handle {
-                try? handle.write(contentsOf: chunk)
+                do {
+                    try handle.write(contentsOf: chunk)
+                } catch { // the disk is full, say
+                    self.error = error
+                    break
+                }
             } else {
                 data.append(chunk)
             }

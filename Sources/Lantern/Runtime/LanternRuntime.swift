@@ -294,6 +294,8 @@ actor LanternRuntime {
             while let held = heldForInitialState[peer]?[id], !held.isEmpty {
                 heldForInitialState[peer]?[id] = []
                 for envelope in held {
+                    // Mock rules delivered after their host left would stay with no one to remove them.
+                    guard peers[peer] != nil else { return }
                     await plugin.receive(envelope, from: peer)
                 }
             }
@@ -317,7 +319,7 @@ actor LanternRuntime {
 
     private static func makePlugins(for configuration: Lantern.Configuration) -> [any DevicePlugin] {
         let groupContainers = AppGroups.containers(configured: configuration.appGroups)
-        return Lantern.Feature.allCases.filter(configuration.features.contains).map { feature -> any DevicePlugin in
+        return Lantern.Feature.allCases.filter(configuration.features.contains).compactMap { feature -> (any DevicePlugin)? in
             switch feature {
             case .defaults: DefaultsPlugin(groups: Array(groupContainers.keys))
             case .network: NetworkPlugin()
@@ -327,7 +329,7 @@ actor LanternRuntime {
             )
             case .files: FilesPlugin(groupContainers: groupContainers)
             case .database: DatabasePlugin(groupContainers: groupContainers)
-            case .push: PushPlugin()
+            case .push: PushPlugin.isSupported ? PushPlugin() : nil
             }
         }
     }

@@ -182,4 +182,11 @@ struct LoopbackProbeTests {
         try await Task.sleep(for: .milliseconds(100))
         #expect(!LoopbackProbe.isListening(port: port.rawValue))
     }
+
+    /// Used to wait forever.
+    @Test func aStoppedListenerRefusesToStart() async throws {
+        let listener = try WireListener(port: .any)
+        await listener.stop()
+        await #expect(throws: CancellationError.self) { try await listener.start() }
+    }
 }

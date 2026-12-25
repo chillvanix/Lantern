@@ -50,6 +50,31 @@ struct FilesPluginTests {
         }
     }
 
+    /// Foundation follows no link of a path that doesn't exist, so this one passed for a file inside.
+    @Test func refusesAMissingFileBehindALinkOut() async throws {
+        let outside = FileManager.default.temporaryDirectory.appending(path: "LanternOutside-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: root.appending(path: "link-out"), withDestinationURL: outside)
+        let plugin = FilesPlugin(root: root)
+        for path in ["link-out", "link-out/missing", "link-out/missing/deeper.txt"] {
+            await #expect(throws: (any Error).self) { try await plugin.resolve(path) }
+        }
+        #expect(try await plugin.resolve("Documents/new.txt").url.lastPathComponent == "new.txt")
+    }
+
+    /// The path of a link whose target is gone used to keep a piece of the container's own path.
+    @Test func listsADanglingLinkUnderItsOwnPath() async throws {
+        try FileManager.default.createSymbolicLink(
+            at: root.appending(path: "Documents/gone"), withDestinationURL: root.appending(path: "Documents/missing.txt")
+        )
+        let plugin = FilesPlugin(root: root)
+        guard case .listing(let listing) = await plugin.handle(.list(path: "Documents")) else {
+            Issue.record("Expected a listing")
+            return
+        }
+        #expect(listing.items.map(\.path).sorted() == ["Documents/gone", "Documents/note.txt"])
+    }
+
     @Test func deletesAndReturnsTheParentListing() async throws {
         let plugin = FilesPlugin(root: root)
         guard case .listing(let listing) = await plugin.handle(.delete(path: "Documents/note.txt")) else {

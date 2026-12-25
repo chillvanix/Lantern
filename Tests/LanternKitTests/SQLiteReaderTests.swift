@@ -202,6 +202,62 @@ struct SQLiteReaderTests {
         #expect(try run("SELECT price FROM drink WHERE id = 1").rows == [[.real(4.8)]])
     }
 
+    /// Read from inside the app: with a read-only connection the app's write failed at once with
+    /// "disk I/O error" (`SQLITE_IOERR_LOCK`), whatever its busy timeout.
+    @Test func theAppsWriteWaitsForAReadInItsOwnProcess() async throws {
+        let app = try TestDatabase.open(url)
+        defer { sqlite3_close_v2(app) }
+        sqlite3_busy_timeout(app, 5_000)
+        let url = url
+        let slow = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) SELECT count(*) FROM n, drink"
+        let read = Task { try await SQLiteReader.perform { try SQLiteReader.run(DatabaseQuery(path: "", sql: slow), on: url, reader: .app) } }
+        try await Task.sleep(for: .milliseconds(300))
+
+        try TestDatabase.exec(app, "INSERT INTO drink (name) VALUES ('Mocha')")
+
+        await #expect(throws: SQLiteReaderError.timedOut(isWAL: false)) { try await read.value }
+        #expect(try run("SELECT count(*) FROM drink").rows == [[.integer(4)]])
+    }
+
+    /// The connection inside the app could write as far as SQLite is concerned; Lantern's own
+    /// checks have to refuse it.
+    @Test(arguments: [
+        "INSERT INTO drink (name) VALUES ('Mocha')", "DELETE FROM drink", "DROP TABLE drink", "VACUUM", "REINDEX", "ANALYZE",
+        "BEGIN IMMEDIATE", "PRAGMA incremental_vacuum", "PRAGMA optimize", "PRAGMA journal_mode = WAL", "PRAGMA user_version = 7",
+        "PRAGMA query_only = 0",
+    ])
+    func neverWritesFromInsideTheApp(sql: String) throws {
+        let before = try Data(contentsOf: url)
+        _ = try? SQLiteReader.run(DatabaseQuery(path: "", sql: sql), on: url, reader: .app)
+        #expect(try Data(contentsOf: url) == before)
+    }
+
+    /// A journal a crash left behind is the app's to roll back.
+    @Test func leavesAHotJournalToTheApp() throws {
+        let journal = URL(filePath: url.path + "-journal")
+        let content = Data([0xD9, 0xD5, 0x05, 0xF9, 0x20, 0xA1, 0x63, 0xD7]) + Data(count: 504)
+        try content.write(to: journal)
+        #expect(throws: SQLiteReaderError.writeInProgress) {
+            try SQLiteReader.run(DatabaseQuery(path: "", sql: "SELECT 1"), on: url, reader: .app)
+        }
+        #expect(try Data(contentsOf: journal) == content)
+
+        // `journal_mode = PERSIST` keeps a finished journal, zeroed.
+        try Data(count: 512).write(to: journal)
+        #expect(try SQLiteReader.run(DatabaseQuery(path: "", sql: "SELECT 1"), on: url, reader: .app).rows == [[.integer(1)]])
+    }
+
+    /// SQLite counts a whole table in one step, during which it never asks whether to stop.
+    @Test func interruptsCountingALargeTable() throws {
+        try TestDatabase.write(at: url, """
+            PRAGMA synchronous = 0; CREATE TABLE big (x);
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n LIMIT 400000) INSERT INTO big SELECT zeroblob(3000) FROM n
+            """)
+        let started = ContinuousClock.now
+        _ = try SQLiteReader.schema(of: url, path: "orders.sqlite")
+        #expect(ContinuousClock.now - started < SQLiteReader.countingBudgetWithoutWAL + .milliseconds(250))
+    }
+
     /// Values in a wide result are cut shorter, so a row of many long values (escaped six
     /// times over in JSON) can't make one result outgrow a frame.
     @Test func keepsWideResultsSmall() throws {

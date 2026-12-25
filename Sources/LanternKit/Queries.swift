@@ -126,19 +126,46 @@ public extension HTTPTransaction {
     }
 
     /// The request as a shell command that repeats it. Single-quoted throughout, so nothing
-    /// in a header or body is interpreted by the shell. Binary bodies are left out.
+    /// in a header or body is interpreted by the shell.
+    ///
+    /// A body the command can't hold (see ``curlNote``) is read from a file, which curl reports as
+    /// missing: better than sending a request that only looks the same.
     var curlCommand: String {
         var parts = ["curl"]
-        if method != "GET" { parts.append("-X \(Self.shellQuoted(method))") }
+        if method.uppercased() == "HEAD" {
+            parts.append("--head") // `-X HEAD` would wait for a body
+        } else if method != "GET" || requestBody != nil { // with a body, curl's own default is POST
+            parts.append("-X \(Self.shellQuoted(method))")
+        }
         parts.append(Self.shellQuoted(url))
         for header in requestHeaders {
             parts.append("-H \(Self.shellQuoted("\(header.name): \(header.value)"))")
         }
-        if let body = requestBody, let text = String(data: body.data, encoding: .utf8) {
-            parts.append("--data-raw \(Self.shellQuoted(text))")
+        if let body = requestBody {
+            if curlNote == nil, let text = String(data: body.data, encoding: .utf8) {
+                parts.append("--data-raw \(Self.shellQuoted(text))")
+            } else {
+                parts.append("--data-binary '@\(Self.curlBodyFile)'")
+            }
         }
         return parts.joined(separator: " \\\n  ")
     }
+
+    /// What to know before running ``curlCommand``, when it can't hold the request's body.
+    var curlNote: String? {
+        guard let body = requestBody else { return nil }
+        let reason: String
+        if body.isTruncated {
+            reason = "Lantern recorded only the first \(body.data.count) of its \(body.totalSize) bytes"
+        } else if body.data.contains(0) || String(data: body.data, encoding: .utf8) == nil {
+            reason = "it is binary"
+        } else {
+            return nil
+        }
+        return "The body isn't in the command: \(reason). Save it as \(Self.curlBodyFile) in the folder you run curl in."
+    }
+
+    private static var curlBodyFile: String { "request-body" }
 
     private static func shellQuoted(_ string: String) -> String {
         "'" + string.replacingOccurrences(of: "'", with: "'\\''") + "'"

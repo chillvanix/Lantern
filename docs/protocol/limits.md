@@ -14,7 +14,8 @@
 | Recorded transactions | 1,000 and 64 MiB of bodies, oldest dropped first | app |
 | Captured body per request/response | 1 MiB by default (configurable) | app; `HTTPBody.totalSize` keeps the real size |
 | Log history chunk | 2 MiB estimated | app |
-| Buffered log entries | 5,000, oldest dropped first | app |
+| Buffered log entries | 5,000 and 16 MiB of text, oldest dropped first | app |
+| Depth of a nested `PlistValue` | 64 levels | app |
 | File preview (`read`) | 8 MiB | app |
 | File chunk (`readChunk`) | 4 MiB | app |
 | Delivered notifications in `status` | 50 newest | app |

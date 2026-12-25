@@ -26,12 +26,22 @@ actor FilesPlugin: DevicePlugin {
     /// home — so it gets only its own Application Support folder.
     static var defaultRoot: URL {
         #if os(macOS) || targetEnvironment(macCatalyst)
-        if ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] == nil {
+        if !hasContainer {
             let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             return support.appending(path: Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName, directoryHint: .isDirectory)
         }
         #endif
         return URL(filePath: NSHomeDirectory(), directoryHint: .isDirectory)
+    }
+
+    /// Whether the home folder is the app's own container, which it isn't for a Mac app without
+    /// the sandbox.
+    static var hasContainer: Bool {
+        #if os(macOS) || targetEnvironment(macCatalyst)
+        ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil
+        #else
+        true
+        #endif
     }
 
     init(root: URL = FilesPlugin.defaultRoot, groupContainers: [String: URL] = [:]) {

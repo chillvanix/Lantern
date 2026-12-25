@@ -96,12 +96,17 @@ enum NetworkTools {
     static let asCurl = Tool(
         name: "network_as_curl",
         title: "Request as cURL",
-        description: "A shell command that repeats a recorded request with curl (text bodies only; headers as recorded, redacted ones included).",
+        description: """
+            A shell command that repeats a recorded request with curl; headers as recorded, redacted ones included. \
+            A body the command can't hold (binary, or recorded only in part) is read from a file; "note" then says so.
+            """,
         inputSchema: Schema.object(["session_id": Schema.sessionID, "request_id": requestID], required: ["request_id"]),
         annotations: .readOnly
     ) { call in
         let transaction = try find(call)
-        return ["request_id": .init(transaction.id), "curl": .string(transaction.curlCommand)]
+        var fields: [String: JSONValue] = ["request_id": .init(transaction.id), "curl": .string(transaction.curlCommand)]
+        if let note = transaction.curlNote { fields["note"] = .string(note) }
+        return .object(fields)
     }
 
     // MARK: - Helpers

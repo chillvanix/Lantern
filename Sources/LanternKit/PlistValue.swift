@@ -92,7 +92,7 @@ extension PlistValue {
     public func isEquivalent(to other: PlistValue) -> Bool {
         switch (self, other) {
         case let (.date(lhs), .date(rhs)):
-            return abs(lhs.timeIntervalSince(rhs)) < 0.001
+            return lhs == rhs || abs(lhs.timeIntervalSince(rhs)) < 0.001
         case let (.double(lhs), .double(rhs)):
             return lhs == rhs || (lhs.isNaN && rhs.isNaN)
         case let (.array(lhs), .array(rhs)):
@@ -120,7 +120,15 @@ extension DefaultsSnapshot {
 extension PlistValue: Codable {
     private enum CodingKeys: String, CodingKey { case type, value }
 
+    /// How deep values may nest. Encoding and decoding call themselves for every level, and a
+    /// value nested a few hundred deep would overflow the stack of the inspected app's thread.
+    static let maximumDepth = 64
+
     public init(from decoder: Decoder) throws {
+        // Each level adds two keys to the path: "value", and the index or key in the container.
+        guard decoder.codingPath.count <= Self.maximumDepth * 2 + 16 else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Values are nested too deep."))
+        }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         switch try container.decode(Kind.self, forKey: .type) {
         case .string: self = .string(try container.decode(String.self, forKey: .value))
@@ -142,7 +150,10 @@ extension PlistValue: Codable {
         case .integer(let value): try container.encode(value, forKey: .value)
         case .double(let value): try container.encode(value, forKey: .value)
         case .bool(let value): try container.encode(value, forKey: .value)
-        case .date(let value): try container.encode(value, forKey: .value)
+        // As the encoder writes any date (milliseconds since 1970), but as a number of our own: its
+        // rule for infinite numbers doesn't cover dates, and one "never expires" date
+        // (`Date(timeIntervalSinceReferenceDate: .infinity)`) would fail the whole snapshot.
+        case .date(let value): try container.encode(value.timeIntervalSince1970 * 1000, forKey: .value)
         case .data(let value): try container.encode(value, forKey: .value)
         case .array(let value): try container.encode(value, forKey: .value)
         case .dictionary(let value): try container.encode(value, forKey: .value)
@@ -154,25 +165,33 @@ extension PlistValue: Codable {
 
 extension PlistValue {
     /// Converts a value read from `UserDefaults` / `PropertyListSerialization`.
-    /// Returns `nil` for anything that is not a property-list type.
+    /// Returns `nil` for anything that is not a property-list type. A container nested deeper than
+    /// ``maximumDepth`` is replaced by a text that says so.
     public init?(foundation value: Any) {
+        self.init(foundation: value, depth: 0)
+    }
+
+    private init?(foundation value: Any, depth: Int) {
         switch value {
         case let number as NSNumber where CFGetTypeID(number) == CFBooleanGetTypeID():
             self = .bool(number.boolValue)
         case let number as NSNumber where CFNumberIsFloatType(number):
             self = .double(number.doubleValue)
         case let number as NSNumber:
-            self = .integer(number.intValue)
+            // An unsigned value over `Int.max` would come out negative; as a `Double` it's close.
+            self = Int(exactly: number).map(PlistValue.integer) ?? .double(number.doubleValue)
         case let string as String:
             self = .string(string)
         case let date as Date:
             self = .date(date)
         case let data as Data:
             self = .data(data)
+        case is [Any] where depth >= Self.maximumDepth, is [String: Any] where depth >= Self.maximumDepth:
+            self = .string("(nested too deep to show)")
         case let array as [Any]:
-            self = .array(array.compactMap(PlistValue.init(foundation:)))
+            self = .array(array.compactMap { PlistValue(foundation: $0, depth: depth + 1) })
         case let dictionary as [String: Any]:
-            self = .dictionary(dictionary.compactMapValues(PlistValue.init(foundation:)))
+            self = .dictionary(dictionary.compactMapValues { PlistValue(foundation: $0, depth: depth + 1) })
         default:
             return nil
         }

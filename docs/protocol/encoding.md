@@ -62,11 +62,13 @@ User defaults are typed values that keep `Bool`, `Int` and `Double` apart (which
 | `integer` | integer (64-bit) |
 | `double` | decimal or non-finite string |
 | `bool` | `true`/`false` |
-| `date` | ms since 1970 |
+| `date` | ms since 1970, or `"+Infinity"` / `"-Infinity"` / `"NaN"` (an app can store `Date(timeIntervalSinceReferenceDate: .infinity)`) |
 | `data` | base64 string |
 | `array` | array of typed values |
 | `dictionary` | object: key → typed value |
 
 Containers nest: `{"type":"array","value":[{"type":"integer","value":2},{"type":"bool","value":false}]}`.
+Senders MUST NOT nest them deeper than 64 levels, and decoders MAY refuse deeper values. The SDK
+replaces what lies deeper with the string `(nested too deep to show)`.
 See `defaults.host.set.*.json` for one fixture per kind, and `defaults.device.snapshot.ios.json`
-for nesting, `±Infinity`, `NaN`, `Int.max` and `5e-324`.
+for nesting, `±Infinity` (a date too), `NaN`, `Int.max` and `5e-324`.

@@ -16,6 +16,7 @@ public actor WireListener {
     private let queue = DispatchSerialQueue(label: "dev.lantern.listener")
     private let continuation: AsyncStream<WireConnection>.Continuation
     private var readyWaiters: [CheckedContinuation<NWEndpoint.Port, Error>] = []
+    private var isStopped = false
 
     public nonisolated var unownedExecutor: UnownedSerialExecutor {
         queue.asUnownedSerialExecutor()
@@ -34,9 +35,10 @@ public actor WireListener {
     }
 
     /// Starts listening and returns the bound port once the listener is ready.
-    /// Throws if the port is taken.
+    /// Throws if the port is taken, or if the listener was stopped: a stopped one can't start again.
     @discardableResult
     public func start() async throws -> NWEndpoint.Port {
+        guard !isStopped else { throw CancellationError() }
         listener.newConnectionHandler = { [weak self] connection in
             self?.assumeIsolated { listener in
                 _ = listener.continuation.yield(WireConnection(connection, maximumInboundLength: listener.maximumInboundLength))
@@ -52,6 +54,7 @@ public actor WireListener {
     }
 
     public func stop() {
+        isStopped = true
         listener.cancel()
         continuation.finish()
     }

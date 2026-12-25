@@ -337,6 +337,8 @@ Deletes every recorded request in the app and in Lantern. `{ "cleared": true }`.
 #### `network_as_curl`
 
 `request_id` (required). `{ "request_id": …, "curl": "curl \\\n  -X 'POST' \\\n  'https://…' …" }`.
+A body the command can't hold (binary, or recorded only in part) is read from the file `request-body`
+instead, and `note` says why.
 Every argument is single-quoted for a POSIX shell; binary bodies are left out.
 
 ### Mocks
