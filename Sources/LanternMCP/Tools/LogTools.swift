@@ -10,15 +10,16 @@ import LanternKit
 enum LogTools {
     static let all = [query, clear]
 
-    /// Longest message returned; a stray `print` of a whole response can be megabytes.
-    static let messageLimit = 4_000
+    /// Longest message returned by default; a stray `print` of a whole response can be megabytes.
+    static let messageLimit = 500
+    static let maximumMessageLimit = 100_000
 
     static let query = Tool(
         name: "logs_query",
         title: "Query logs",
         description: """
             Log entries matching the filters: the most recent `limit` matches, oldest first. \
-            Messages over 4000 characters are cut with a note saying how much was left out.
+            Messages over max_message_chars are cut with a note saying how much was left out.
             """,
         inputSchema: Schema.object([
             "session_id": Schema.sessionID,
@@ -31,6 +32,9 @@ enum LogTools {
             "text": Schema.string("Only messages or categories containing this text, case-insensitive."),
             "since": Schema.since,
             "limit": Schema.integer("How many to return at most.", minimum: 1, maximum: 1_000, default: 100),
+            "max_message_chars": Schema.integer(
+                "Longest message to return, in characters.", minimum: 1, maximum: maximumMessageLimit, default: messageLimit
+            ),
         ]),
         annotations: .readOnly
     ) { call in
@@ -44,7 +48,8 @@ enum LogTools {
         )
         let matches = try call.session().logEntries.filter(query.matches)
         let limit = try arguments.integer("limit", in: 1...1_000) ?? 100
-        return Output.tail(matches, limit: limit, key: "entries", entry)
+        let messageLimit = try arguments.integer("max_message_chars", in: 1...maximumMessageLimit) ?? messageLimit
+        return Output.tail(matches, limit: limit, key: "entries") { entry($0, messageLimit: messageLimit) }
     }
 
     static let clear = Tool(
@@ -108,7 +113,7 @@ enum LogTools {
         }
     }
 
-    static func entry(_ entry: LogEntry) -> JSONValue {
+    static func entry(_ entry: LogEntry, messageLimit: Int = messageLimit) -> JSONValue {
         [
             "id": .init(entry.id),
             "time": .init(entry.date),

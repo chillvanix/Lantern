@@ -4,6 +4,7 @@
 //
 
 import AppKit
+import LanternHost
 import LanternKit
 import SwiftUI
 
@@ -80,7 +81,7 @@ struct PushView: View {
                     Label(template.note, systemImage: "info.circle")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(4)
                 }
                 HStack {
                     Text(destination)
@@ -185,9 +186,9 @@ private struct ValidationLabel: View {
     var body: some View {
         HStack(spacing: 10) {
             if let error {
-                Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.readable(.orange))
             } else {
-                Label("Valid", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                Label("Valid", systemImage: "checkmark.circle.fill").foregroundStyle(.readable(.green))
             }
             Text("\(size.formatted()) / \(SimulatorPush.maximumPayloadSize.formatted()) bytes")
                 .monospacedDigit()
@@ -214,7 +215,7 @@ private struct SentList: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(push.summary).font(.callout.weight(.medium)).lineLimit(1)
                         if case .failed(let message) = push.result {
-                            Text(message).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                            Text(message).font(.caption).foregroundStyle(.readable(.red)).fixedSize(horizontal: false, vertical: true)
                         }
                         Text(push.date, format: .dateTime.hour().minute().second())
                             .font(.caption)
@@ -309,7 +310,7 @@ private struct NotificationRow: View {
                 }
             }
             if showsPayload, let json = notification.userInfoJSON {
-                Text(JSONHighlighter.highlight(Data(json.utf8)))
+                Text(JSONText(Data(json.utf8)).map(JSONHighlighter.attributedString) ?? AttributedString(json))
                     .font(.code(size: 11))
                     .textSelection(.enabled)
                     .padding(8)
@@ -318,116 +319,5 @@ private struct NotificationRow: View {
             }
         }
         .padding(.vertical, 4)
-    }
-}
-
-/// Plain-text code editor with every "smart" substitution off — curly quotes break JSON.
-struct CodeEditor: NSViewRepresentable {
-    @Binding var text: String
-    /// Off for text that isn't JSON (HTTP headers), which the colouring would only garble.
-    var highlightsJSON = true
-
-    func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSTextView.scrollableTextView()
-        guard let textView = scrollView.documentView as? NSTextView else { return scrollView }
-        textView.font = .code(size: 12.5)
-        textView.isRichText = false
-        textView.allowsUndo = true
-        textView.isAutomaticQuoteSubstitutionEnabled = false
-        textView.isAutomaticDashSubstitutionEnabled = false
-        textView.isAutomaticTextReplacementEnabled = false
-        textView.isAutomaticSpellingCorrectionEnabled = false
-        textView.isContinuousSpellCheckingEnabled = false
-        textView.isGrammarCheckingEnabled = false
-        textView.smartInsertDeleteEnabled = false
-        textView.textContainerInset = NSSize(width: 10, height: 12)
-        textView.backgroundColor = .textBackgroundColor
-        textView.string = text
-        textView.delegate = context.coordinator
-        if highlightsJSON { JSONSyntax.highlight(textView.textStorage) }
-        return scrollView
-    }
-
-    func updateNSView(_ scrollView: NSScrollView, context: Context) {
-        guard let textView = scrollView.documentView as? NSTextView, textView.string != text else { return }
-        textView.string = text
-        if highlightsJSON { JSONSyntax.highlight(textView.textStorage) }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator(text: $text, highlightsJSON: highlightsJSON) }
-
-    final class Coordinator: NSObject, NSTextViewDelegate {
-        let text: Binding<String>
-        let highlightsJSON: Bool
-        init(text: Binding<String>, highlightsJSON: Bool) {
-            self.text = text
-            self.highlightsJSON = highlightsJSON
-        }
-
-        func textDidChange(_ notification: Notification) {
-            guard let textView = notification.object as? NSTextView else { return }
-            if highlightsJSON { JSONSyntax.highlight(textView.textStorage) }
-            text.wrappedValue = textView.string
-        }
-    }
-}
-
-/// Colours JSON in place inside an editable text view: keys, strings, numbers, literals.
-/// Only foreground colours change, so typing, selection and undo are unaffected.
-enum JSONSyntax {
-    static func highlight(_ storage: NSTextStorage?) {
-        guard let storage else { return }
-        let text = storage.string as NSString
-        let whole = NSRange(location: 0, length: text.length)
-        storage.beginEditing()
-        storage.addAttribute(.foregroundColor, value: NSColor.labelColor, range: whole)
-        var index = 0
-        var stack: [unichar] = []
-        var expectingKey = false
-        while index < text.length {
-            let char = text.character(at: index)
-            switch char {
-            case 0x7B, 0x5B: // { [
-                stack.append(char)
-                expectingKey = char == 0x7B
-                paint(storage, NSRange(location: index, length: 1), .tertiaryLabelColor)
-                index += 1
-            case 0x7D, 0x5D: // } ]
-                _ = stack.popLast()
-                paint(storage, NSRange(location: index, length: 1), .tertiaryLabelColor)
-                index += 1
-            case 0x2C: // ,
-                expectingKey = stack.last == 0x7B
-                index += 1
-            case 0x3A: // :
-                expectingKey = false
-                paint(storage, NSRange(location: index, length: 1), .tertiaryLabelColor)
-                index += 1
-            case 0x22: // "
-                var end = index + 1
-                while end < text.length, text.character(at: end) != 0x22 {
-                    end += text.character(at: end) == 0x5C ? 2 : 1
-                }
-                let range = NSRange(location: index, length: min(end + 1, text.length) - index)
-                paint(storage, range, expectingKey ? .systemPurple : .systemRed)
-                index = range.upperBound
-            case 0x2D, 0x30...0x39, 0x74, 0x66, 0x6E: // - digits t f n
-                var end = index
-                while end < text.length, !delimiters.contains(text.character(at: end)) { end += 1 }
-                let range = NSRange(location: index, length: max(end - index, 1))
-                let isLiteral = char == 0x74 || char == 0x66 || char == 0x6E
-                paint(storage, range, isLiteral ? .systemPink : .systemBlue)
-                index = range.upperBound
-            default:
-                index += 1
-            }
-        }
-        storage.endEditing()
-    }
-
-    private static let delimiters: Set<unichar> = [0x2C, 0x7D, 0x5D, 0x3A, 0x20, 0x0A, 0x0D, 0x09]
-
-    private static func paint(_ storage: NSTextStorage, _ range: NSRange, _ color: NSColor) {
-        storage.addAttribute(.foregroundColor, value: color, range: range)
     }
 }

@@ -81,8 +81,9 @@ public final class ReplyRouter {
     /// How long the answer to an abandoned exclusive request is still expected (and dropped).
     public let abandonedAnswerLifetime: Duration
 
-    /// - Parameter abandonedAnswerLifetime: A minute: longer than any request waits, so an
-    ///   answer that comes at all comes before then.
+    /// - Parameter abandonedAnswerLifetime: A minute, which covers an app that was only slow. One
+    ///   paused in the debugger may answer later still; the window then sees that answer, as it
+    ///   would one of its own.
     public init(abandonedAnswerLifetime: Duration = .seconds(60)) {
         self.abandonedAnswerLifetime = abandonedAnswerLifetime
     }

@@ -62,7 +62,8 @@ public protocol InspectedSession: AnyObject {
     func clearLogHistory() async throws
 
     func listDirectory(_ path: String) async throws -> DirectoryListing
-    func readFile(_ path: String) async throws -> FileContents
+    /// A file's bytes from `offset` on, as many as the app sends at once (megabytes).
+    func readFile(_ path: String, from offset: Int64) async throws -> FileContents
     func removeFile(_ path: String) async throws
 
     /// The app's SQLite databases (``SQLiteReader`` reads them, on the Mac from a Simulator

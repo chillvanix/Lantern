@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import LanternHost
 import LanternKit
 import Observation
 
@@ -55,9 +56,9 @@ final class DefaultsStore {
 
 @MainActor @Observable
 final class NetworkStore {
-    private(set) var transactions: [HTTPTransaction] = []
-    @ObservationIgnored private var index: [UUID: Int] = [:]
+    private var log = TransactionLog()
 
+    var transactions: [HTTPTransaction] { log.transactions }
     var failedCount: Int { transactions.count { $0.isFailure } }
     var pendingCount: Int { transactions.count { $0.state == .pending } }
     var totalBytes: Int { transactions.reduce(0) { $0 + $1.responseSize } }
@@ -65,21 +66,11 @@ final class NetworkStore {
     func apply(_ message: NetworkChannel.DeviceMessage) {
         switch message {
         case .history(let all):
-            // Merge rather than replace: after a reconnect the app's window may be shorter
-            // than what this Mac already holds.
-            apply(.update(all))
+            log.apply(all) // merges: after a reconnect this Mac may hold more than the app does
         case .update(let batch):
-            for transaction in batch {
-                if let position = index[transaction.id] {
-                    transactions[position] = transaction
-                } else {
-                    index[transaction.id] = transactions.count
-                    transactions.append(transaction)
-                }
-            }
+            log.apply(batch)
         case .cleared:
-            transactions = []
-            index = [:]
+            log.clear()
         }
     }
 }
@@ -140,17 +131,11 @@ final class FileStore {
     private(set) var error: String?
     /// The selected file couldn't be read.
     private(set) var previewError: String?
-    /// A delete or download failed; shown as an alert, not over the listing.
-    var actionError: String?
-    private(set) var download: Download?
-
-    struct Download: Equatable {
-        let path: String
-        let destination: URL
-        var received: Int64 = 0
-        var total: Int64 = 0
-        var fraction: Double { total > 0 ? Double(received) / Double(total) : 0 }
-    }
+    private(set) var download: FileDownload?
+    /// Deletes the app hasn't answered: a failure names only the path, which may be previewed too.
+    private var pendingDeletes: Set<String> = []
+    /// A delete or download failed: told in an alert, not over the listing. Set by the session.
+    @ObservationIgnored var onActionError: (String) -> Void = { _ in }
 
     func beginLoading(_ path: String) {
         self.path = path
@@ -164,53 +149,92 @@ final class FileStore {
         previewError = nil
     }
 
+    func beginDelete(_ path: String) {
+        pendingDeletes.insert(path)
+    }
+
+    /// The file couldn't be asked for at all.
+    func failPreview(_ path: String, _ reason: String) {
+        previewPath = nil
+        preview = nil
+        previewError = reason
+    }
+
+    /// Returns whether the download started.
     func beginDownload(_ path: String, to destination: URL) -> Bool {
-        guard download == nil, FileManager.default.createFile(atPath: destination.path, contents: nil) else { return false }
-        download = Download(path: path, destination: destination)
-        return true
+        guard download == nil else {
+            onActionError("Another file is still being saved. Try again once it's done.")
+            return false
+        }
+        do {
+            download = try FileDownload(path: path, destination: destination)
+            return true
+        } catch {
+            onActionError("Couldn't create \(destination.lastPathComponent): \(error.localizedDescription)")
+            return false
+        }
     }
 
     /// Appends a chunk; returns the offset to ask for next, or `nil` when done (or failed).
     func receive(_ chunk: FileChunk) -> Int64? {
-        guard var current = download, chunk.path == current.path, chunk.offset == current.received else { return nil }
+        guard var current = download, current.isExpecting(chunk) else { return nil }
         do {
-            let handle = try FileHandle(forWritingTo: current.destination)
-            defer { try? handle.close() }
-            try handle.seekToEnd()
-            try handle.write(contentsOf: chunk.data)
+            let progress = try current.receive(chunk)
+            download = current
+            if case .next(let offset) = progress { return offset }
+            download = nil
         } catch {
-            actionError = "Couldn't write \(current.destination.lastPathComponent): \(error.localizedDescription)"
-            download = nil
-            return nil
+            failDownload("Couldn't save \(current.destination.lastPathComponent): \(error.localizedDescription)")
         }
-        current.received += Int64(chunk.data.count)
-        current.total = chunk.totalSize
-        guard !chunk.isLast, !chunk.data.isEmpty else {
-            download = nil
-            return nil
+        return nil
+    }
+
+    private func failDownload(_ message: String) {
+        download?.discard()
+        download = nil
+        onActionError(message)
+    }
+
+    /// The app is gone, and with it every answer still on its way.
+    func connectionLost(appName: String) {
+        if let download {
+            failDownload("\(appName) disconnected before \(download.destination.lastPathComponent) was saved.")
         }
-        download = current
-        return current.received
+        pendingDeletes = []
+        if isLoading {
+            isLoading = false
+            if listing?.path != path {
+                listing = nil // The rows of another folder, under this one's name.
+                error = "\(appName) disconnected."
+            }
+        }
+        if let previewPath, preview == nil { failPreview(previewPath, "\(appName) disconnected.") }
     }
 
     /// Whether the envelope answers what the window itself is waiting for: the folder it is
-    /// loading, or the file it is previewing. Such an answer reaches the window even when a
-    /// request (an agent's) asked the same question and took it.
+    /// loading, the file it is previewing, the next part of one it is saving or why it couldn't
+    /// delete one. Such an answer reaches the window even when a request (an agent's) asked the
+    /// same question and took it.
     func isAwaiting(_ envelope: Envelope) -> Bool {
         guard envelope.plugin == .files, let message = try? envelope.deviceMessage(of: FilesChannel.self) else { return false }
         return switch message {
         case .listing(let listing): isLoading && listing.path == path
         case .contents(let contents): preview == nil && contents.path == previewPath
-        case .failure(let failed, _): (isLoading && failed == path) || (preview == nil && failed == previewPath)
-        case .chunk: false
+        case .failure(let failed, _):
+            (isLoading && failed == path) || (preview == nil && failed == previewPath) || pendingDeletes.contains(failed)
+        case .chunk(let chunk): download?.isExpecting(chunk) ?? false
         }
     }
 
     func apply(_ message: FilesChannel.DeviceMessage) {
         switch message {
         case .listing(let listing):
+            // A delete is answered with the folder the item was in.
+            pendingDeletes = pendingDeletes.filter { ($0 as NSString).deletingLastPathComponent != listing.path }
+            // Not every listing was asked for from here: the app sends its root when it connects,
+            // again after a reconnect, and a deleted item's folder. None of them moves the window.
+            guard listing.path == path else { return }
             self.listing = listing
-            path = listing.path
             isLoading = false
             error = nil
         case .contents(let contents):
@@ -219,17 +243,19 @@ final class FileStore {
         case .chunk:
             break // routed through `receive(_:)` by the session, which asks for the next one
         case .failure(let path, let message):
-            if path == download?.path {
-                download = nil
-                actionError = message
-            } else if path == previewPath {
+            if pendingDeletes.remove(path) != nil {
+                onActionError(message)
+            } else if path == download?.path {
+                failDownload(message)
+            } else if path == previewPath, preview == nil {
                 previewPath = nil
                 previewError = message
             } else if isLoading, path == self.path {
                 isLoading = false
+                listing = nil
                 error = message
             } else {
-                actionError = message // e.g. a delete that failed: keep the listing visible
+                onActionError(message)
             }
         }
     }

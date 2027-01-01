@@ -51,6 +51,10 @@ struct LanternApp: App {
                 Button("Open Demo App") { workspace.openDemo() }
                     .keyboardShortcut("d", modifiers: [.command, .shift])
             }
+            CommandGroup(after: .textEditing) {
+                Button("Find") { FindCommand.perform() }
+                    .keyboardShortcut("f")
+            }
             CommandMenu("Session") {
                 ForEach(Tool.allCases) { tool in
                     Button(tool.title) { workspace.selectedSession?.tool = tool }

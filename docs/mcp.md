@@ -131,7 +131,8 @@ cover it.
   `encoding` is `utf8` when the bytes are text, else `base64`; `size` is the whole thing's size.
   `returned_bytes` counts the bytes `content` holds: when a cut text ends inside a multi-byte
   character, that partial character is left out and not counted.
-  Log messages over 4000 characters end in `… [truncated: N more characters]`. A result over 1 MB
+  Log messages over `max_message_chars` and URLs over 500 characters in `network_list` end in
+  `… [truncated: N more characters]`. A result over 1 MB
   is refused with a message asking for less. The size limits on arguments (`max_bytes`,
   `max_body_bytes`, …) keep a result under it, base64 included, and tools that change something
   return small results.
@@ -265,9 +266,12 @@ refuses a value marked `"truncated": true`, so a cut value isn't written back by
 | `key` | string | One key. Omit for all. |
 | `prefix` | string | Only keys starting with this (when `key` is omitted). |
 | `max_value_bytes` | integer 0–262 144 | Longest string or data value returned. Default 16 384. |
+| `max_total_bytes` | integer 1024–786 432 | Longest answer (JSON) when `key` is omitted. Default 40 960. |
 
 One key: `{ "suite": null, "key": "onboarded", "value": { "type": "bool", "value": true }, "value_truncated": false }`.
-All keys (at most 500): `{ "suite": null, "total_keys": 18, "truncated": false, "entries": [ { "key": …, "value": {…}, "value_truncated": false } ] }`.
+All keys (at most 500): `{ "suite": null, "total_keys": 18, "truncated": false, "entries": [ { "key": …, "value": {…}, "value_truncated": false } ], "omitted_keys": [] }`.
+A key whose value doesn't fit in `max_total_bytes` is left out and named in `omitted_keys`; smaller
+ones after it are still returned. Read it with `key`.
 
 #### `defaults_set`
 
@@ -339,7 +343,7 @@ Deletes every recorded request in the app and in Lantern. `{ "cleared": true }`.
 `request_id` (required). `{ "request_id": …, "curl": "curl \\\n  -X 'POST' \\\n  'https://…' …" }`.
 A body the command can't hold (binary, or recorded only in part) is read from the file `request-body`
 instead, and `note` says why.
-Every argument is single-quoted for a POSIX shell; binary bodies are left out.
+Every argument is single-quoted for a POSIX shell.
 
 ### Mocks
 
@@ -393,14 +397,16 @@ and a body can be large), with the body's length instead:
 #### `mocks_add`
 
 Adds at the end of the list and sends the list to the app's connected sessions.
-`{ "app_id": …, "rule": { …without headers and body… } }`. Validated as Lantern's editor validates; a failure is a tool error
+`{ "app_id": …, "rule": { …without headers and body… }, "applied_to_sessions": [ids], "note": null }`.
+`applied_to_sessions` are the connected sessions that have the rule now; when there are none, `note`
+says why (the app isn't running, or its SDK is too old for mocks). Validated as Lantern's editor validates; a failure is a tool error
 saying why. The app receives an app's whole list in one message of at most 1 MB, bodies (as
 base64) included: a change that would take the list over it is refused, and nothing is changed.
 
 #### `mocks_update`
 
-`rule_id` (required) and any rule fields; the others stay. The rule keeps its place.
-`{ "app_id": …, "rule": { …without headers and body… } }`.
+`rule_id` (required) and any rule fields; the others stay, as do those given as `null` (except
+`method`, where `null` means any). The rule keeps its place. Answers like `mocks_add`.
 
 #### `mocks_remove`
 
@@ -409,7 +415,8 @@ base64) included: a change that would take the list over it is refused, and noth
 #### `mocks_set_enabled`
 
 `enabled` (required), and `rule_ids` or `all_rules: true`.
-`{ "app_id": …, "rules": [ { "rule_id": "…", "enabled": false, "name": "Menu down" } ] }`.
+`{ "app_id": …, "rules": [ { "rule_id": "…", "enabled": false, "name": "Menu down" } ],
+"applied_to_sessions": [ids], "note": null }`, the last two as in `mocks_add`.
 All or nothing: if one of the rules fails validation (one saved by an older Lantern, say), the
 error names it and no rule is changed.
 
@@ -425,6 +432,7 @@ error names it and no rule is changed.
 | `text` | string | Message or category contains this. |
 | `since` | ISO 8601 | |
 | `limit` | integer 1–1000 | Default 100. |
+| `max_message_chars` | integer 1–100 000 | Longest message returned. Default 500. |
 
 ```json
 { "total_matches": 3, "returned": 3, "entries": [ {
@@ -445,10 +453,11 @@ A leading `/` or `./`, doubled slashes and `.` segments are dropped: `/Documents
 
 #### `files_list`
 
-`path` (default `""`). At most 1000 items, folders first.
+`path` (default `""`), `offset` (items to skip, default 0). At most 1000 items, folders first;
+when `truncated`, `offset` + 1000 gets the next ones.
 
 ```json
-{ "path": "Documents", "total_items": 3, "truncated": false, "items": [ {
+{ "path": "Documents", "total_items": 3, "offset": 0, "truncated": false, "items": [ {
     "name": "notes.txt", "path": "Documents/notes.txt", "is_directory": false, "is_symbolic_link": false,
     "size": 55, "child_count": null, "modified": "…" } ] }
 ```
@@ -457,9 +466,10 @@ A leading `/` or `./`, doubled slashes and `.` segments are dropped: `/Documents
 
 #### `files_read`
 
-`path` (required), `max_bytes` (1–524 288, default 65 536), `encoding` (`auto` or `base64`).
-A bytes object plus `path`. The app reads at most the first 8 MB of a file. The `path` returned
-is the app's name for the file, which for a symbolic link may be its target's.
+`path` (required), `offset` (byte to start at, default 0), `max_bytes` (1–524 288, default 65 536),
+`encoding` (`auto` or `base64`). A bytes object plus `path` and `offset`; `size` is the whole file's.
+When `truncated`, read on from `offset` + `returned_bytes`. An SDK older than 0.5 answers a read
+through a symbolic link under its target's name, which isn't taken for the answer: read the target.
 
 #### `files_delete`
 
@@ -479,8 +489,8 @@ need the app connected, with an SDK that has the database plugin (0.6 or later).
 
 #### `database_list`
 
-No arguments. Every file in the sandbox and App Group containers that starts with SQLite's header,
-whatever its name, sorted by path.
+No arguments. The files in the sandbox and App Group containers that start with SQLite's header,
+whatever their name, sorted by path. The search looks at 20,000 files at most and goes ten folders deep.
 
 ```json
 { "databases": [ { "path": "Library/Application Support/default.store", "size": 421888,
@@ -502,7 +512,7 @@ whatever its name, sorted by path.
 `kind` is `table` or `view`. `internal` marks the store's own bookkeeping (`sqlite_*`, and Core
 Data's `Z_*` tables such as `Z_PRIMARYKEY`); Core Data and SwiftData name an entity's table `Z` +
 its name (`ZORDER`) and its attributes the same way (`ZDRINKNAME`). `row_count` is `null` for views
-and for tables not counted within 5 seconds.
+and for tables not counted in time (1 second for all of them, 0.1 without a write-ahead log).
 
 #### `database_query`
 

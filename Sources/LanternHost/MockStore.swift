@@ -16,15 +16,32 @@ public final class MockStore {
     public private(set) var rulesByApp: [String: [MockRule]] = [:]
     /// The rules of one app changed; the workspace pushes them to its live sessions.
     @ObservationIgnored public var onChange: ((_ bundleID: String) -> Void)?
+    /// Why the rules on disk aren't what they should be, in words for the window.
+    public private(set) var storageProblem: String?
     @ObservationIgnored private let fileURL: URL?
 
     /// - Parameter fileURL: `nil` keeps the rules in memory only (the demo, previews).
     public init(fileURL: URL? = URL.applicationSupportDirectory.appending(path: "Lantern/mocks.json")) {
         self.fileURL = fileURL
-        if let fileURL, let data = try? Data(contentsOf: fileURL),
-           let stored = try? JSONDecoder().decode([String: [MockRule]].self, from: data) {
-            rulesByApp = stored
+        guard let fileURL, let data = try? Data(contentsOf: fileURL) else { return }
+        let stored = StoredRules(data)
+        rulesByApp = stored.rules
+        if !stored.isComplete { setAside(data, from: fileURL) }
+    }
+
+    /// Keeps a copy of a file that couldn't be read in full: the next save replaces it.
+    private func setAside(_ data: Data, from fileURL: URL) {
+        let copy = fileURL.deletingPathExtension().appendingPathExtension("unreadable.json")
+        do {
+            try data.write(to: copy, options: .atomic)
+            storageProblem = "Some saved mock rules couldn't be read. The file as it was is kept in \(copy.path)."
+        } catch {
+            storageProblem = "Some saved mock rules couldn't be read, nor copied aside: \(error.localizedDescription)"
         }
+    }
+
+    public func dismissStorageProblem() {
+        storageProblem = nil
     }
 
     public func rules(for bundleID: String) -> [MockRule] {
@@ -119,19 +136,53 @@ public final class MockStore {
 
     private func update(_ bundleID: String, _ rules: [MockRule]) {
         rulesByApp[bundleID] = rules.isEmpty ? nil : rules
-        persist()
+        persist(bundleID)
         onChange?(bundleID)
     }
 
-    private func persist() {
+    /// Writes one app's rules into the file as it is now, so that a second copy of Lantern
+    /// running next to this one doesn't lose the rules it saved for other apps.
+    private func persist(_ bundleID: String) {
         guard let fileURL else { return }
         do {
+            if let data = try? Data(contentsOf: fileURL) {
+                let stored = StoredRules(data)
+                if stored.isComplete {
+                    var merged = stored.rules
+                    merged[bundleID] = rulesByApp[bundleID]
+                    rulesByApp = merged
+                }
+            }
             try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             try encoder.encode(rulesByApp).write(to: fileURL, options: .atomic)
         } catch {
-            print("Lantern: couldn't save mock rules: \(error)")
+            storageProblem = "Your mock rules work now but couldn't be saved, so they'll be gone when Lantern quits: \(error.localizedDescription)"
+        }
+    }
+}
+
+/// `mocks.json` read rule by rule: one that can't be read (a field a newer Lantern added, a slip
+/// while editing by hand) doesn't take the others with it.
+private struct StoredRules {
+    private(set) var rules: [String: [MockRule]] = [:]
+    /// Whether everything in the file was understood.
+    private(set) var isComplete = true
+
+    private struct Entry: Decodable {
+        let rule: MockRule?
+        init(from decoder: Decoder) { rule = try? MockRule(from: decoder) }
+    }
+
+    init(_ data: Data) {
+        guard let stored = try? JSONDecoder().decode([String: [Entry]].self, from: data) else {
+            isComplete = false
+            return
+        }
+        for (bundleID, entries) in stored {
+            rules[bundleID] = entries.compactMap(\.rule)
+            if rules[bundleID]?.count != entries.count { isComplete = false }
         }
     }
 }

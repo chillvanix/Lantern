@@ -79,8 +79,11 @@ enum SimulatorLauncher {
         gunzip.executableURL = URL(filePath: "/usr/bin/gunzip")
         gunzip.arguments = ["-c", archive.path]
         gunzip.standardOutput = output
+        // Not `waitUntilExit()`, which can miss the exit on a background thread (see `Subprocess`).
+        let ended = DispatchSemaphore(value: 0)
+        gunzip.terminationHandler = { _ in ended.signal() }
         try gunzip.run()
-        gunzip.waitUntilExit()
+        ended.wait()
         try output.close()
         guard gunzip.terminationStatus == 0 else { throw Failure(message: "Couldn't unpack libLanternInject.dylib.") }
         _ = try fileManager.replaceItemAt(destination, withItemAt: temporary)
@@ -90,20 +93,20 @@ enum SimulatorLauncher {
 
     static func bootedDevices() async throws -> [SimulatorDevice] {
         let result = try await Simctl.run(["list", "devices", "booted", "--json"])
-        guard result.status == 0 else { throw Failure(message: explain(result.output, status: result.status)) }
+        guard result.status == 0 else { throw Failure(message: explain(result)) }
         return parseDevices(Data(result.output.utf8))
     }
 
     static func installedApps(on udid: String) async throws -> [SimulatorApp] {
         let result = try await Simctl.run(["listapps", udid])
-        guard result.status == 0 else { throw Failure(message: explain(result.output, status: result.status)) }
+        guard result.status == 0 else { throw Failure(message: explain(result)) }
         return parseApps(Data(result.output.utf8))
     }
 
     /// Bundle IDs of the apps running on the Simulator right now, system apps included.
     static func runningBundleIDs(on udid: String) async throws -> Set<String> {
         let result = try await Simctl.run(["spawn", udid, "launchctl", "list"])
-        guard result.status == 0 else { throw Failure(message: explain(result.output, status: result.status)) }
+        guard result.status == 0 else { throw Failure(message: explain(result)) }
         return SimulatorProcesses.runningBundleIDs(inLaunchctlList: result.output)
     }
 
@@ -125,7 +128,7 @@ enum SimulatorLauncher {
                 "SIMCTL_CHILD_LANTERN_INTERCEPT_ALL_SESSIONS": interceptsAllSessions ? "1" : "0",
             ]
         )
-        guard result.status == 0 else { throw Failure(message: explain(result.output, status: result.status)) }
+        guard result.status == 0 else { throw Failure(message: explain(result)) }
     }
 
     static func openSimulatorApp() {
@@ -189,8 +192,8 @@ enum SimulatorLauncher {
         .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
-    private static func explain(_ output: String, status: Int32) -> String {
-        let text = output.trimmingCharacters(in: .whitespacesAndNewlines)
+    private static func explain(_ result: Simctl.Result) -> String {
+        let text = (result.errors + result.output).trimmingCharacters(in: .whitespacesAndNewlines)
         if text.contains("unable to find utility") {
             return "Xcode not found. Install Xcode or run `xcode-select -s` to point at it."
         }
@@ -203,6 +206,6 @@ enum SimulatorLauncher {
         if text.contains("Code Signature Invalid") || text.contains("has since exited or crashed") {
             return "The app quit right after launch. Try again; if it keeps happening, the app may not work with an inserted library."
         }
-        return text.isEmpty ? "simctl exited with status \(status)" : text
+        return text.isEmpty ? "simctl exited with status \(result.status)" : text
     }
 }

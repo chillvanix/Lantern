@@ -9,7 +9,7 @@ import LanternHost
 import LanternKit
 import SwiftUI
 
-/// `Lantern -snapshot <tool|welcome|readme|simulator|sidebar> <out.png> [dark|light] [select]` renders the whole
+/// `Lantern -snapshot <tool|welcome|readme|readme-mocks|mockeditor|simulator|sidebar> <out.png> [dark|light] [select]` renders the whole
 /// window for the demo session into a PNG, offscreen, and exits. `select` preselects the
 /// first row so inspectors show. Used to check layouts and to produce README images
 /// without touching the screen.
@@ -47,13 +47,13 @@ enum Snapshot {
         }
         if request.target == "readme" { return renderReadmeImage(workspace, request) }
         if request.target == "sidebar" { workspace.showUninspectedAppForSnapshot() }
-        if let session = workspace.selectedSession, request.target.hasPrefix("mock") {
+        if let session = workspace.selectedSession, request.target.contains("mock") {
             seedMocks(workspace.mocks, for: session.bundleID)
         }
 
         // `simulator`: the Inspect a Simulator App sheet on its own, listing real booted Simulators.
-        // `mocks` / `mockeditor`: the response mocks sheet and its editor, with sample rules.
-        let sheetSizes = ["simulator": NSSize(width: 560, height: 520), "mocks": NSSize(width: 720, height: 520),
+        // `mockeditor`: the editor of a mock rule. `readme-mocks`: the Mocks tool alone, for the README.
+        let sheetSizes = ["simulator": NSSize(width: 560, height: 520), "readme-mocks": NSSize(width: 720, height: 300),
                           "mockeditor": NSSize(width: 640, height: 680), "sidebar": NSSize(width: 280, height: 560)]
         let isSheet = sheetSizes[request.target] != nil
         let root = Group {
@@ -61,13 +61,14 @@ enum Snapshot {
             case "simulator": SimulatorAppsView()
             // The sidebar alone: inside the split view its vibrant rows draw nothing offscreen.
             case "sidebar": SidebarView().background(Color(nsColor: .windowBackgroundColor))
-            case "mocks": workspace.selectedSession.map { MocksView(session: $0) }
+            case "readme-mocks": workspace.selectedSession.map { MocksView(session: $0).frame(width: 720, height: 300) }
             case "mockeditor":
                 workspace.selectedSession.map { MockEditorView(rule: $0.mocks[0], isNew: false) { _ in } }
             default: ContentView()
             }
         }
         .environment(workspace)
+        .environment(Updater())
         .environment(\.snapshotSelectsFirstRow, request.selectsFirstRow)
 
         let size = sheetSizes[request.target] ?? NSSize(width: 1320, height: 820)
@@ -82,7 +83,7 @@ enum Snapshot {
         window.setContentSize(size)
 
         // Let SwiftUI settle (demo data arrives after short delays), then capture.
-        let deadline = Date.now.addingTimeInterval(isSheet ? 4 : 1.5)
+        let deadline = Date.now.addingTimeInterval(isSheet ? 4 : 3)
         while Date.now < deadline {
             RunLoop.main.run(until: Date.now.addingTimeInterval(0.05))
             window.displayIfNeeded()

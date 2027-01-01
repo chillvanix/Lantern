@@ -207,10 +207,21 @@ extension QueryResult {
     }
 
     /// An array of objects keyed by column name. Blobs are base64; NaN and infinities, which
-    /// JSON has no numbers for, are strings.
+    /// JSON has no numbers for, are strings. A name that repeats (two joined tables' `id`) is
+    /// numbered: `id`, `id (2)`.
     public func json() -> String {
+        var names: [String] = []
+        for column in columns {
+            var name = column
+            var count = 1
+            while names.contains(name) {
+                count += 1
+                name = "\(column) (\(count))"
+            }
+            names.append(name)
+        }
         let objects = rows.map { row in
-            Dictionary(zip(columns, row.map(\.jsonObject)), uniquingKeysWith: { first, _ in first })
+            Dictionary(zip(names, row.map(\.jsonObject)), uniquingKeysWith: { first, _ in first })
         }
         let data = (try? JSONSerialization.data(withJSONObject: objects, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])) ?? Data()
         return String(decoding: data, as: UTF8.self)

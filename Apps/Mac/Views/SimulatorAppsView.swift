@@ -46,7 +46,11 @@ struct SimulatorAppsView: View {
         .task(id: deviceID) { await loadApps() }
         // The field only shows for longer lists: a filter left from another Simulator, or from
         // before a refresh shortened the list, would hide apps with no field left to clear it.
-        .onChange(of: deviceID) { query = "" }
+        .onChange(of: deviceID) {
+            query = ""
+            apps = []
+            error = nil
+        }
         .onChange(of: apps.count) { if apps.count <= 6 { query = "" } }
     }
 
@@ -81,7 +85,7 @@ struct SimulatorAppsView: View {
 
     @ViewBuilder
     private var content: some View {
-        if isLoading && devices.isEmpty {
+        if isLoading && (devices.isEmpty || apps.isEmpty) {
             ProgressView()
         } else if devices.isEmpty {
             ContentUnavailableView {
@@ -92,7 +96,7 @@ struct SimulatorAppsView: View {
                 Button("Open Simulator") { SimulatorLauncher.openSimulatorApp() }
                 Button("Refresh") { Task { await reload() } }
             }
-        } else if apps.isEmpty && !isLoading {
+        } else if apps.isEmpty {
             ContentUnavailableView(
                 "No Apps Installed",
                 systemImage: "square.dashed",
@@ -215,10 +219,14 @@ struct SimulatorAppsView: View {
             return
         }
         isLoading = true
-        defer { isLoading = false }
+        // Another Simulator picked meanwhile is still loading.
+        defer { if deviceID == self.deviceID { isLoading = false } }
         do {
-            apps = try await SimulatorLauncher.installedApps(on: deviceID)
+            let installed = try await SimulatorLauncher.installedApps(on: deviceID)
+            guard deviceID == self.deviceID else { return } // another Simulator was picked meanwhile
+            apps = installed
         } catch {
+            guard deviceID == self.deviceID else { return }
             apps = []
             self.error = error.localizedDescription
         }

@@ -35,6 +35,8 @@ final class DatabaseStore {
     private(set) var result: QueryResult? {
         didSet { rows = (result?.rows ?? []).enumerated().map { ResultRow(id: $0.offset, values: $0.element) } }
     }
+    /// The row shown in the inspector. A live update moves it along with its row (``show(_:of:)``).
+    var selectedRow: ResultRow.ID?
     /// ``result``'s rows as the table shows them, built once per result rather than on every redraw.
     private(set) var rows: [ResultRow] = []
     private(set) var queryError: String?
@@ -56,6 +58,10 @@ final class DatabaseStore {
     @ObservationIgnored private var runningQuery: Task<Void, Never>?
     /// The statement behind ``result``, to run again (the editor may hold another by then).
     @ObservationIgnored private var lastQuery: DatabaseQuery?
+    /// The statement ``result`` answers: ``lastQuery``, once its answer is in.
+    @ObservationIgnored private var shownSQL: String?
+    /// The database to open first: the one the app's previous launch was left on.
+    @ObservationIgnored private var preferredPath: String?
     /// A pending re-read of the row counts after a change.
     @ObservationIgnored private var countsRefresh: Task<Void, Never>?
     @ObservationIgnored private var countsRead = ContinuousClock.now
@@ -77,15 +83,18 @@ final class DatabaseStore {
         hasLoaded = true
         if let selectedPath, files.contains(where: { $0.path == selectedPath }) {
             await loadSchema(of: selectedPath)
-        } else if let first = files.first {
-            await select(first.path)
+        } else if let file = files.first(where: { $0.path == preferredPath }) ?? files.first {
+            // The editor may hold the previous launch's statement on this database.
+            let statement = file.path == preferredPath ? sql : ""
+            preferredPath = nil
+            await select(file.path, statement: statement)
         } else {
             selectedPath = nil
             schema = nil
         }
     }
 
-    func select(_ path: String) async {
+    func select(_ path: String, statement: String = "") async {
         guard path != selectedPath else { return }
         // A statement still running on the previous database must not land under this one.
         runningQuery?.cancel()
@@ -94,11 +103,20 @@ final class DatabaseStore {
         countsRefresh = nil
         selectedPath = path
         result = nil
+        selectedRow = nil
         lastQuery = nil
         queryError = nil
         hasNewData = false
-        sql = ""
+        // Before the wait: the tables can take a while, and by then someone may be typing.
+        sql = statement
         await loadSchema(of: path)
+    }
+
+    /// Opens the database and statement the app's previous launch was left on. The statement waits
+    /// in the editor: the new launch may still be setting the database up.
+    func resume(from previous: DatabaseStore) {
+        preferredPath = previous.selectedPath ?? previous.preferredPath
+        sql = previous.sql
     }
 
     /// Reads everything again: the list, the counts, and the last statement (⌘R).
@@ -182,7 +200,7 @@ final class DatabaseStore {
             do {
                 let answer = try await source().get().run(query)
                 guard !Task.isCancelled, query.path == selectedPath else { return }
-                result = answer
+                show(answer, of: query)
                 queryError = nil
                 hasNewData = false
             } catch {
@@ -191,6 +209,18 @@ final class DatabaseStore {
             }
             setRunning(false)
         }
+    }
+
+    /// Shows an answer, keeping the selected row selected when the same statement ran again.
+    private func show(_ answer: QueryResult, of query: DatabaseQuery) {
+        var selection: ResultRow.ID?
+        if let selectedRow, let result, shownSQL == query.sql {
+            let browsed = schema?.tables.first { DatabaseSources.browseQuery(for: $0.name) == query.sql }
+            selection = answer.position(ofRow: selectedRow, in: result, keyColumns: browsed?.columns.filter(\.isPrimaryKey).map(\.name) ?? [])
+        }
+        result = answer
+        shownSQL = query.sql
+        selectedRow = selection
     }
 
     private func setRunning(_ running: Bool) {
@@ -207,7 +237,7 @@ final class DatabaseStore {
     }
 }
 
-/// One row of a result; its position is its id, so a live update keeps the selected row.
+/// One row of a result; its position is its id.
 struct ResultRow: Identifiable {
     let id: Int
     let values: [SQLValue]

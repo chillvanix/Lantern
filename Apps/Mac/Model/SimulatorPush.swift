@@ -24,7 +24,7 @@ enum SimulatorPush {
 
         let result = try await Simctl.run(["push", simulatorUDID, bundleID, file.path])
         guard result.status == 0 else {
-            throw Failure(message: explain(result.output, status: result.status))
+            throw Failure(message: explain(result))
         }
     }
 
@@ -43,8 +43,8 @@ enum SimulatorPush {
         return .success(data)
     }
 
-    private static func explain(_ output: String, status: Int32) -> String {
-        let text = output.trimmingCharacters(in: .whitespacesAndNewlines)
+    private static func explain(_ result: Simctl.Result) -> String {
+        let text = (result.errors + result.output).trimmingCharacters(in: .whitespacesAndNewlines)
         if text.contains("Unable to lookup in current state: Shutdown") || text.contains("Invalid device state") {
             return "The Simulator isn't booted."
         }
@@ -58,6 +58,6 @@ enum SimulatorPush {
         if text.contains("unable to find utility") {
             return "Xcode not found. Install Xcode or run `xcode-select -s` to point at it."
         }
-        return text.isEmpty ? "simctl exited with status \(status)" : text
+        return text.isEmpty ? "simctl exited with status \(result.status)" : text
     }
 }

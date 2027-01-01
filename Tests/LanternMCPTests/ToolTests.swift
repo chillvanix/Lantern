@@ -160,6 +160,28 @@ struct ToolTests {
         #expect(writeBack.isError && writeBack.text.contains("max_value_bytes"))
     }
 
+    /// Every key of a suite at once used to be up to 400 KB, most of a model's context.
+    @Test func defaultsNameTheKeysThatDoNotFit() async {
+        session.defaults[nil] = (0..<20).map { DefaultsEntry(key: "big\($0 + 10)", value: .string(String(repeating: "a", count: 10_000))) }
+            + [DefaultsEntry(key: "small", value: .bool(true))]
+        let reply = await harness.call("defaults_get")
+        #expect(reply.text.utf8.count < 45_000)
+        #expect(reply["total_keys"] == 21 && reply["truncated"] == true)
+        #expect(reply["entries"]?.array.count == 5 && reply["omitted_keys"]?.array.count == 16)
+        #expect(reply["entries"]?.array.last?["key"] == "small")
+        let one = await harness.call("defaults_get", ["key": "big29"])
+        #expect(one["value_truncated"] == false)
+    }
+
+    @Test func networkListCutsLongURLs() async throws {
+        let url = "https://api.test/?token=" + String(repeating: "x", count: 5_000)
+        session.transactions = [HTTPTransaction(url: url, method: "GET")]
+        let listed = await harness.call("network_list")
+        let row = try #require(listed["requests"]?.array.first)
+        #expect(row["url"]?.string?.hasSuffix("more characters]") == true && listed.text.count < 1_500)
+        #expect(await harness.call("network_get", ["request_id": try #require(row["request_id"])])["url"] == .string(url))
+    }
+
     @Test func defaultsRemoveSaysWhetherTheKeyExisted() async {
         session.defaults[nil] = [DefaultsEntry(key: "onboarded", value: .bool(true))]
         #expect(await harness.call("defaults_remove", ["key": "onboarded"])["removed"] == true)
@@ -233,89 +255,6 @@ struct ToolTests {
         #expect(reply.isError && reply.text.contains("isn't connected"))
     }
 
-    // MARK: Mocks
-
-    @Test func mocksLifecycle() async throws {
-        let added = await harness.call("mocks_add", [
-            "url_pattern": "https://api.test/menu*", "method": "GET", "status": 503, "body": #"{"error":"down"}"#,
-            "headers": [["name": "Retry-After", "value": "5"]], "delay_seconds": 1.5,
-        ])
-        #expect(!added.isError, "\(added.text)")
-        #expect(added["app_id"] == "coffee.brew", "the connected app's id is used when none is given")
-        let ruleID = try #require(added["rule"]?["rule_id"]?.string)
-        let stored = try #require(inspector.mocks.rules(for: "coffee.brew").first)
-        #expect(stored.method == "GET" && stored.statusCode == 503 && stored.delay == 1.5)
-        #expect(
-            stored.headers == [HTTPHeader(name: "Retry-After", value: "5"), HTTPHeader(name: "Content-Type", value: "application/json")],
-            "normalised by the host's store: a JSON body gets its type"
-        )
-
-        let updated = await harness.call("mocks_update", ["rule_id": .string(ruleID), "status": 200, "method": nil])
-        #expect(updated["rule"]?["status"] == 200)
-        #expect(updated["rule"]?["method"] == .null, "null means any method")
-        #expect(inspector.mocks.rules(for: "coffee.brew").first?.body == Data(#"{"error":"down"}"#.utf8), "fields not given stay")
-
-        let disabled = await harness.call("mocks_set_enabled", ["all_rules": true, "enabled": false])
-        #expect(disabled["rules"]?.array.first?["enabled"] == false)
-
-        let listed = await harness.call("mocks_list", ["app_id": "coffee.brew"])
-        #expect(listed["rules"]?.array.count == 1)
-
-        let stranger = UUID().uuidString
-        let removed = await harness.call("mocks_remove", ["rule_ids": [.string(ruleID), .string(stranger)]])
-        #expect(removed["removed"] == [.string(ruleID)])
-        #expect(removed["not_found"] == [.string(stranger)])
-        #expect(inspector.mocks.rules(for: "coffee.brew").isEmpty)
-    }
-
-    /// The result cap only refuses a result after the tool ran, so tools that change rules
-    /// return small results whatever the bodies hold.
-    @Test func mockResultsStaySmall() async throws {
-        let body = String(repeating: "x", count: 600_000)
-        let added = await harness.call("mocks_add", ["url_pattern": "https://api.test/big", "body": .string(body)])
-        #expect(!added.isError, "\(added.text)")
-        #expect(added["rule"]?["body"] == nil && added["rule"]?["headers"] == nil)
-        #expect(added["rule"]?["body_bytes"] == 600_000)
-
-        let disabled = await harness.call("mocks_set_enabled", ["all_rules": true, "enabled": false])
-        #expect(disabled["rules"]?.array.first == [
-            "rule_id": .string(try #require(added["rule"]?["rule_id"]?.string)), "enabled": false, "name": "",
-        ])
-
-        inspector.mocks.save(MockRule(urlPattern: "https://api.test/second"), for: "coffee.brew")
-        let listed = await harness.call("mocks_list", ["limit": 1, "max_body_bytes": 10])
-        #expect(listed["total_rules"] == 2 && listed["returned"] == 1)
-        #expect(listed["rules"]?.array.first?["body"]?["returned_bytes"] == 10)
-        #expect(listed["rules"]?.array.first?["body"]?["size"] == 600_000)
-    }
-
-    @Test func aRuleListTooLargeToSendIsRefused() async {
-        let body = String(repeating: "x", count: 800_000)
-        let reply = await harness.call("mocks_add", ["url_pattern": "https://api.test/huge", "body": .string(body)])
-        #expect(reply.isError && reply.text.contains("No rule was changed"))
-        #expect(inspector.mocks.rules(for: "coffee.brew").isEmpty)
-    }
-
-    @Test func mockValidationIsTheHosts() async {
-        let reply = await harness.call("mocks_add", ["url_pattern": ""])
-        #expect(reply.isError && reply.text == "The URL pattern is empty.")
-        let both = await harness.call("mocks_add", ["url_pattern": "*", "body": "a", "body_base64": "YQ=="])
-        #expect(both.isError && both.text.contains("either body or body_base64"))
-    }
-
-    /// A rule saved before validation existed must not leave the list half changed.
-    @Test func setEnabledChangesAllRulesOrNone() async {
-        let valid = MockRule(isEnabled: true, urlPattern: "https://api.test/a")
-        let invalid = MockRule(isEnabled: true, urlPattern: "https://api.test/b", statusCode: 42)
-        inspector.mocks.save(valid, for: "coffee.brew")
-        inspector.mocks.save(invalid, for: "coffee.brew")
-
-        let reply = await harness.call("mocks_set_enabled", ["all_rules": true, "enabled": false])
-
-        #expect(reply.isError && reply.text.contains(invalid.id.uuidString) && reply.text.contains("No rule was changed"))
-        #expect(inspector.mocks.rules(for: "coffee.brew").allSatisfy { $0.isEnabled })
-    }
-
     // MARK: Logs
 
     @Test func logsQueryFiltersAndCutsLongMessages() async {
@@ -329,7 +268,9 @@ struct ToolTests {
         #expect(errors["total_matches"] == 2)
         let fromStdout = await harness.call("logs_query", ["origin": "stdout"])
         let message = fromStdout["entries"]?.array.first?["message"]?.string ?? ""
-        #expect(message.hasSuffix("… [truncated: 1000 more characters]"))
+        #expect(message.hasSuffix("… [truncated: 4500 more characters]"))
+        let whole = await harness.call("logs_query", ["origin": "stdout", "max_message_chars": 5_000])
+        #expect(whole["entries"]?.array.first?["message"]?.string?.count == 5_000)
         #expect(fromStdout["entries"]?.array.first?["origin"] == "stdout")
         let unknownLevel = await harness.call("logs_query", ["min_level": "critical"])
         #expect(unknownLevel.isError && unknownLevel.text.contains("\"fault\""))
@@ -356,6 +297,25 @@ struct ToolTests {
         #expect(root2.isError && root2.text.contains("sandbox root"))
         let missing = await harness.call("files_read", ["path": "nope"])
         #expect(missing.isError && missing.text.contains("couldn’t be opened"))
+    }
+
+    /// "truncated" used to be the end of it: there was no way to ask for the rest.
+    @Test func aCutFileCanBeReadOn() async {
+        session.files = ["log.txt": Data("кава і чай".utf8)]
+        let first = await harness.call("files_read", ["path": "log.txt", "max_bytes": 10])
+        #expect(first["content"] == "кава " && first["returned_bytes"] == 9 && first["truncated"] == true)
+        let rest = await harness.call("files_read", ["path": "log.txt", "offset": 9])
+        #expect(rest["content"] == "і чай" && rest["truncated"] == false && rest["offset"] == 9)
+        let past = await harness.call("files_read", ["path": "log.txt", "offset": 100])
+        #expect(past.isError && past.text.contains("past the end"))
+    }
+
+    @Test func aLongListingCanBeReadOn() async {
+        for index in 0..<1_200 { session.files["f\(1_000 + index)"] = Data() }
+        let first = await harness.call("files_list")
+        #expect(first["items"]?.array.count == 1_000 && first["truncated"] == true)
+        let rest = await harness.call("files_list", ["offset": 1_000])
+        #expect(rest["items"]?.array.count == 200 && rest["truncated"] == false && rest["total_items"] == 1_200)
     }
 
     @Test func anUnconfirmedDeleteIsReportedAsUnknown() async {

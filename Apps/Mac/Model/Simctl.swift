@@ -4,32 +4,30 @@
 //
 
 import Foundation
+import LanternHost
 
 /// Runs `xcrun simctl`, finding an installed Xcode when `xcode-select` points elsewhere.
 enum Simctl {
-    nonisolated struct Result: Sendable {
-        let status: Int32
-        let output: String
+    typealias Result = Subprocess.Output
+
+    nonisolated struct TimedOut: LocalizedError {
+        let command: String
+        var errorDescription: String? { "The Simulator didn't answer (simctl \(command)). Restarting it usually helps." }
     }
 
     /// - Parameter environment: added to the inherited environment (e.g. `SIMCTL_CHILD_…`,
     ///   which simctl hands to the launched app without the prefix).
-    static func run(_ arguments: [String], environment: [String: String] = [:]) async throws -> Result {
-        let process = Process()
-        process.executableURL = URL(filePath: "/usr/bin/xcrun")
-        process.arguments = ["simctl"] + arguments
-        process.environment = developerEnvironment().merging(environment) { $1 }
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
-        try process.run()
-        // Read until EOF while it runs: `listapps` prints far more than a pipe buffers, and a
-        // child blocked on a full pipe never exits.
-        return await Task.detached {
-            let output = pipe.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            return Result(status: process.terminationStatus, output: String(decoding: output, as: UTF8.self))
-        }.value
+    /// - Parameter timeout: long enough for a Simulator that's busy booting; one that hangs would
+    ///   otherwise keep the caller, and everything after it, waiting for good.
+    static func run(_ arguments: [String], environment: [String: String] = [:], timeout: TimeInterval = 60) async throws -> Result {
+        do {
+            return try await Subprocess.run(
+                URL(filePath: "/usr/bin/xcrun"), arguments: ["simctl"] + arguments,
+                environment: developerEnvironment().merging(environment) { $1 }, timeout: timeout
+            )
+        } catch is Subprocess.TimedOut {
+            throw TimedOut(command: arguments.first ?? "")
+        }
     }
 
     /// Whether an Xcode is installed, so `xcrun simctl` can run. Without one there are no

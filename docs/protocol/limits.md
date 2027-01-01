@@ -27,5 +27,6 @@
 | A value a statement reads or builds | 128 MiB | app; `failure` |
 | Waiting for the app's database lock | 250 ms | app |
 | Comparing a watched database's files (`database.watch`) | every 500 ms, only while a host watches | app |
+| Requests a host keeps per session | 5,000 and 256 MB of bodies, oldest dropped first | Lantern's host; not part of the protocol |
 | Mock rule delay | 0…60 s | app clamps |
 | Defaults snapshot rate | one per suite per 200 ms | app coalesces |

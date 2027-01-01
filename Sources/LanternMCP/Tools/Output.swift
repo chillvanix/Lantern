@@ -41,11 +41,12 @@ enum Output {
     ///
     /// - Parameters:
     ///   - totalSize: The size of the whole thing, when `data` is already only part of it.
+    ///   - offset: Where in the whole thing `data` starts.
     ///   - forceBase64: Return base64 even for text.
-    static func bytes(_ data: Data, totalSize: Int? = nil, limit: Int, forceBase64: Bool = false) -> [String: JSONValue] {
-        let size = max(totalSize ?? data.count, data.count)
+    static func bytes(_ data: Data, totalSize: Int? = nil, offset: Int = 0, limit: Int, forceBase64: Bool = false) -> [String: JSONValue] {
+        let size = max(totalSize ?? 0, offset + data.count)
         let cut = data.prefix(limit)
-        let text = forceBase64 ? nil : utf8Prefix(of: cut, isComplete: cut.count == size)
+        let text = forceBase64 ? nil : utf8Prefix(of: cut, isComplete: offset + cut.count == size)
         // `returned_bytes` counts what `content` holds, so a client can resume reading there.
         let returnedBytes = text?.byteCount ?? cut.count
         return [
@@ -53,7 +54,7 @@ enum Output {
             "content": .string(text?.string ?? cut.base64EncodedString()),
             "size": .integer(size),
             "returned_bytes": .integer(returnedBytes),
-            "truncated": .bool(returnedBytes < size),
+            "truncated": .bool(offset + returnedBytes < size),
         ]
     }
 

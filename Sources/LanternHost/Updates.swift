@@ -119,23 +119,29 @@ public struct HomebrewInstall: Equatable, Sendable {
         return (try? JSONDecoder().decode(Receipt.self, from: data))?.source?.tap
     }
 
-    /// Where the cask put its app: `default.appdir` in the cask's `config.json` (`--appdir`).
+    /// Where the cask put its app: `appdir` in the cask's `config.json`. Homebrew looks at what the
+    /// install command said (`--appdir`), then `HOMEBREW_CASK_OPTS`, then its default.
     static func appDirectory(inConfig data: Data) -> String? {
         struct Config: Decodable {
             struct Directories: Decodable { let appdir: String? }
+            let explicit: Directories?
+            let env: Directories?
             let `default`: Directories?
         }
-        return (try? JSONDecoder().decode(Config.self, from: data))?.default?.appdir
+        guard let config = try? JSONDecoder().decode(Config.self, from: data) else { return nil }
+        return config.explicit?.appdir ?? config.env?.appdir ?? config.default?.appdir
     }
 
     /// The shell script that updates Lantern once it has quit, then opens it again.
     ///
-    /// It runs on its own after Lantern exits, so it reports through the app it reopens: on a
-    /// failure it passes `-updateLog <log>`, and Lantern shows what went wrong.
+    /// It runs on its own after Lantern exits, so it leaves its outcome in a file (an
+    /// ``UpdateOutcome``) that Lantern reads when it opens. A file, not a launch argument: the user
+    /// may have opened Lantern again before Homebrew was done.
     ///
-    /// Arguments, in order: the Lantern process to wait for, `brew`, the app, the log file.
+    /// Arguments, in order: the Lantern process to wait for, `brew`, the app, the log file, the
+    /// outcome file.
     public static let updateScript = """
-        pid="$1"; brew="$2"; app="$3"; log="$4"
+        pid="$1"; brew="$2"; app="$3"; log="$4"; outcome="$5"
         # Started from the app, the environment has none of Homebrew's PATH.
         export PATH="$(dirname "$brew"):/usr/bin:/bin:/usr/sbin:/sbin"
         export HOMEBREW_NO_ENV_HINTS=1
@@ -144,12 +150,35 @@ public struct HomebrewInstall: Equatable, Sendable {
         # Wait for Lantern to quit, for at most a minute.
         tries=0
         while kill -0 "$pid" 2>/dev/null && [ "$tries" -lt 300 ]; do sleep 0.2; tries=$((tries + 1)); done
+        version() { /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist" 2>/dev/null; }
+        before="$(version)"
         # `brew update` first: on its own, `brew upgrade` refreshes the tap only once a day and
-        # wouldn't see a release made since.
-        if "$brew" update --quiet >"$log" 2>&1 && "$brew" upgrade --cask \(cask) >>"$log" 2>&1; then
-            "$open" "$app"
+        # wouldn't see a release made since. It fails when any of the user's taps does, though this
+        # one was refreshed, so only the upgrade decides.
+        "$brew" update --quiet >"$log" 2>&1
+        if "$brew" upgrade --cask \(cask) >>"$log" 2>&1; then
+            # Homebrew is just as content when it has nothing newer.
+            if [ "$(version)" = "$before" ]; then result=unchanged; else result=updated; fi
         else
-            "$open" "$app" --args -updateLog "$log"
+            result=failed
         fi
+        mkdir -p "$(dirname "$outcome")"
+        printf '%s' "$result" >"$outcome"
+        "$open" "$app"
         """
+}
+
+/// How an update ended, as the update script left it for Lantern to tell the user.
+public enum UpdateOutcome: String, Sendable {
+    case updated
+    /// Homebrew had nothing newer: a release is published a little before its cask.
+    case unchanged
+    case failed
+
+    /// Reads the outcome and removes the file, so it's told once; `nil` when there is none.
+    public static func take(from file: URL) -> UpdateOutcome? {
+        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return nil }
+        try? FileManager.default.removeItem(at: file)
+        return UpdateOutcome(rawValue: text.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
 }

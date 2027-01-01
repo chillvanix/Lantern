@@ -12,14 +12,11 @@ struct Badge: View {
     let text: String
     var color: Color = .secondary
     var monospaced = false
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Text(text)
             .font(monospaced ? .code(size: 10.5, weight: .semibold) : .system(size: 10.5, weight: .semibold, design: .rounded))
-            // Darker on light backgrounds: orange or green text on its own pale tint reads at
-            // under 3:1 otherwise.
-            .foregroundStyle(colorScheme == .light ? color.mix(with: .black, by: 0.3) : color)
+            .foregroundStyle(.readable(color))
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(color.opacity(0.14), in: Capsule())
@@ -37,11 +34,17 @@ struct MethodBadge: View {
 
 struct StatusBadge: View {
     let transaction: HTTPTransaction
+    /// Off once the app is gone: a request it hadn't finished will never be.
+    var isLive = true
 
     var body: some View {
         switch (transaction.state, transaction.statusCode) {
-        case (.pending, _):
+        case (.pending, _) where isLive:
             ProgressView().controlSize(.mini)
+        case (.pending, _):
+            Badge(text: "…", monospaced: true)
+                .help("The app disconnected before the response came")
+                .accessibilityLabel("Unfinished")
         case (.failed, _):
             Badge(text: "ERR", color: .red, monospaced: true)
         case (_, let code?) where transaction.redirectedTo != nil:
@@ -187,26 +190,6 @@ struct CopyButton: View {
                 .contentTransition(.symbolEffect(.replace))
         }
         .help("Copy to Clipboard")
-    }
-}
-
-/// Scrollable, selectable monospaced text.
-struct CodeBlock: View {
-    let text: AttributedString
-
-    init(_ text: AttributedString) { self.text = text }
-    init(plain: String) { self.text = AttributedString(plain) }
-
-    var body: some View {
-        ScrollView {
-            Text(text)
-                .font(.code(size: 12))
-                .lineSpacing(2)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .padding(14)
-        }
-        .background(Color.codeBackground)
     }
 }
 

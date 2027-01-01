@@ -115,15 +115,62 @@ struct AppRequestsTests {
         #expect(InMemoryApp.sandboxPath("/") == "")
     }
 
-    /// The SDK may name a file by where it resolved to; the answer to a read is still its own.
-    @Test func aReadTakesContentsUnderAnotherName() async throws {
-        app.files = ["Documents/link": Data("target".utf8)]
-        app.renamesReads = { _ in "Documents/target.txt" }
+    /// Regression: the file the window was opening at the same moment was returned to the agent
+    /// as the one it asked for.
+    @Test func aReadIgnoresTheContentsOfAnotherFile() async throws {
+        app.files = ["Documents/a.txt": Data("a".utf8)]
+        app.answerDelay = .milliseconds(50)
 
-        let contents = try await app.readFile("/Documents/link")
+        async let contents = app.readFile("/Documents/a.txt")
+        while app.received.isEmpty { try await Task.sleep(for: .milliseconds(1)) }
+        try app.send(FilesChannel.self, .contents(FileContents(path: "Documents/b.txt", data: Data("b".utf8), totalSize: 1)))
 
-        #expect(contents.data == Data("target".utf8))
-        #expect(app.windowMessages.isEmpty)
+        #expect(try await contents.data == Data("a".utf8))
+        #expect(app.windowMessages.count == 1, "the window still gets the file it opened")
+    }
+
+    @Test func aReadFromAnOffsetAsksForAChunk() async throws {
+        app.files = ["log.txt": Data("0123456789".utf8)]
+        let contents = try await app.readFile("log.txt", from: 7)
+        #expect(contents.data == Data("789".utf8))
+        #expect(contents.totalSize == 10)
+        await #expect(throws: SessionError.refused("No such file.")) { try await app.readFile("gone.txt", from: 7) }
+    }
+
+    /// Regression: a listing asked for by the window just before looked like the confirmation.
+    @Test func aListingThatStillHasTheItemDoesNotConfirmADelete() async throws {
+        app.files = ["Documents/a.txt": Data()]
+        app.isSilent = true
+        let item = FileItem(name: "a.txt", path: "Documents/a.txt", isDirectory: false, size: 0, modified: nil, childCount: nil)
+
+        let delete = Task { try await app.removeItem(at: "Documents/a.txt", timeout: .milliseconds(150)) }
+        while app.received.isEmpty { try await Task.sleep(for: .milliseconds(1)) }
+        try app.send(FilesChannel.self, .listing(DirectoryListing(path: "Documents", items: [item])))
+
+        await #expect(throws: SessionError.deleteUnconfirmed(appName: "Brew", path: "Documents/a.txt")) { try await delete.value }
+    }
+
+    @Test func aCancelledDeleteIsNotSent() async {
+        app.files = ["Documents/a.txt": Data()]
+        let delete = Task { try await app.removeItem(at: "Documents/a.txt") }
+        delete.cancel()
+        await #expect(throws: (any Error).self) { try await delete.value }
+        #expect(app.received.isEmpty && app.files.count == 1)
+    }
+
+    @Test func aStatusFromBeforeTheClearDoesNotConfirmIt() async throws {
+        app.answerDelay = .milliseconds(50)
+        let old = DeliveredNotification(
+            id: "old", date: .now.addingTimeInterval(-60), title: "", subtitle: "", body: "", categoryIdentifier: "",
+            threadIdentifier: "", userInfoJSON: nil, isRemote: false
+        )
+        async let status = app.clearDeliveredNotificationsAndWait()
+        while app.received.isEmpty { try await Task.sleep(for: .milliseconds(1)) }
+        try app.send(PushChannel.self, .status(PushStatus(
+            authorization: .authorized, alertsEnabled: true, badgesEnabled: true, soundsEnabled: true,
+            isRegisteredForRemoteNotifications: false, delivered: [old]
+        )))
+        #expect(try await status.delivered.isEmpty)
     }
 
     @Test func aLateAnswerDoesNotReachTheWindow() async throws {

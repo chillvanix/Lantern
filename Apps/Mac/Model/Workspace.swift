@@ -98,6 +98,32 @@ final class Workspace: Sendable {
     /// Response mock rules for every app, pushed to its live sessions when they change.
     let mocks: MockStore
 
+    /// Something asked for from the sidebar couldn't be done; shown as an alert.
+    var actionError: String?
+
+    /// A mock rule open in the editor. Kept here, not in the session's views: a relaunch of the app
+    /// moves the window to its new session, and mustn't take a half-written rule with it.
+    struct MockDraft: Identifiable {
+        let id = UUID()
+        let bundleID: String
+        let rule: MockRule
+        let isNew: Bool
+    }
+    var mockDraft: MockDraft?
+
+    func editMock(_ rule: MockRule, for bundleID: String) {
+        mockDraft = MockDraft(bundleID: bundleID, rule: rule, isNew: !mocks.rules(for: bundleID).contains { $0.id == rule.id })
+    }
+
+    /// Saves a rule from the editor and selects it in Mocks. Opens Mocks when the rule didn't take
+    /// effect or wasn't kept: that's where it says why.
+    func saveMock(_ rule: MockRule, for bundleID: String) {
+        mocks.save(rule, for: bundleID)
+        guard let session = selectedSession, session.bundleID == bundleID else { return }
+        session.mocksView.selection = [rule.id]
+        if session.mocksError != nil || mocks.storageProblem != nil { session.tool = .mocks }
+    }
+
     @ObservationIgnored private var links: [Link.Route: Link] = [:]
     /// An app just relaunched with Lantern: its session is selected when it connects.
     @ObservationIgnored private var expectedLaunch: (bundleID: String, udid: String, deadline: Date)?
@@ -218,7 +244,8 @@ final class Workspace: Sendable {
     private func findUninspectedApps() async -> Duration {
         let idle: Duration = .seconds(15)
         guard Simctl.hasXcode else { return .seconds(3600) }
-        guard !NSApplication.shared.isHidden, NSApplication.shared.windows.contains(where: \.isVisible) else { return idle }
+        // Covered by other windows or on another Space counts as hidden too.
+        guard NSApplication.shared.occlusionState.contains(.visible) else { return idle }
         guard let devices = try? await SimulatorLauncher.bootedDevices() else { return simulatorInterval }
         guard !devices.isEmpty else {
             if !runningSimulatorApps.isEmpty { runningSimulatorApps = [] }
@@ -261,8 +288,32 @@ final class Workspace: Sendable {
 
     /// Relaunches a Simulator app with libLanternInject.dylib and selects it once it connects.
     func relaunchWithLantern(_ bundleID: String, on udid: String) async throws {
-        try await SimulatorLauncher.relaunchWithLantern(bundleID, on: udid, interceptsAllSessions: SimulatorLauncher.interceptsAllSessions)
-        expectedLaunch = (bundleID, udid, .now.addingTimeInterval(20))
+        // Before the launch: the app can connect while `simctl` is still reporting it.
+        expectedLaunch = (bundleID, udid, .distantFuture)
+        do {
+            try await SimulatorLauncher.relaunchWithLantern(bundleID, on: udid, interceptsAllSessions: SimulatorLauncher.interceptsAllSessions)
+            expectedLaunch?.deadline = .now.addingTimeInterval(20) // `nil` when it connected already
+        } catch {
+            expectedLaunch = nil
+            throw error
+        }
+    }
+
+    /// For the sidebar's menu, which has nowhere of its own to show an error.
+    func relaunchOrAlert(_ session: Session, on udid: String) {
+        Task {
+            do {
+                try await relaunchWithLantern(session.bundleID, on: udid)
+            } catch {
+                actionError = "Couldn't relaunch \(session.appName). \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// Whether a session can be taken off the list: not while its app is connected, which would
+    /// bring it straight back.
+    func canRemove(_ id: Session.ID) -> Bool {
+        sessions.contains { $0.id == id && ($0.isDemo || $0.status.isDisconnected) }
     }
 
     /// Waits for an app on a Simulator to connect after `date`, for callers that relaunched it
@@ -423,18 +474,23 @@ final class Workspace: Sendable {
         }
     }
 
-    /// When the selected app is relaunched from Xcode, jump to its new session.
+    /// When the selected app is relaunched from Xcode, jump to its new session and carry on there.
     private func followRelaunch(of session: Session) {
         let previous = sessions.first { candidate in
-            candidate.id != session.id && candidate.bundleID == session.bundleID && candidate.deviceName == session.deviceName
+            guard !candidate.isDemo, let info = session.info, let earlier = candidate.info else { return false }
+            return info.isRelaunch(of: earlier, previousHasEnded: candidate.status.isDisconnected)
         }
-        if selection == nil || (previous != nil && previous?.id == selection) {
+        if let previous, previous.id == selection {
+            session.resume(from: previous)
+            selection = session.id
+        } else if selection == nil {
             selection = session.id
         }
     }
 
     private func trimRecent() {
-        let stale = recentSessions.dropFirst(recentLimit).map(\.id)
+        // Never the one being read, however old.
+        let stale = recentSessions.dropFirst(recentLimit).map(\.id).filter { $0 != selection }
         if !stale.isEmpty { remove(Set(stale)) }
     }
 }

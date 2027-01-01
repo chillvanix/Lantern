@@ -18,7 +18,7 @@
 </p>
 
 <!-- The window: a Debug build started with `-isolated -isolatedAppearance dark` (demo device only),
-     captured with `screencapture -o -l <window id>`. The mock rules: `-snapshot mocks`, rendered
+     captured with `screencapture -o -l <window id>`. The mock rules: `-snapshot readme-mocks`, rendered
      offscreen from the demo device. -->
 <p align="center">
   <img src="docs/images/window.png" width="900" alt="Lantern showing a running app's network requests, with its tools in the sidebar">
@@ -64,7 +64,7 @@ works, debug or release build ([how](docs/simulator.md)).
 **On an iPhone, add the SDK.** Add the package and pick the **Lantern** product (no dependencies):
 
 ```swift
-.package(url: "https://github.com/chillvanix/Lantern", from: "0.6.1")
+.package(url: "https://github.com/chillvanix/Lantern", from: "0.7.0")
 ```
 
 Start it as early as possible, in debug builds only:
@@ -103,7 +103,7 @@ How does checkout look when the server returns 503? You don't need the backend t
   <img src="docs/images/mocks.png" width="720" alt="Response mock rules in Lantern">
 </p>
 
-Rules match URLs with `*`, belong to the app and survive relaunches, and work with or without the
+Every rule is listed under **Mocks** in the sidebar. Rules match URLs with `*`, belong to the app and survive relaunches, and work with or without the
 SDK. Details: [docs/mocking.md](docs/mocking.md).
 
 ## For AI agents

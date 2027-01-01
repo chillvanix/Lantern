@@ -9,7 +9,7 @@ import LanternKit
 import Observation
 
 enum Tool: String, CaseIterable, Identifiable {
-    case overview, defaults, network, logs, files, database, push
+    case overview, defaults, network, mocks, logs, files, database, push
 
     var id: Self { self }
 
@@ -18,6 +18,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .overview: "Overview"
         case .defaults: "Defaults"
         case .network: "Network"
+        case .mocks: "Mocks"
         case .logs: "Logs"
         case .files: "Files"
         case .database: "Database"
@@ -29,7 +30,7 @@ enum Tool: String, CaseIterable, Identifiable {
         switch self {
         case .overview: nil
         case .defaults: .defaults
-        case .network: .network
+        case .network, .mocks: .network
         case .logs: .logs
         case .files: .files
         case .database: .database
@@ -42,6 +43,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .overview: "square.grid.2x2"
         case .defaults: "slider.horizontal.3"
         case .network: "network"
+        case .mocks: "theatermasks"
         case .logs: "text.alignleft"
         case .files: "folder"
         case .database: "cylinder.split.1x2"
@@ -67,6 +69,7 @@ final class Session: Identifiable {
     private(set) var status: Status = .connecting
     private(set) var route: Link.Route?
     private(set) var connectedSince: Date?
+    private(set) var disconnectedAt: Date?
     let isDemo: Bool
     var tool: Tool = .overview
 
@@ -76,6 +79,15 @@ final class Session: Identifiable {
     let files = FileStore()
     let databases = DatabaseStore()
     let push = PushStore()
+
+    var defaultsView = DefaultsViewState()
+    var networkView = NetworkViewState()
+    var logsView = LogsViewState()
+    var filesView = FilesViewState()
+    var mocksView = MocksViewState()
+
+    /// Something the user asked for couldn't be done; shown as an alert over any tool.
+    var actionError: String?
     /// Shared by every session (set by the workspace); rules are kept per bundle ID.
     @ObservationIgnored var mockStore: MockStore?
     /// The app couldn't be sent its mock rules (they're over the message size limit).
@@ -87,14 +99,16 @@ final class Session: Identifiable {
     @ObservationIgnored let replies = ReplyRouter()
     /// A Simulator app's App Group containers, looked up once with `simctl`. A task, so that
     /// callers asking at the same time (the window and an agent) share one lookup.
-    @ObservationIgnored private var groupContainerLookup: Task<[String: URL], Never>?
+    @ObservationIgnored private var groupContainerLookup: Task<[String: URL]?, Never>?
+    /// When the last lookup failed.
+    @ObservationIgnored private var groupContainersFailed: ContinuousClock.Instant?
 
     init(info: AppInfo) {
         self.id = info.sessionID
         self.info = info
         self.isDemo = false
         push.restoreDraft(for: info.bundleID)
-        connectDatabaseStore()
+        connectStores()
     }
 
     /// A session backed by an in-memory fake device, for trying Lantern without an app.
@@ -103,7 +117,7 @@ final class Session: Identifiable {
         self.isDemo = true
         self.mockStore = mockStore
         self.demoDevice = device
-        connectDatabaseStore()
+        connectStores()
         device.attach(to: self)
     }
 
@@ -125,6 +139,7 @@ final class Session: Identifiable {
         route = link.route
         status = .connected
         connectedSince = .now
+        disconnectedAt = nil
         pushMocks()
     }
 
@@ -132,7 +147,9 @@ final class Session: Identifiable {
         guard link === self.link else { return }
         self.link = nil
         status = .disconnected(reason: reason)
+        disconnectedAt = .now
         replies.failAll(with: SessionError.disconnected(appName: appName))
+        files.connectionLost(appName: appName)
     }
 
     func disconnect() {
@@ -141,11 +158,18 @@ final class Session: Identifiable {
 
     /// Sends a message from the window; a failure is shown as an alert.
     func send<C: Channel>(_ channel: C.Type, _ message: C.HostMessage) {
+        guard requireConnection() else { return }
         do {
             deliver(try Envelope(checked: channel, host: message))
         } catch {
-            files.actionError = error.localizedDescription
+            actionError = error.localizedDescription
         }
+    }
+
+    /// Whether the app can be asked for something; if not, says so.
+    private func requireConnection() -> Bool {
+        if !isReachable { actionError = SessionError.disconnected(appName: appName).localizedDescription }
+        return isReachable
     }
 
     func deliver(_ envelope: Envelope) {
@@ -168,6 +192,8 @@ final class Session: Identifiable {
                     self.info = info
                     // Reattached while looking at another suite: the app only pushes `.standard`.
                     if let suite = defaults.suite { send(DefaultsChannel.self, .fetch(suite: suite)) }
+                    // Likewise with folders: it only pushes the root.
+                    if !files.path.isEmpty { openDirectory(files.path) }
                     if isDemo {
                         status = .connected
                         connectedSince = .now
@@ -197,7 +223,8 @@ final class Session: Identifiable {
 // MARK: - Databases
 
 extension Session {
-    private func connectDatabaseStore() {
+    private func connectStores() {
+        files.onActionError = { [weak self] in self?.actionError = $0 }
         databases.source = { [weak self] in
             guard let self else { return .failure(CancellationError()) }
             return await self.databaseSource()
@@ -218,12 +245,18 @@ extension Session {
 
     private func groupContainers(of info: AppInfo) async -> [String: URL] {
         guard info.isSimulator, let udid = info.simulatorUDID else { return [:] }
+        // One failed `simctl` mustn't hide the containers until a relaunch, but with the Simulator
+        // shut down every one fails, and each statement would wait for the next.
+        if let groupContainersFailed, .now - groupContainersFailed < .seconds(30) { return [:] }
         let lookup = groupContainerLookup ?? Task {
-            guard let result = try? await Simctl.run(["get_app_container", udid, info.bundleID, "groups"]), result.status == 0 else { return [:] }
+            guard let result = try? await Simctl.run(["get_app_container", udid, info.bundleID, "groups"]), result.status == 0 else { return nil }
             return DatabaseSources.parseGroupContainers(result.output)
         }
         groupContainerLookup = lookup
-        return await lookup.value
+        if let containers = await lookup.value { return containers }
+        groupContainerLookup = nil
+        groupContainersFailed = .now
+        return [:]
     }
 
     func listDatabases() async throws -> [DatabaseFile] {
@@ -257,8 +290,28 @@ extension Session: AppConnection {
 // MARK: - Intents
 
 extension Session {
+    /// Picks up where the app's previous launch was left: the same tool, filters, suite, folder and
+    /// statement. Selections stay behind, they point at things of that launch.
+    func resume(from previous: Session) {
+        tool = previous.tool
+        defaultsView = previous.defaultsView
+        networkView = previous.networkView
+        networkView.selection = nil
+        logsView = previous.logsView
+        logsView.selection = []
+        filesView = previous.filesView
+        filesView.selection = nil
+        mocksView = previous.mocksView
+        // Asked for when the app's hello is handled, right after this.
+        defaults.select(suite: previous.defaults.suite)
+        files.beginLoading(previous.files.path)
+        databases.resume(from: previous.databases)
+    }
+
     func selectSuite(_ suite: String?) {
+        guard requireConnection() else { return }
         defaults.select(suite: suite)
+        defaultsView.selection = nil
         send(DefaultsChannel.self, .fetch(suite: suite))
     }
 
@@ -271,21 +324,22 @@ extension Session {
     }
 
     func openDirectory(_ path: String) {
+        guard requireConnection() else { return }
         files.beginLoading(path)
         send(FilesChannel.self, .list(path: path))
     }
 
     func previewFile(_ path: String) {
+        guard isReachable else {
+            return files.failPreview(path, SessionError.disconnected(appName: appName).localizedDescription)
+        }
         files.beginPreview(path)
         send(FilesChannel.self, .read(path: path))
     }
 
     /// Saves a file of any size, in chunks.
     func downloadFile(_ path: String, to destination: URL) {
-        guard files.beginDownload(path, to: destination) else {
-            files.actionError = files.download == nil ? "Couldn't create \(destination.lastPathComponent)." : "Another download is in progress."
-            return
-        }
+        guard requireConnection(), files.beginDownload(path, to: destination) else { return }
         send(FilesChannel.self, .readChunk(path: path, offset: 0))
     }
 
@@ -298,6 +352,8 @@ extension Session {
     }
 
     func deleteFile(_ path: String) {
+        guard requireConnection() else { return }
+        files.beginDelete(path)
         send(FilesChannel.self, .delete(path: path))
     }
 
@@ -342,10 +398,19 @@ extension Session {
         }
     }
 
-    func refreshPushStatus() { send(PushChannel.self, .refresh) }
+    func refreshPushStatus() {
+        guard isReachable else { return } // Asked by the view itself, so nothing to complain about.
+        send(PushChannel.self, .refresh)
+    }
+
     func clearDeliveredNotifications() { send(PushChannel.self, .clearDelivered) }
 
-    func clearNetwork() { send(NetworkChannel.self, .clear) }
+    /// The app forgets its requests too, and answers that it did. One that's gone can't: then only
+    /// this Mac's copy is cleared.
+    func clearNetwork() {
+        guard isReachable else { return network.apply(.cleared) }
+        send(NetworkChannel.self, .clear)
+    }
 
     // MARK: Response mocks
 
@@ -368,5 +433,9 @@ extension Session {
         mocksError = nil
         deliver(envelope)
     }
-    func clearLogs() { send(LogsChannel.self, .clear) }
+
+    func clearLogs() {
+        guard isReachable else { return logs.apply(.cleared) }
+        send(LogsChannel.self, .clear)
+    }
 }

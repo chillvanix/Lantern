@@ -15,7 +15,7 @@ struct UpdateBanner: View {
             HStack(spacing: 8) {
                 Image(systemName: "arrow.down.circle.fill")
                     .foregroundStyle(Color.lantern)
-                SwiftUI.Link("Lantern \(release.version) is out", destination: release.page)
+                SwiftUI.Link("Lantern \(release.version.description) is out", destination: release.page)
                     .foregroundStyle(.primary)
                     .help("Open the release notes")
                     .lineLimit(1)
@@ -57,8 +57,8 @@ private struct UpdateAlerts: ViewModifier {
     func body(content: Content) -> some View {
         content
             .alert(
-                updater.manualCheckResult ?? "",
-                isPresented: Binding { updater.manualCheckResult != nil } set: { if !$0 { updater.manualCheckResult = nil } }
+                updater.message ?? "",
+                isPresented: Binding { updater.message != nil } set: { if !$0 { updater.message = nil } }
             ) {
                 if updater.available != nil, updater.homebrew != nil {
                     Button("Update and Relaunch") { updater.updateAndRelaunch() }

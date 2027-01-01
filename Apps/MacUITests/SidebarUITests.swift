@@ -12,7 +12,7 @@ final class SidebarUITests: XCTestCase {
     @MainActor
     func testPickingAToolInTheSidebarOpensIt() {
         let app = launchIsolated()
-        for (tool, title) in [("network", "Network"), ("logs", "Logs"), ("database", "Database"), ("overview", "Overview")] {
+        for (tool, title) in [("network", "Network"), ("mocks", "Mocks"), ("logs", "Logs"), ("database", "Database"), ("overview", "Overview")] {
             toolRow(tool, in: app).click()
             expectWindowTitle(title, in: app)
         }
@@ -53,7 +53,7 @@ final class SidebarUITests: XCTestCase {
     @MainActor
     func testEveryToolGivesTheWindowItsTitle() {
         let app = launchIsolated()
-        let titles = ["overview": "Overview", "defaults": "Defaults", "network": "Network", "logs": "Logs",
+        let titles = ["overview": "Overview", "defaults": "Defaults", "network": "Network", "mocks": "Mocks", "logs": "Logs",
                       "files": "Files", "database": "Database", "push": "Push"]
         for (tool, title) in titles.sorted(by: { $0.key < $1.key }) {
             toolRow(tool, in: app).click()
